@@ -327,11 +327,8 @@ class RSC(
         log.debug("Preparing caches", guild=guild)
         try:
             async with asyncio.TaskGroup() as tg:
-                # Reads Config only, so it runs for every guild regardless of
-                # API configuration. This used to live in the FA loop's
-                # before_loop hook, which looped over all guilds unconditionally.
-                tg.create_task(self._populate_free_agent_cache(guild))
-                # Also Config only. Closes polls that expired while we were down.
+                # Reads the store only, so it runs for every guild regardless of
+                # API configuration. Closes polls that expired while we were down.
                 tg.create_task(self.setup_permfa_poll_timers(guild))
                 if has_api:
                     tg.create_task(self.prepare_ballchasing(guild))

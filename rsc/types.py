@@ -16,21 +16,6 @@ class RebrandTeamDict(TypedDict):
     tier_id: int
 
 
-class CheckIn(TypedDict):
-    """
-    Free Agent Check In
-
-    date: String of datetime() indicating when the player checked in
-    player: Discord ID of the player
-    tier: Tier name
-    """
-
-    date: str
-    player: int
-    tier: str
-    visible: bool
-
-
 class Substitute(TypedDict):
     date: str
     franchise: str

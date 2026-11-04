@@ -36,25 +36,24 @@ This module helps GMs find free agents. It lists a tier's free agents and perman
 
 ## Configuration
 
-Stored in a Red custom config group `FreeAgents`, keyed by guild ID:
+Check-ins are state, not settings. They are stored in PostgreSQL in the `fa_checkins` table through `store.checkins` ([checkins.py](../../rsc/db/state/checkins.py)), one row per (guild, player). The Red key is the name the importer reads from Red's data.
 
-| Key | Default | Set by |
-| --- | --- | --- |
-| `CheckIns` | `[]` | `/freeagent checkin` and `checkout`, the clear commands, the expiry loop, and `/transactions sub` (which sets `visible` to false). Each entry is a `CheckIn` dict: `date` (ISO string in the guild timezone), `player` (Discord ID), `tier` (name), `visible` (bool). |
+| Table | Red key | Written by | Row |
+| --- | --- | --- | --- |
+| `fa_checkins` | `FreeAgents.CheckIns` | `/freeagent checkin` and `checkout`, the clear commands, the expiry loop, and `/transactions sub` (which sets `visible` to false) | `player` (Discord ID), `tier` (name), `date` (the instant of the check-in), `visible` (bool). |
 
 There is nothing to configure by command. The guild timezone comes from the settings module, and match nights come from the current season's schedule in the API (see [../configuration.md](../configuration.md)).
 
 ## Background work
 
-- **`expire_free_agent_checkins_loop`** runs once a day at 17:00 UTC. The code comment calls this "noon Eastern", which is only correct outside daylight saving time. For every guild it removes check-ins whose date is yesterday or earlier in the guild's timezone. If the loop raises, its error handler logs the crash and restarts it.
-- **Cache load on startup:** `_setup_guild` in [core.py](../../rsc/core.py) calls `_populate_free_agent_cache` for every guild, including guilds with no API configured, which copies `CheckIns` from config into memory.
+- **`expire_free_agent_checkins_loop`** runs once a day at 17:00 UTC. The code comment calls this "noon Eastern", which is only correct outside daylight saving time. For every guild it deletes, in one statement, the check-ins made before midnight today in the guild's timezone. If the loop raises, its error handler logs the crash and restarts it.
 - **Views:** `CheckInView` and `CheckOutView` are confirm/decline prompts that only the person who ran the command can use. They time out after the default view timeout and are not persistent.
 
 This module sends no DMs.
 
 ## How it works
 
-- [freeagents.py](../../rsc/freeagents/freeagents.py) holds the commands, the loop, and the check-in store. `_check_ins` is an in-memory copy of each guild's `CheckIns`. Every write reads the list from config, changes it, then saves it to both config and the in-memory copy. `/freeagent availability`, `is_checked_in` and `get_checkin` read the in-memory copy only.
+- [freeagents.py](../../rsc/freeagents/freeagents.py) holds the commands and the loop. Every read and write is one `store.checkins` call. There is no in-memory copy.
 - [views.py](../../rsc/freeagents/views.py) holds the two confirmation views.
 - The free agent lists come from `paged_players(status=FA or PermFA, tier_name=...)` in [members](./members.md), not a separate endpoint.
 - The check-in eligibility test uses `players(discord_id=...)` from [members](./members.md). The match-day test is `is_match_day` in [matches](./matches.md), which checks today's weekday against `match_nights` on the current season's first tier schedule.
@@ -65,4 +64,4 @@ This module sends no DMs.
 - A check-in is not cleared at the end of the match day. It is cleared at the next 17:00 UTC loop run on a later date, so a player who checks in in the evening stays listed until the following day's run.
 - `/freeagent checkin` fails with an exception if the current season has no match nights configured (`is_match_day` raises `AttributeError`).
 - The tier argument goes through `str.capitalize()`, and `/freeagents` checks it against the tier autocomplete cache. If that cache is empty (API down at startup), every tier is rejected as invalid.
-- The "already checked in" check runs before the confirmation prompt, not right before the save. Two prompts confirmed in parallel can store two check-ins for one player.
+- The "already checked in" check runs before the confirmation prompt, not right before the save. Two prompts confirmed in parallel both show the success message, but the table's primary key stores one check-in (AUDIT H-17).

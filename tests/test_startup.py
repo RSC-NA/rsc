@@ -235,7 +235,6 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -247,29 +246,13 @@ class TestSetupGuild:
         cog.tiers.assert_not_awaited()
         cog.prepare_ballchasing.assert_not_awaited()
 
-    async def test_populates_fa_cache_without_api_config(self, mock_guild):
-        """Config only, and the FA loop's before_loop used to do this for every guild."""
-        cog = _create_cog(
-            _api_conf={},
-            _league={},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
-            setup_permfa_poll_timers=AsyncMock(),
-        )
-
-        await cog._setup_guild(mock_guild)
-
-        cog._populate_free_agent_cache.assert_awaited_once_with(mock_guild)
-
     async def test_rearms_permfa_poll_timers_without_api_config(self, mock_guild):
-        """Config only. A poll that expired while the bot was down must still close."""
+        """Store only. A poll that expired while the bot was down must still close."""
         cog = _create_cog(
             _api_conf={},
             _league={},
             prepare_api=AsyncMock(),
             prepare_league=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
         )
 
@@ -287,7 +270,6 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -300,8 +282,7 @@ class TestSetupGuild:
         cog.franchises.assert_not_awaited()
         cog.teams.assert_not_awaited()
         cog.setup_persistent_activity_check.assert_not_awaited()
-        # These two are league independent and must still run.
-        cog._populate_free_agent_cache.assert_awaited_once_with(mock_guild)
+        # League independent, so it must still run.
         cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
 
     async def test_populates_caches_when_configured(self, mock_guild):
@@ -313,7 +294,6 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -344,7 +324,6 @@ class TestSetupGuild:
             tiers=AsyncMock(side_effect=exc),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            _populate_free_agent_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),

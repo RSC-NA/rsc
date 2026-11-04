@@ -1,8 +1,15 @@
-from unittest.mock import AsyncMock, MagicMock
+import asyncio
+from datetime import datetime, timedelta
+from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
+
+import discord
 
 from rsc.enums import Status
 from rsc.freeagents.freeagents import FreeAgentMixIn
-from rsc.types import CheckIn
+from rsc.db import Store
+from rsc.db.state.checkins import CheckIn
+from tests.utils import command_callback
 
 GUILD_ID = 395806681994493964
 
@@ -19,182 +26,207 @@ def _create_mixin(**attrs):
     return m
 
 
-def _make_checkin(player_id=111, tier="Premier", visible=True, date="2025-03-15T12:00:00-05:00") -> CheckIn:
-    return CheckIn(date=date, player=player_id, tier=tier, visible=visible)
+TZ = ZoneInfo("America/New_York")
 
 
-# --- checkins_by_tier ---
+def _mixin(store: Store, guild) -> FreeAgentMixIn:
+    mixin = _create_mixin(store=store, timezone=AsyncMock(return_value=TZ))
+    mixin.bot = MagicMock(guilds=[guild])
+    return mixin
 
 
-class TestCheckinsByTier:
-    async def test_returns_matching_tier(self, mock_guild):
-        c1 = _make_checkin(player_id=1, tier="Premier")
-        c2 = _make_checkin(player_id=2, tier="Master")
-        c3 = _make_checkin(player_id=3, tier="Premier")
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1, c2, c3]})
-
-        result = await mixin.checkins_by_tier(mock_guild, "Premier")
-        assert len(result) == 2
-        assert all(c["tier"] == "Premier" for c in result)
-
-    async def test_returns_empty_when_no_cache(self, mock_guild):
-        mixin = _create_mixin(_check_ins={})
-
-        result = await mixin.checkins_by_tier(mock_guild, "Premier")
-        assert result == []
-
-    async def test_returns_empty_when_no_match(self, mock_guild):
-        c1 = _make_checkin(tier="Master")
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-
-        result = await mixin.checkins_by_tier(mock_guild, "Premier")
-        assert result == []
+def _interaction(guild, user_id: int = 111) -> MagicMock:
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = guild
+    interaction.user = MagicMock(spec=discord.Member, id=user_id)
+    interaction.response.send_message = AsyncMock()
+    return interaction
 
 
-# --- checkins ---
+def _sent_embed(interaction) -> discord.Embed:
+    return interaction.response.send_message.await_args.kwargs["embed"]
 
 
-class TestCheckins:
-    async def test_returns_all_checkins(self, mock_guild):
-        c1 = _make_checkin(player_id=1)
-        c2 = _make_checkin(player_id=2)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1, c2]})
-
-        result = await mixin.checkins(mock_guild)
-        assert len(result) == 2
-
-    async def test_returns_empty_when_no_guild(self, mock_guild):
-        mixin = _create_mixin(_check_ins={})
-
-        result = await mixin.checkins(mock_guild)
-        assert result == []
+def _checkin(player: int, tier: str = "Premier", date: datetime | None = None, visible: bool = True) -> CheckIn:
+    return CheckIn(player=player, tier=tier, date=date or datetime.now(TZ), visible=visible)
 
 
-# --- clear_checkins_by_tier ---
+def _members(guild, *ids: int) -> None:
+    members = {i: MagicMock(spec=discord.Member, id=i, display_name=f"player{i}") for i in ids}
+    guild.get_member = MagicMock(side_effect=members.get)
 
 
-class TestClearCheckinsByTier:
-    async def test_clears_tier(self, mock_guild):
-        c1 = _make_checkin(player_id=1, tier="Premier")
-        c2 = _make_checkin(player_id=2, tier="Master")
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1, c2]})
-        mixin._get_check_ins = AsyncMock(return_value=[c1, c2])
-        mixin._save_check_ins = AsyncMock()
-
-        await mixin.clear_checkins_by_tier(mock_guild, "Premier")
-        assert len(mixin._check_ins[mock_guild.id]) == 1
-        assert mixin._check_ins[mock_guild.id][0]["tier"] == "Master"
-
-    async def test_noop_when_no_cache(self, mock_guild):
-        mixin = _create_mixin(_check_ins={})
-
-        await mixin.clear_checkins_by_tier(mock_guild, "Premier")
-        assert mock_guild.id not in mixin._check_ins
+async def _availability(mixin, guild, tier: str) -> discord.Embed:
+    interaction = _interaction(guild)
+    with patch("rsc.freeagents.freeagents.utils.tier_color_by_name", AsyncMock(return_value=None)):
+        await command_callback(FreeAgentMixIn._fa_availability_cmd)(mixin, interaction, tier)
+    return _sent_embed(interaction)
 
 
-# --- clear_all_checkins ---
+def _listed(embed: discord.Embed) -> list[str]:
+    value = embed.fields[0].value if embed.fields else None
+    return value.split("\n") if value else []
 
 
-class TestClearAllCheckins:
-    async def test_clears_all(self, mock_guild):
-        c1 = _make_checkin(player_id=1)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-        mixin._save_check_ins = AsyncMock()
-
-        await mixin.clear_all_checkins(mock_guild)
-        assert mixin._check_ins[mock_guild.id] == []
+# --- /freeagent availability ---
 
 
-# --- add_checkin ---
+class TestAvailability:
+    async def test_lists_only_the_tiers_visible_members(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        _members(mock_guild, 1, 2, 3)
+        await store.checkins.add(mock_guild.id, _checkin(1, "Premier"))
+        await store.checkins.add(mock_guild.id, _checkin(2, "Master"))
+        await store.checkins.add(mock_guild.id, _checkin(3, "Premier", visible=False))
+        await store.checkins.add(mock_guild.id, _checkin(4, "Premier"))  # left the guild
 
+        assert _listed(await _availability(mixin, mock_guild, "premier")) == ["player1"]
 
-class TestAddCheckin:
-    async def test_adds_checkin(self, mock_guild):
-        c1 = _make_checkin(player_id=1)
-        mixin = _create_mixin(_check_ins={mock_guild.id: []})
-        mixin._get_check_ins = AsyncMock(return_value=[])
-        mixin._save_check_ins = AsyncMock()
+    async def test_no_checkins_says_so(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
 
-        await mixin.add_checkin(mock_guild, c1)
-        assert len(mixin._check_ins[mock_guild.id]) == 1
+        embed = await _availability(mixin, mock_guild, "Premier")
 
+        assert embed.description == "No players have checked in for the **Premier** tier"
 
-# --- remove_checkin ---
+    async def test_lists_in_check_in_order(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        _members(mock_guild, 1, 2)
+        now = datetime.now(TZ)
+        await store.checkins.add(mock_guild.id, _checkin(2, date=now))
+        await store.checkins.add(mock_guild.id, _checkin(1, date=now - timedelta(minutes=5)))
 
+        assert _listed(await _availability(mixin, mock_guild, "Premier")) == ["player1", "player2"]
 
-class TestRemoveCheckin:
-    async def test_removes_checkin(self, mock_guild):
-        c1 = _make_checkin(player_id=1)
-        c2 = _make_checkin(player_id=2)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1, c2]})
-        mixin._get_check_ins = AsyncMock(return_value=[c1, c2])
-        mixin._save_check_ins = AsyncMock()
-
-        await mixin.remove_checkin(mock_guild, c1)
-        assert len(mixin._check_ins[mock_guild.id]) == 1
-        assert mixin._check_ins[mock_guild.id][0]["player"] == 2
-
-
-# --- is_checked_in ---
-
-
-class TestIsCheckedIn:
-    async def test_checked_in(self, mock_guild, mock_member):
-        c1 = _make_checkin(player_id=mock_member.id)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-
-        assert await mixin.is_checked_in(mock_member) is True
-
-    async def test_not_checked_in(self, mock_guild, mock_member):
-        c1 = _make_checkin(player_id=999999)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-
-        assert await mixin.is_checked_in(mock_member) is False
-
-    async def test_no_cache(self, mock_guild, mock_member):
-        mixin = _create_mixin(_check_ins={})
-
-        assert await mixin.is_checked_in(mock_member) is False
-
-
-# --- get_checkin ---
-
-
-class TestGetCheckin:
-    async def test_returns_checkin(self, mock_guild, mock_member):
-        c1 = _make_checkin(player_id=mock_member.id, tier="Premier")
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-
-        result = await mixin.get_checkin(mock_member)
-        assert result is not None
-        assert result["tier"] == "Premier"
-
-    async def test_returns_none_when_not_found(self, mock_guild, mock_member):
-        c1 = _make_checkin(player_id=999999)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-
-        result = await mixin.get_checkin(mock_member)
-        assert result is None
-
-    async def test_returns_none_when_no_cache(self, mock_guild, mock_member):
-        mixin = _create_mixin(_check_ins={})
-
-        result = await mixin.get_checkin(mock_member)
-        assert result is None
-
-
-# --- update_freeagent_visibility ---
-
-
-class TestUpdateFreeagentVisibility:
-    async def test_sets_visibility(self, mock_guild, mock_member):
-        c1 = _make_checkin(player_id=mock_member.id, visible=True)
-        mixin = _create_mixin(_check_ins={mock_guild.id: [c1]})
-        mixin._get_check_ins = AsyncMock(return_value=[c1])
-        mixin._save_check_ins = AsyncMock()
+    async def test_a_sub_hides_the_player(self, store, mock_guild, mock_member):
+        mixin = _mixin(store, mock_guild)
+        _members(mock_guild, mock_member.id)
+        await store.checkins.add(mock_guild.id, _checkin(mock_member.id))
 
         await mixin.update_freeagent_visibility(mock_guild, mock_member, False)
-        assert mixin._check_ins[mock_guild.id][0]["visible"] is False
+
+        assert _listed(await _availability(mixin, mock_guild, "Premier")) == []
+        assert await store.checkins.get(mock_guild.id, mock_member.id) is not None
+
+
+# --- /freeagent checkin ---
+
+
+async def _check_in(mixin, guild, user_id: int, confirm: bool = True) -> MagicMock:
+    interaction = _interaction(guild, user_id)
+    view = MagicMock(prompt=AsyncMock(), result=confirm)
+    player = MagicMock(status=Status.FREE_AGENT)
+    player.tier.name = "Premier"
+    mixin.is_match_day = AsyncMock(return_value=True)
+    mixin.players = AsyncMock(return_value=[player])
+    with (
+        patch("rsc.freeagents.freeagents.CheckInView", return_value=view),
+        patch("rsc.freeagents.freeagents.utils.role_by_name", AsyncMock(return_value=None)),
+    ):
+        await command_callback(FreeAgentMixIn._fa_checkin_cmd)(mixin, interaction)
+    return interaction
+
+
+class TestCheckIn:
+    async def test_confirmed_check_in_is_stored_in_the_players_tier(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+
+        await _check_in(mixin, mock_guild, 1)
+
+        checkin = await store.checkins.get(mock_guild.id, 1)
+        assert checkin is not None
+        assert checkin.tier == "Premier"
+        assert checkin.visible is True
+
+    async def test_declined_check_in_stores_nothing(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+
+        await _check_in(mixin, mock_guild, 1, confirm=False)
+
+        assert await store.checkins.get(mock_guild.id, 1) is None
+
+    async def test_already_checked_in_is_refused(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        await store.checkins.add(mock_guild.id, _checkin(1))
+
+        interaction = await _check_in(mixin, mock_guild, 1)
+
+        assert _sent_embed(interaction).description == "You are already checked in for today"
+
+    async def test_two_racing_confirms_store_one_check_in(self, store, mock_guild):
+        """AUDIT H-17. Both pass the already-checked-in test before either stores."""
+        mixin = _mixin(store, mock_guild)
+
+        first, second = await asyncio.gather(_check_in(mixin, mock_guild, 1), _check_in(mixin, mock_guild, 1))
+
+        assert first.response.send_message.await_count == second.response.send_message.await_count == 0
+        assert [c.player for c in await store.checkins.in_guild(mock_guild.id)] == [1]
+
+
+# --- /freeagent checkout ---
+
+
+async def _check_out(mixin, guild, user_id: int) -> MagicMock:
+    interaction = _interaction(guild, user_id)
+    with patch("rsc.freeagents.freeagents.CheckOutView", return_value=MagicMock(prompt=AsyncMock(), result=True)):
+        await command_callback(FreeAgentMixIn._fa_checkout_cmd)(mixin, interaction)
+    return interaction
+
+
+class TestCheckOut:
+    async def test_removes_only_that_player(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        await store.checkins.add(mock_guild.id, _checkin(1))
+        await store.checkins.add(mock_guild.id, _checkin(2))
+
+        await _check_out(mixin, mock_guild, 1)
+
+        assert [c.player for c in await store.checkins.in_guild(mock_guild.id)] == [2]
+
+    async def test_not_checked_in_is_refused(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+
+        interaction = await _check_out(mixin, mock_guild, 1)
+
+        assert _sent_embed(interaction).description == "You are not currently checked in..."
+
+
+# --- /clearavailability and /clearallavailability ---
+
+
+class TestClearAvailability:
+    async def test_clears_only_that_tier(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        await store.checkins.add(mock_guild.id, _checkin(1, "Premier"))
+        await store.checkins.add(mock_guild.id, _checkin(2, "Master"))
+
+        await command_callback(FreeAgentMixIn._clear_fa_availability)(mixin, _interaction(mock_guild), "premier")
+
+        assert [c.tier for c in await store.checkins.in_guild(mock_guild.id)] == ["Master"]
+
+    async def test_clear_all(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        await store.checkins.add(mock_guild.id, _checkin(1, "Premier"))
+        await store.checkins.add(mock_guild.id, _checkin(2, "Master"))
+
+        await command_callback(FreeAgentMixIn._clear_all_fa_availability)(mixin, _interaction(mock_guild))
+
+        assert await store.checkins.in_guild(mock_guild.id) == []
+
+
+# --- expiry loop ---
+
+
+class TestExpireLoop:
+    async def test_expires_check_ins_from_before_today_in_the_guild_zone(self, store, mock_guild):
+        mixin = _mixin(store, mock_guild)
+        midnight = datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ)
+        await store.checkins.add(mock_guild.id, _checkin(1, date=midnight - timedelta(minutes=1)))
+        await store.checkins.add(mock_guild.id, _checkin(2, date=midnight))
+
+        await mixin.expire_free_agent_checkins_loop.coro(mixin)
+
+        assert [c.player for c in await store.checkins.in_guild(mock_guild.id)] == [2]
 
 
 # --- free_agents / permanent_free_agents ---

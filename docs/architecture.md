@@ -102,7 +102,6 @@ To keep autocomplete and common lookups fast, the bot caches league data in memo
 | franchises (`_franchise_cache`) | `franchises()` | Franchise autocomplete |
 | teams (`_team_cache`) | `teams()` | Team autocomplete |
 | seasons | `prepare_season_cache()` | Season number ↔ ID mapping |
-| free agents | `_populate_free_agent_cache()` | FA check-ins (from Config) |
 | elevated roles (`_elevated_role_cache`) | on demand, with expiry | `elevated_role_required` checks |
 
 The tier, franchise and team name caches are also updated as a side effect of any call that lists those objects: names are merged in (`merge_name_cache()`), and an unfiltered list replaces the cache outright. A restart or `[p]reload rsc` rebuilds everything.
