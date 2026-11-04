@@ -1,0 +1,7 @@
+{
+  "api_key": "synthetic-api-key",
+  "api_url": "https://api.example.test/api/v1",
+  "league": 1,
+  "modmail_bot": 101,
+  "time_zone": "America/New_York"
+}

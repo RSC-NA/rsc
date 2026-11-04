@@ -1,0 +1,72 @@
+"""Store: the one object feature code holds (`cog.store`). Red-free and discord-free.
+
+    store = await Store.open(DatabaseConfig(url), sweep_interval=5.0)
+    store.settings.get(LLMSettings, guild.id).active      # sync, memory
+    await store.checkins.add(guild.id, CheckIn(...))      # one short transaction
+
+The repositories share the engine. Each method is one transaction that it opens and
+closes itself, so a caller cannot hold one open across Discord I/O, and a session or
+row cannot leak out. `Database` is deliberately not exported from `rsc.db`.
+"""
+
+from typing import Self, TypeVar
+
+from pydantic import BaseModel
+
+from rsc.db.engine import Database, DatabaseConfig
+from rsc.db.settings import SettingsStore
+from rsc.db.state.checkins import CheckIns
+from rsc.db.state.devleague_roles import DevLeagueRoleUsers
+from rsc.db.state.dm_runs import DmRuns
+from rsc.db.state.event_cursor import EventCursors
+from rsc.db.state.llm_usage import LlmUsage
+from rsc.db.state.lobbies import LobbyBook, LobbyKind
+from rsc.db.state.permfa import PermFAPolls
+from rsc.db.state.substitutes import Substitutes
+from rsc.db.state.trades import AnnouncedTrades
+
+C = TypeVar("C", bound=BaseModel)
+
+
+class Store:
+    settings: SettingsStore
+    checkins: CheckIns
+    substitutes: Substitutes
+    devleague_roles: DevLeagueRoleUsers
+    dm_runs: DmRuns
+    llm_usage: LlmUsage
+    trades: AnnouncedTrades
+    event_cursors: EventCursors
+    permfa_polls: PermFAPolls
+
+    def __init__(self, db: Database, *, sweep_interval: float | None) -> None:
+        self._db = db
+        self.settings = SettingsStore(db, sweep_interval=sweep_interval)
+        self.checkins = CheckIns(db)
+        self.substitutes = Substitutes(db)
+        self.devleague_roles = DevLeagueRoleUsers(db)
+        self.dm_runs = DmRuns(db)
+        self.llm_usage = LlmUsage(db)
+        self.trades = AnnouncedTrades(db)
+        self.event_cursors = EventCursors(db)
+        self.permfa_polls = PermFAPolls(db)
+
+    @classmethod
+    async def open(cls, config: DatabaseConfig, *, sweep_interval: float | None = 5.0) -> Self:
+        """Connect and load every settings document. Raises if the database is unreachable,
+        so the bot fails at startup instead of on the first command. Pass `sweep_interval=None`
+        in tests that drive `settings.refresh()` by hand."""
+        store = cls(Database.create(config), sweep_interval=sweep_interval)
+        try:
+            await store.settings.start()
+        except BaseException:
+            await store._db.close()
+            raise
+        return store
+
+    def lobby_book(self, kind: LobbyKind, card_type: type[C]) -> LobbyBook[C]:
+        return LobbyBook(self._db, kind, card_type)
+
+    async def close(self) -> None:
+        await self.settings.close()
+        await self._db.close()

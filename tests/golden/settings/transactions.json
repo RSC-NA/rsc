@@ -1,0 +1,12 @@
+{
+  "channel": 1001,
+  "contract_expiration_message": "Contract ended",
+  "cut_message": "You were cut",
+  "dms": true,
+  "gm_notifications": true,
+  "log_channel": 1002,
+  "notifications": true,
+  "role": 1003,
+  "trade_announcements": false,
+  "trade_role_updates": false
+}

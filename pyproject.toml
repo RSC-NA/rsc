@@ -136,6 +136,8 @@ ignore = [
 # Tests assert freely, take unannotated pytest fixtures, use fake credentials and non-crypto randomness,
 # and start local tools (initdb, pg_ctl) with fixed arguments.
 "tests/**" = ["S101", "ANN", "S105", "S106", "S107", "S311", "S603"]
+# The repositories splice module-constant column lists into their SQL. Every value is a bound parameter.
+"rsc/db/state/*.py" = ["S608"]
 
 [tool.ruff.format]
 # Like Black, use double quotes for strings.

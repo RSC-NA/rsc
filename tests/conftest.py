@@ -16,7 +16,7 @@ from rsc.exceptions import ServerError
 
 from rscapi import Configuration
 
-from .postgres import database_url, postgres_server  # noqa: F401
+from .postgres import database_url, migrated_template, migrated_url, postgres_server, second_store, store  # noqa: F401
 from .utils import random_string, generate_discord_id
 
 # Add the project root to the path so we can import the modules
@@ -38,6 +38,9 @@ LEAGUE_ID = 1
 
 # Live API calls need far more headroom than the 10s default used by unit tests.
 INTEGRATION_TIMEOUT = 30
+# Database tests run `alembic` in a subprocess, which imports the whole cog. The first one in each
+# worker also builds the migrated template.
+DATABASE_TIMEOUT = 30
 # How long to wait when probing whether the staging server is up at all.
 HEALTHCHECK_TIMEOUT = 5
 
@@ -52,10 +55,12 @@ def load_env():
 
 
 def pytest_collection_modifyitems(config, items):
-    """Give integration tests a longer timeout than the unit suite."""
+    """Give integration and database tests a longer timeout than the unit suite."""
     for item in items:
         if "integration" in item.keywords:
             item.add_marker(pytest.mark.timeout(INTEGRATION_TIMEOUT))
+        elif "postgres_server" in getattr(item, "fixturenames", ()):
+            item.add_marker(pytest.mark.timeout(DATABASE_TIMEOUT))
 
 
 @pytest.hookimpl(wrapper=True)

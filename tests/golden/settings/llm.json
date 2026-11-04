@@ -1,0 +1,13 @@
+{
+  "active": true,
+  "blacklist": [
+    701,
+    702
+  ],
+  "guild_daily_cap": 300,
+  "openai_key": "synthetic-openai-key",
+  "openai_org": "org-synthetic",
+  "public_ask": false,
+  "user_cooldown": 30,
+  "user_daily_cap": 10
+}

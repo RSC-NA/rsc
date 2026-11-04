@@ -90,6 +90,7 @@ uv run pytest -m integration      # live calls to the staging API
 ```
 
 - Unit tests mock Discord and the API. They need no network and have a 10 second per-test timeout.
+- Database tests (`tests/test_db_*.py`, `tests/test_migrations.py`) run against a real PostgreSQL. Each pytest worker starts a throwaway cluster with the local `initdb` and `pg_ctl`, or uses the server in `TEST_DATABASE_URL` when it is set, as CI does. Without either they are skipped. Each test gets its own database, cloned from one at `alembic upgrade head`. They have a 30 second timeout because the migrations run in a subprocess.
 - Integration tests (the `tests/test_*_api.py` files and a few others marked `integration`) call the real staging API. They read credentials from `.env` and are excluded unless you pass `-m integration`. If staging is down or answers 5xx they are reported as skipped, not failed.
 - To test against an API change that isn't on staging yet, run the website locally and point the tests at it:
 

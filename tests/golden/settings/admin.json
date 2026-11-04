@@ -1,0 +1,10 @@
+{
+  "activity_check_missing_role": 201,
+  "activity_check_msg_id": 202,
+  "agm_message": "Annual meeting {date}",
+  "dates": "Week 1: Jan 5",
+  "intent_channel": 203,
+  "intent_missing_msg": "Declare your intent",
+  "intent_missing_role": 204,
+  "retire_audit_enabled": false
+}

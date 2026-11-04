@@ -1,0 +1,7 @@
+{
+  "auth_token": "synthetic-token",
+  "log_channel": 301,
+  "manager_role": 302,
+  "report_category": 303,
+  "top_level_group": "rsc-season"
+}
