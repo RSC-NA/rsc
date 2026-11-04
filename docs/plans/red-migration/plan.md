@@ -9,7 +9,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | Phase | State |
 |---|---|
 | 0. Validate the issue against real data | Done. See [validation.md](validation.md) |
-| 1. Database scaffold | Not started |
+| 1. Database scaffold | Done. `rsc/db/`, baseline migration, importer. Design in [data-layer.md](data-layer.md) |
 | 2. Port Config to the database | Not started |
 | 3. Replace the Red runner | Not started |
 | 4. Self-update from Discord | Not started |
@@ -42,11 +42,9 @@ Check: `alembic upgrade head` on an empty database, then `alembic downgrade base
 
 ## Phase 2. Port Config to the database
 
-1. Write `scripts/export_red_config.py`. It reads `cogs/RSC/settings.json` from a Red data folder without Red installed, converts each value to its table shape, reports stale keys and anomalies, and writes nothing to the source.
-2. Write `scripts/import_settings.py`. It loads the export into a migrated database in one transaction and prints a per-guild diff against the source. Running it twice leaves the same rows.
-3. Run both against the production backup into a local database. Every one of the 552 production keys is either imported or listed as a known stale key.
-4. Port the call sites one settings group at a time. Each group is one commit, and the bot still runs on Red after each one.
-5. Delete `self.config`, the `Config.get_conf` call and the `Group` imports.
+1. `scripts/import_red_settings.py` (landed in Phase 1) reads `cogs/RSC/settings.json` without Red, accounts for every stored key, and loads it in one transaction. Against the production backup it imported 546 keys, defaulted 4, listed the 2 stale keys, and a second `--apply` changed 0 rows.
+2. Port the call sites one settings group at a time. Each group is one commit, and the bot still runs on Red after each one.
+3. Delete `self.config`, the `Config.get_conf` call and the `Group` imports.
 
 Check: `scripts/red_remaining.py` reports 0 Config calls. The dev bot runs on Red against the imported dev data, and every settings command reads and writes the database.
 
