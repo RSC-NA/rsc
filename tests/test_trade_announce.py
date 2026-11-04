@@ -5,6 +5,7 @@ parsed through `TransactionResponse.from_dict`, which is exactly what the handle
 does with a `PTR` event payload.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
@@ -17,7 +18,7 @@ from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.team_franchise import TeamFranchise
 from rscapi.models.team_list import TeamList
 
-from rsc.db import TransactionSettings
+from rsc.db import Store, TransactionSettings
 from rsc.events.models import LeagueEventData
 from rsc.transactions.trade_announce import (
     TRADE_ANNOUNCE_MAX_AGE,
@@ -197,7 +198,7 @@ async def render(cog, guild, resp, **kwargs) -> ui.LayoutView:
 
 @pytest.fixture
 def cog() -> MagicMock:
-    return make_cog(trade_settings())
+    return make_cog()
 
 
 class TestGrouping:
@@ -580,42 +581,9 @@ class TestPickOnlyTrade:
         assert len(containers(view)) == 1
 
 
-class FakeValue:
-    def __init__(self, store: dict, key: str):
-        self._store, self._key = store, key
-
-    async def __call__(self):
-        return self._store[self._key]
-
-    async def set(self, value):
-        self._store[self._key] = value
-
-
-class FakeGroup:
-    def __init__(self, store: dict):
-        self._store = store
-
-    def __getattr__(self, name: str) -> FakeValue:
-        return FakeValue(self._store, name)
-
-    async def all(self) -> dict:
-        return dict(self._store)
-
-
-class FakeConfig:
-    def __init__(self, store: dict):
-        self._store = store
-
-    def custom(self, *_args) -> FakeGroup:
-        return FakeGroup(self._store)
-
-
-def make_cog(store: dict, *, channel: MagicMock | None = None) -> MagicMock:
+def make_cog(store: Store | None = None, *, channel: MagicMock | None = None) -> MagicMock:
     cog = MagicMock()
-    cog.config = FakeConfig(store)
-    cog.store = MemoryStore(
-        GUILD_ID, TransactionSettings(trade_announcements=store["TradeAnnouncements"], trade_role_updates=store["TradeRoleUpdates"])
-    )
+    cog.store = store or MemoryStore(GUILD_ID)
     cog._league = {GUILD_ID: LEAGUE_ID}
     cog._trans_channel = AsyncMock(return_value=channel)
     cog.tiers = AsyncMock(return_value=[])
@@ -624,12 +592,6 @@ def make_cog(store: dict, *, channel: MagicMock | None = None) -> MagicMock:
     cog._try_post_embeds = AsyncMock()
     cog.transaction_history_by_id = AsyncMock()
     return cog
-
-
-def trade_settings(**overrides) -> dict:
-    store = {"TradeAnnouncements": True, "TradeRoleUpdates": True, "AnnouncedTrades": []}
-    store.update(overrides)
-    return store
 
 
 def make_channel() -> MagicMock:
@@ -666,18 +628,17 @@ def trade_event(created_at: datetime | None = None, league: int | None = LEAGUE_
 
 
 class TestProcessTradeEvent:
-    async def test_announces_and_records_the_transaction(self, guild):
-        store = trade_settings()
+    async def test_announces_and_records_the_transaction(self, guild, store):
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
         await process_trade_event(cog, guild, trade_event(players=[player_update(111, "Wolves", WOLVES_GM)]))
 
         assert len(channel.sent) == 1
-        assert store["AnnouncedTrades"] == [55123]
+        assert await store.trades.contains(GUILD_ID, 55123)
 
-    async def test_replayed_transaction_is_not_announced_twice(self, guild):
-        store = trade_settings(AnnouncedTrades=[55123])
+    async def test_replayed_transaction_is_not_announced_twice(self, guild, store):
+        await store.trades.claim(GUILD_ID, 55123)
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
@@ -685,19 +646,27 @@ class TestProcessTradeEvent:
 
         assert channel.sent == []
 
-    async def test_event_from_another_league_is_ignored(self, guild):
+    async def test_one_trade_delivered_twice_at_once_is_announced_once(self, guild, store):
+        """A cursor rewind or a re-run batch can hand the same trade to two handlers together."""
+        channel = make_channel()
+        cog = make_cog(store, channel=channel)
+        event = trade_event(players=[player_update(111, "Wolves", WOLVES_GM)])
+
+        await asyncio.gather(process_trade_event(cog, guild, event), process_trade_event(cog, guild, event))
+
+        assert len(channel.sent) == 1
+
+    async def test_event_from_another_league_is_ignored(self, guild, store):
         """`IncludeGlobal` scopes by guild, so foreign-league events can arrive."""
-        store = trade_settings()
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
         await process_trade_event(cog, guild, trade_event(league=999, players=[player_update(111, "W", WOLVES_GM)]))
 
         assert channel.sent == []
-        assert store["AnnouncedTrades"] == []
+        assert not await store.trades.contains(GUILD_ID, 55123)
 
-    async def test_stale_event_is_not_announced(self, guild):
-        store = trade_settings()
+    async def test_stale_event_is_not_announced(self, guild, store):
         channel = make_channel()
         cog = make_cog(store, channel=channel)
         old = datetime.now(UTC) - TRADE_ANNOUNCE_MAX_AGE - timedelta(minutes=1)
@@ -705,19 +674,19 @@ class TestProcessTradeEvent:
         await process_trade_event(cog, guild, trade_event(created_at=old, players=[player_update(111, "W", WOLVES_GM)]))
 
         assert channel.sent == []
+        assert not await store.trades.contains(GUILD_ID, 55123)
 
-    async def test_announcements_disabled_skips_the_send(self, guild):
-        store = trade_settings(TradeAnnouncements=False)
+    async def test_announcements_disabled_skips_the_send(self, guild, store):
+        await store.settings.update(TransactionSettings, GUILD_ID, lambda s: s.replace(trade_announcements=False))
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
         await process_trade_event(cog, guild, trade_event(players=[player_update(111, "W", WOLVES_GM)]))
 
         assert channel.sent == []
-        assert store["AnnouncedTrades"] == []
+        assert not await store.trades.contains(GUILD_ID, 55123)
 
-    async def test_non_trade_transaction_is_ignored(self, guild):
-        store = trade_settings()
+    async def test_non_trade_transaction_is_ignored(self, guild, store):
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
@@ -725,8 +694,7 @@ class TestProcessTradeEvent:
 
         assert channel.sent == []
 
-    async def test_unparseable_payload_reports_and_refetches(self, guild):
-        store = trade_settings()
+    async def test_unparseable_payload_reports_and_refetches(self, guild, store):
         cog = make_cog(store, channel=make_channel())
         cog.transaction_history_by_id = AsyncMock(side_effect=Exception("boom"))
 
@@ -744,8 +712,7 @@ class TestProcessTradeEvent:
 
         assert cog._try_post_embeds.await_count == 1
 
-    async def test_mentions_are_restricted_to_users(self, guild):
-        store = trade_settings()
+    async def test_mentions_are_restricted_to_users(self, guild, store):
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 
@@ -759,7 +726,7 @@ class TestProcessTradeEvent:
 
 class TestApplyTradeRoleUpdates:
     async def test_missing_member_is_reported_not_raised(self, guild):
-        cog = make_cog(trade_settings())
+        cog = make_cog()
         resp = response(players=[player_update(111, "Wolves", WOLVES_GM)])
 
         errors = await apply_trade_role_updates(cog, guild, resp)
@@ -768,7 +735,7 @@ class TestApplyTradeRoleUpdates:
         assert "not in the server" in errors[0]
 
     async def test_player_without_discord_id_is_reported(self, guild):
-        cog = make_cog(trade_settings())
+        cog = make_cog()
         resp = response(players=[player_update(None, "Wolves", WOLVES_GM)])
 
         errors = await apply_trade_role_updates(cog, guild, resp)
@@ -777,7 +744,7 @@ class TestApplyTradeRoleUpdates:
         assert "Discord ID" in errors[0]
 
     async def test_pick_only_trade_needs_no_role_work(self, guild):
-        cog = make_cog(trade_settings())
+        cog = make_cog()
         resp = response(picks=[pick_trade("Solar Flares", FLARES_GM)])
 
         assert await apply_trade_role_updates(cog, guild, resp) == []
@@ -785,7 +752,7 @@ class TestApplyTradeRoleUpdates:
 
 class TestAnnounceTrade:
     async def test_returns_none_when_channel_is_unconfigured(self, guild):
-        cog = make_cog(trade_settings(), channel=None)
+        cog = make_cog(channel=None)
         resp = response(players=[player_update(111, "Wolves", WOLVES_GM)])
 
         assert await announce_trade(cog, guild, resp) is None
@@ -793,7 +760,7 @@ class TestAnnounceTrade:
     async def test_sends_one_v2_message_without_editing_it(self, guild):
         """The pings come from the card's TextDisplays, so the old send-then-edit trick is gone."""
         channel = make_channel()
-        cog = make_cog(trade_settings(), channel=channel)
+        cog = make_cog(channel=channel)
         resp = response(players=[player_update(111, "Wolves", WOLVES_GM)])
 
         msg = await announce_trade(cog, guild, resp)

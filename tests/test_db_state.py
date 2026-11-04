@@ -64,10 +64,13 @@ async def test_substitutes_due_remove_and_in_guild(store: Store):
     await store.substitutes.add(G + 1, sub(12, NOW - timedelta(days=2)))
     assert await store.substitutes.due(G, NOW - timedelta(hours=1)) == [old]
     assert [s.player_in for s in await store.substitutes.in_guild(G)] == [10, 11]
-    assert old.id is not None and new.id is not None
-    assert await store.substitutes.remove(old.id) is True
-    assert await store.substitutes.remove(old.id) is False
+    assert await store.substitutes.remove(old) is True
+    assert await store.substitutes.remove(old) is False
+    assert await store.substitutes.remove(sub(13, NOW)) is False  # never stored
     assert await store.substitutes.in_guild(G) == [new]
+    assert await store.substitutes.clear(G) == 1
+    assert await store.substitutes.in_guild(G) == []
+    assert [s.player_in for s in await store.substitutes.in_guild(G + 1)] == [12]
 
 
 async def test_llm_usage_prune_drops_only_old_days(store: Store):

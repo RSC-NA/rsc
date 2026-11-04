@@ -56,10 +56,6 @@ log = GuildLogAdapter(logger)
 #: have superseded them.
 TRADE_ANNOUNCE_MAX_AGE = timedelta(hours=6)
 
-#: How many transaction ids to remember for deduplication. Bounded because it is
-#: persisted to config on every trade.
-ANNOUNCED_TRADES_MAX = 200
-
 #: Pause between players when applying roles. `Member.add_roles` defaults to
 #: `atomic=True`, meaning one HTTP request per role, so a multi-player trade is
 #: easily 30+ requests on tight per-guild buckets.
@@ -473,13 +469,6 @@ def _is_trade(response: TransactionResponse) -> bool:
         return False
 
 
-async def _record_announced(cog: "RSCMixIn", guild: discord.Guild, transaction_id: int) -> None:
-    conf = cog.config.custom("Transactions", str(guild.id))
-    announced: list[int] = await conf.AnnouncedTrades()
-    announced.append(transaction_id)
-    await conf.AnnouncedTrades.set(announced[-ANNOUNCED_TRADES_MAX:])
-
-
 async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "LeagueEventData") -> None:
     """Handle one `PTR` league event.
 
@@ -516,26 +505,23 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
         return
 
     settings = cog.store.settings.get(TransactionSettings, guild.id)
-    announced: list[int] = await cog.config.custom("Transactions", str(guild.id)).AnnouncedTrades()
     transaction_id = response.id if response.id is not None else event.object_id
 
-    # Announce
+    # Announce. The claim records the trade before sending, and only one caller
+    # wins it. A crash between the two costs a missed announcement, which is
+    # recoverable via `/transactions announce`; recording afterwards would risk
+    # announcing the same trade twice.
     skip_reason = None
     if not settings.trade_announcements:
         skip_reason = "announcements are disabled"
-    elif transaction_id is not None and transaction_id in announced:
-        skip_reason = "it was already announced"
     elif event.created_at and datetime.now(UTC) - event.created_at > TRADE_ANNOUNCE_MAX_AGE:
         skip_reason = "the event is older than the announcement window"
+    elif transaction_id is not None and not await cog.store.trades.claim(guild.id, transaction_id):
+        skip_reason = "it was already announced"
 
     if skip_reason:
         log.info("Not announcing trade %s: %s", transaction_id, skip_reason, guild=guild)
     else:
-        # Record before sending. A crash between the two costs a missed
-        # announcement, which is recoverable via `/transactions announce`;
-        # recording afterwards would risk announcing the same trade twice.
-        if transaction_id is not None:
-            await _record_announced(cog, guild, transaction_id)
         try:
             await announce_trade(cog, guild, response)
         except discord.HTTPException as exc:

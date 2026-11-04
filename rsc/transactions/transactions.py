@@ -3,7 +3,7 @@ import logging
 import re
 from typing import TYPE_CHECKING
 from collections.abc import AsyncIterator, Iterable
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from pprint import pformat
 
 import discord
@@ -32,6 +32,7 @@ from rscapi.models.transaction_response import TransactionResponse
 from rsc.abc import RSCMixIn
 from rsc.const import MODAL_TIMEOUT
 from rsc.db import TransactionSettings
+from rsc.db.state.substitutes import Substitute
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -61,7 +62,6 @@ from rsc.transactions.roles import (
     update_team_captain_discord,
 )
 from rsc.transactions.views import TradeAnnouncementModal, TransactionCard
-from rsc.types import Substitute
 from rsc.utils import utils
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
@@ -156,7 +156,9 @@ class TransactionMixIn(RSCMixIn):
         guilds: list[discord.Guild] = list(self.bot.guilds)
         for guild in guilds:
             log.info("Expire sub contract loop is running", guild=guild)
-            subs: list[Substitute] = await self._get_substitutes(guild)
+            guild_tz = await self.timezone(guild)
+            midnight = datetime.combine(datetime.now(guild_tz).date(), time.min, tzinfo=guild_tz)
+            subs = await self.store.substitutes.due(guild.id, midnight)
             if not subs:
                 log.debug("No substitutes to expire", guild=guild)
                 continue
@@ -173,30 +175,19 @@ class TransactionMixIn(RSCMixIn):
                 log.warning("Subbed Out role is missing. Expiring contracts without removing it.", guild=guild)
                 subbed_out_role = None
 
-            guild_tz = await self.timezone(guild)
-            yesterday = datetime.now(tz=guild_tz) - timedelta(1)
-
-            # Loop through checkins.
-            log.debug(f"Total substitute count: {len(subs)}", guild=guild)
+            log.debug(f"Expiring substitute count: {len(subs)}", guild=guild)
             for s in subs:
-                sub_date = datetime.fromisoformat(s["date"])
-                if sub_date.date() <= yesterday.date():
-                    m_in = guild.get_member(s["player_in"])
-                    m_out = guild.get_member(s["player_out"])
+                m_in = guild.get_member(s.player_in)
+                m_out = guild.get_member(s.player_out)
 
-                    log.debug(f"Expiring Sub Contract: {s['player_in']}", guild=guild)
-                    if tchan:
-                        card = await self.build_contract_expired_card(guild, s, name=m_in.display_name if m_in else None)
-                        await self.announce_transaction(guild, card)
+                log.debug(f"Expiring Sub Contract: {s.player_in}", guild=guild)
+                if tchan:
+                    card = await self.build_contract_expired_card(guild, s, name=m_in.display_name if m_in else None)
+                    await self.announce_transaction(guild, card)
 
-                    await self._rm_substitute(guild, s)
-                    if subbed_out_role and m_out:
-                        await m_out.remove_roles(subbed_out_role)
-                else:
-                    log.debug(
-                        f"{s['player_in']} is not ready to be expired. Sub Date: {s['date']}",
-                        guild=guild,
-                    )
+                await self.store.substitutes.remove(s)
+                if subbed_out_role and m_out:
+                    await m_out.remove_roles(subbed_out_role)
         log.info("Finished expire substitute daily loop.")
 
     @expire_sub_contract_loop.before_loop
@@ -1137,7 +1128,7 @@ class TransactionMixIn(RSCMixIn):
         # Save sub for expiration later
         tz = await self.timezone(guild)
         sub_obj = Substitute(
-            date=str(datetime.now(tz)),
+            date=datetime.now(tz),
             player_in=player_in.id,
             player_out=player_out.id,
             team=ptu_in.new_team.name,
@@ -1145,7 +1136,7 @@ class TransactionMixIn(RSCMixIn):
             tier=ptu_in.new_team.tier,
             franchise=result.second_franchise.name,
         )
-        await self._add_substitute(guild, sub_obj)
+        await self.store.substitutes.add(guild.id, sub_obj)
 
         # Update visibility in FA availability
         await self.update_freeagent_visibility(guild=guild, player=player_in, visibility=False)
@@ -1482,7 +1473,7 @@ class TransactionMixIn(RSCMixIn):
         # Get sub object and remove it from saved list
         sub_obj = await self.get_sub(player)
         if sub_obj:
-            p_out = sub_obj["player_out"]
+            p_out = sub_obj.player_out
 
             # Remove subbed out role from subbed player
             subbed_out_role = await utils.get_subbed_out_role(guild)
@@ -1492,7 +1483,7 @@ class TransactionMixIn(RSCMixIn):
 
             card = await self.build_contract_expired_card(guild, sub_obj, name=player.display_name)
             await self.announce_transaction(guild, card)
-            await self._rm_substitute(guild, sub_obj)
+            await self.store.substitutes.remove(sub_obj)
 
         await interaction.followup.send(
             embed=SuccessEmbed(description=f"The temporary FA contract for {player.mention} has been expired."),
@@ -1507,12 +1498,12 @@ class TransactionMixIn(RSCMixIn):
         if not interaction.guild:
             return
 
-        subs = await self._get_substitutes(interaction.guild)
+        subs = await self.store.substitutes.in_guild(interaction.guild.id)
         embed = BlueEmbed(
             title="Temporary FA Contracts",
             description="List of all players with a temporary FA contract",
         )
-        sub_fmt = [(x["player_in"], x["player_out"], x["team"]) for x in subs]
+        sub_fmt = [(x.player_in, x.player_out, x.team) for x in subs]
         embed.add_field(name="In", value="\n".join([f"<@!{x[0]}>" for x in sub_fmt]), inline=True)
         embed.add_field(name="Out", value="\n".join([f"<@!{x[1]}>" for x in sub_fmt]), inline=True)
         embed.add_field(name="Team", value="\n".join([x[2] for x in sub_fmt]), inline=True)
@@ -1753,7 +1744,7 @@ class TransactionMixIn(RSCMixIn):
         if not interaction.guild:
             return
 
-        await self._set_substitutes(interaction.guild, subs=[])
+        await self.store.substitutes.clear(interaction.guild.id)
         await interaction.response.send_message("Locally cached substitute list has been cleared.", ephemeral=True)
 
     @_transactions.command(name="history", description="Fetch transaction history")
@@ -2298,20 +2289,20 @@ class TransactionMixIn(RSCMixIn):
 
     async def build_contract_expired_card(self, guild: discord.Guild, sub: Substitute, *, name: str | None) -> TransactionCard:
         """The card for a temporary contract ending: the sub leaves and the starter comes back in."""
-        tier = sub["tier"]
-        summary = f"leaves **{_team_name(sub['team'])}**"
-        if sub["franchise"]:
-            summary += f" · {discord.utils.escape_markdown(sub['franchise'])}"
+        tier = sub.tier
+        summary = f"leaves **{_team_name(sub.team)}**"
+        if sub.franchise:
+            summary += f" · {discord.utils.escape_markdown(sub.franchise)}"
         return TransactionCard(
             move=f"CONTRACT EXPIRED · {tier}" if tier else "CONTRACT EXPIRED",
-            name=discord.utils.escape_markdown(name) if name else f"<@{sub['player_in']}>",
+            name=discord.utils.escape_markdown(name) if name else f"<@{sub.player_in}>",
             summary=summary,
-            player_id=sub["player_in"],
+            player_id=sub.player_in,
             colour=await utils.tier_color_by_name(guild, tier) if tier else discord.Colour.blue(),
             banner=utils.CONTRACT_EXPIRED_BANNER,
             created_at=discord.utils.utcnow(),
-            starter_back_id=sub["player_out"],
-            gm_id=sub["gm"] or None,
+            starter_back_id=sub.player_out,
+            gm_id=sub.gm or None,
             # The tier's free agent badge, as the old embed's author icon
             logo=await utils.fa_img_path_from_tier(tier, tiny=True) if tier else None,
         )
@@ -2486,9 +2477,8 @@ class TransactionMixIn(RSCMixIn):
 
     async def get_sub(self, member: discord.Member) -> Substitute | None:
         """Get sub from saved substitute list"""
-        subs = await self._get_substitutes(member.guild)
-        s = next((x for x in subs if x["player_in"] == member.id), None)
-        return s
+        subs = await self.store.substitutes.in_guild(member.guild.id)
+        return next((x for x in subs if x.player_in == member.id), None)
 
     async def announce_to_transaction_committee(self, guild: discord.Guild, **kwargs) -> discord.Message | None:
         channel = await self._trans_log_channel(guild)
@@ -3139,22 +3129,3 @@ class TransactionMixIn(RSCMixIn):
         if not c or not isinstance(c, discord.TextChannel):
             return None
         return c
-
-    async def _get_substitutes(self, guild: discord.Guild) -> list[Substitute]:
-        return await self.config.custom("Transactions", str(guild.id)).Substitutes()
-
-    async def _set_substitutes(self, guild: discord.Guild, subs: list[Substitute]):
-        await self.config.custom("Transactions", str(guild.id)).Substitutes.set(subs)
-
-    async def _add_substitute(self, guild: discord.Guild, sub: Substitute):
-        s = await self.config.custom("Transactions", str(guild.id)).Substitutes()
-        s.append(sub)
-        await self._set_substitutes(guild, s)
-
-    async def _rm_substitute(self, guild: discord.Guild, sub: Substitute):
-        s = await self.config.custom("Transactions", str(guild.id)).Substitutes()
-        try:
-            s.remove(sub)
-        except ValueError:
-            return
-        await self._set_substitutes(guild, s)

@@ -16,16 +16,6 @@ class RebrandTeamDict(TypedDict):
     tier_id: int
 
 
-class Substitute(TypedDict):
-    date: str
-    franchise: str
-    gm: int
-    player_in: int
-    player_out: int
-    team: str
-    tier: str
-
-
 @dataclass
 class Accolades:
     trophy: int = 0

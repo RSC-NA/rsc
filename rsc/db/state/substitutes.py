@@ -70,11 +70,19 @@ class Substitutes:
             ).all()
         return [Substitute(**r._mapping) for r in rows]
 
-    async def remove(self, sub_id: int) -> bool:
-        """Idempotent delete by id. False if it was already gone."""
+    async def remove(self, sub: Substitute) -> bool:
+        """Idempotent delete of a stored sub by its id. False if it was already gone or never stored."""
+        if sub.id is None:
+            return False
         async with self._db.begin() as tx:
-            result = await tx.execute(text("DELETE FROM substitutes WHERE id = :id"), {"id": sub_id})
+            result = await tx.execute(text("DELETE FROM substitutes WHERE id = :id"), {"id": sub.id})
         return result.rowcount == 1
+
+    async def clear(self, guild_id: int) -> int:
+        """Delete every sub in the guild. Returns how many."""
+        async with self._db.begin() as tx:
+            result = await tx.execute(text("DELETE FROM substitutes WHERE guild_id = :g"), {"g": guild_id})
+        return result.rowcount
 
     async def in_guild(self, guild_id: int) -> list[Substitute]:
         """Every stored sub in the guild, oldest first."""

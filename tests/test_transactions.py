@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -36,7 +37,7 @@ from rsc.transactions.transactions import (
     defaults,
 )
 from rsc.transactions.roles import CUT_ROLES, RETIRE_ROLES, SIGN_ROLES, SUB_ROLES, missing_roles
-from rsc.types import Substitute
+from rsc.db.state.substitutes import Substitute
 from rsc.utils import utils
 
 from .test_trade_announce import COMETS_GM, FLARES_GM, WOLVES_GM, pick_trade, player_update
@@ -724,45 +725,39 @@ class TestSendCutMsg:
 # --- get_sub Tests ---
 
 
+def _sub(player_in: int, date: datetime | None = None, *, player_out: int = 333, tier: str | None = "Elite") -> Substitute:
+    return Substitute(
+        date=date or datetime.now(UTC),
+        franchise="TestFranchise",
+        gm=999,
+        player_in=player_in,
+        player_out=player_out,
+        team="Team Alpha",
+        tier=tier,
+    )
+
+
 class TestGetSub:
-    @pytest.fixture
-    def mixin(self):
-        m = _create_mixin()
-        m._get_substitutes = AsyncMock()
-        return m
+    async def test_returns_matching_sub(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id, _sub(444444))
+        stored = await store.substitutes.add(mock_member.guild.id, _sub(mock_member.id))
+        mixin = _create_mixin(store=store)
 
-    async def test_returns_matching_sub(self, mixin, mock_member):
-        sub = Substitute(
-            date="2025-01-01",
-            franchise="TestFranchise",
-            gm=999,
-            player_in=mock_member.id,
-            player_out=333,
-            team="Team Alpha",
-            tier="Elite",
-        )
-        mixin._get_substitutes.return_value = [sub]
-        result = await mixin.get_sub(mock_member)
-        assert result == sub
+        assert await mixin.get_sub(mock_member) == stored
 
-    async def test_returns_none_when_no_match(self, mixin, mock_member):
-        sub = Substitute(
-            date="2025-01-01",
-            franchise="TestFranchise",
-            gm=999,
-            player_in=444444,
-            player_out=333,
-            team="Team Alpha",
-            tier="Elite",
-        )
-        mixin._get_substitutes.return_value = [sub]
-        result = await mixin.get_sub(mock_member)
-        assert result is None
+    async def test_returns_none_when_no_match(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id, _sub(444444))
+        mixin = _create_mixin(store=store)
 
-    async def test_returns_none_when_empty(self, mixin, mock_member):
-        mixin._get_substitutes.return_value = []
-        result = await mixin.get_sub(mock_member)
-        assert result is None
+        assert await mixin.get_sub(mock_member) is None
+
+    async def test_returns_none_when_empty(self, store, mock_member):
+        assert await _create_mixin(store=store).get_sub(mock_member) is None
+
+    async def test_ignores_a_sub_in_another_guild(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id + 1, _sub(mock_member.id))
+
+        assert await _create_mixin(store=store).get_sub(mock_member) is None
 
 
 # --- announce_transaction Tests ---
@@ -1596,7 +1591,7 @@ class TestContractExpiredCard:
     async def test_built_from_the_saved_substitute(self, mock_guild):
         mixin = _create_mixin()
         sub = Substitute(
-            date="2026-10-28T00:00:00",
+            date=datetime(2026, 10, 28, tzinfo=UTC),
             franchise="Hex_Systems",
             gm=999,
             player_in=111,
@@ -1724,26 +1719,98 @@ class TestMovesRefuseWithoutRoles:
         mixin.substitution.assert_awaited_once()
 
 
+TZ = ZoneInfo("America/New_York")
+
+
+def _expiry_mixin(store, guild, **attrs):
+    mixin = _create_mixin(store=store, timezone=AsyncMock(return_value=TZ), **attrs)
+    mixin.bot = MagicMock(guilds=[guild])
+    return mixin
+
+
+def _midnight() -> datetime:
+    return datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ)
+
+
 class TestSubExpiryWithoutSubbedOutRole:
-    async def test_contracts_still_expire(self, mock_guild):
-        sub = Substitute(
-            date="2000-01-01T00:00:00+00:00",
-            player_in=1,
-            player_out=2,
-            team="Comets",
-            gm=3,
-            tier="Elite",
-            franchise="Comets",
-        )
-        mixin = _create_mixin(
-            _get_substitutes=AsyncMock(return_value=[sub]),
-            _trans_channel=AsyncMock(return_value=None),
-            timezone=AsyncMock(return_value=ZoneInfo("UTC")),
-            _rm_substitute=AsyncMock(),
-        )
-        mixin.bot = MagicMock()
-        mixin.bot.guilds = [mock_guild]
+    async def test_contracts_still_expire(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2000, 1, 1, tzinfo=UTC), player_out=2))
+        mixin = _expiry_mixin(store, mock_guild, _trans_channel=AsyncMock(return_value=None))
 
         await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
 
-        mixin._rm_substitute.assert_awaited_once_with(mock_guild, sub)
+        assert await store.substitutes.in_guild(mock_guild.id) == []
+
+
+class TestSubExpiryLoop:
+    @pytest.fixture
+    def subbed_out_role(self):
+        role = MagicMock(spec=discord.Role)
+        with patch("rsc.transactions.transactions.utils.get_subbed_out_role", AsyncMock(return_value=role)):
+            yield role
+
+    async def test_expires_only_subs_from_before_today_in_the_guild_zone(self, store, mock_guild, subbed_out_role):
+        await store.substitutes.add(mock_guild.id, _sub(1, _midnight() - timedelta(minutes=1), player_out=2))
+        today = await store.substitutes.add(mock_guild.id, _sub(3, _midnight(), player_out=4))
+        starter = MagicMock(spec=discord.Member, remove_roles=AsyncMock())
+        mock_guild.get_member = MagicMock(side_effect={2: starter}.get)
+        mixin = _expiry_mixin(
+            store,
+            mock_guild,
+            _trans_channel=AsyncMock(return_value=MagicMock(spec=discord.TextChannel)),
+            build_contract_expired_card=AsyncMock(return_value="card"),
+            announce_transaction=AsyncMock(),
+        )
+
+        await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
+
+        assert await store.substitutes.in_guild(mock_guild.id) == [today]
+        assert mixin.build_contract_expired_card.await_args.args[1].player_in == 1
+        mixin.announce_transaction.assert_awaited_once_with(mock_guild, "card")
+        starter.remove_roles.assert_awaited_once_with(subbed_out_role)
+
+    async def test_a_sub_made_while_the_loop_runs_survives(self, store, mock_guild, subbed_out_role):
+        """Red rewrote the whole list to remove one sub, which could drop one stored meanwhile."""
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2000, 1, 1, tzinfo=UTC)))
+        new = _sub(5)
+
+        async def announce(*_):
+            await store.substitutes.add(mock_guild.id, new)
+
+        mixin = _expiry_mixin(
+            store,
+            mock_guild,
+            _trans_channel=AsyncMock(return_value=MagicMock(spec=discord.TextChannel)),
+            build_contract_expired_card=AsyncMock(),
+            announce_transaction=AsyncMock(side_effect=announce),
+        )
+
+        await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
+
+        assert [s.player_in for s in await store.substitutes.in_guild(mock_guild.id)] == [5]
+
+
+class TestSubList:
+    def _interaction(self, guild) -> MagicMock:
+        interaction = MagicMock(spec=discord.Interaction, guild=guild)
+        interaction.response.send_message = AsyncMock()
+        return interaction
+
+    async def test_lists_subs_in_the_order_they_were_made(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(2, datetime(2026, 1, 2, tzinfo=UTC), player_out=20))
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2026, 1, 1, tzinfo=UTC), player_out=10))
+        interaction = self._interaction(mock_guild)
+
+        await command_callback(TransactionMixIn._transactions_sublist)(_create_mixin(store=store), interaction)
+
+        fields = interaction.response.send_message.await_args.kwargs["embed"].fields
+        assert [f.value for f in fields] == ["<@!1>\n<@!2>", "<@!10>\n<@!20>", "Team Alpha\nTeam Alpha"]
+
+    async def test_clearsublist_clears_only_this_guild(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(1))
+        await store.substitutes.add(mock_guild.id + 1, _sub(2))
+
+        await command_callback(TransactionMixIn._transactions_clear_sub_list)(_create_mixin(store=store), self._interaction(mock_guild))
+
+        assert await store.substitutes.in_guild(mock_guild.id) == []
+        assert len(await store.substitutes.in_guild(mock_guild.id + 1)) == 1
