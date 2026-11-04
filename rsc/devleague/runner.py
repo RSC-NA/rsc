@@ -7,6 +7,7 @@ from redbot.core.config import Group
 
 from rsc.combines.models import CombinesLobby
 from rsc.combines.views import LobbyKind
+from rsc.db import DevLeagueSettings
 from rsc.devleague.api import DEVLEAGUE_API_URL
 from rsc.devleague.tiers import channel_sort_key, lobby_channel_name
 from rsc.lobbies.channels import Side
@@ -27,7 +28,7 @@ class DevLeague(LobbyLeague):
         return self.cog.config.custom("DevLeague", str(guild.id))
 
     async def active(self, guild: discord.Guild) -> bool:
-        return await self.cog._get_devleague_active(guild)
+        return self.cog.store.settings.get(DevLeagueSettings, guild.id).active
 
     async def category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
         return await self.cog._get_devleague_category(guild)

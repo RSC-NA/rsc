@@ -4,9 +4,11 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
+from rsc.db import DevLeagueSettings
 from rsc.devleague.api import DEVLEAGUE_API_URL
 from rsc.devleague.models import DevLeagueLobby
 from rsc.devleague.runner import DevLeague
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 991044575567179856
 
@@ -71,7 +73,7 @@ class TestDevLeague:
     async def test_settings_come_from_the_dev_league_getters(self):
         league = _league()
         category, announce = MagicMock(spec=discord.CategoryChannel), MagicMock(spec=discord.TextChannel)
-        league.cog._get_devleague_active = AsyncMock(return_value=True)
+        league.cog.store = MemoryStore(GUILD_ID, DevLeagueSettings(active=True))
         league.cog._get_devleague_category = AsyncMock(return_value=category)
         league.cog._get_devleague_announce_channel = AsyncMock(return_value=announce)
 

@@ -17,7 +17,7 @@ from rsc import const
 from rsc.combines.models import CombinesLobby
 from rsc.combines.runner import CombinesLeague
 from rsc.combines.views import LobbyScore
-from rsc.db import CombinesSettings
+from rsc.db import CombinesSettings, DevLeagueSettings
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.channels import Side
 from rsc.lobbies.runner import CATEGORY_CHANNEL_LIMIT, OVERFLOW_CATEGORIES, LobbyRunner
@@ -90,7 +90,6 @@ class Rig:
         self.cog.combine_players_from_lobby = AsyncMock(return_value=[MagicMock(spec=discord.Member)])
         # No saved lobby cards, so teardown has nothing to mark Final unless a test adds one
         self.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={})
-        self.active = AsyncMock(return_value=True)
         self.category = self.make_category("Combines" if system == "combines" else "Dev League")
         self.category_getter = AsyncMock(return_value=self.category)
         if system == "combines":
@@ -99,7 +98,7 @@ class Rig:
             self.league = CombinesLeague(self.cog)
             self.tier = "Premier"
         else:
-            self.cog._get_devleague_active = self.active
+            self.cog.store = MemoryStore(GUILD_ID, DevLeagueSettings(active=True))
             self.cog._get_devleague_category = self.category_getter
             self.cog._get_devleague_announce_channel = AsyncMock(return_value=self.announce_channel)
             self.league = DevLeague(self.cog)
@@ -108,10 +107,8 @@ class Rig:
         self.runner.TEARDOWN_DELAY = 0
 
     async def switch_off(self) -> None:
-        if self.system == "combines":
-            await self.cog.store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(active=False))
-        else:
-            self.active.return_value = False
+        kind = CombinesSettings if self.system == "combines" else DevLeagueSettings
+        await self.cog.store.settings.update(kind, GUILD_ID, lambda s: s.replace(active=False))
 
     def make_category(self, name: str, *, full: bool = False) -> MagicMock:
         category = _channel(discord.CategoryChannel, name)
