@@ -1,69 +1,30 @@
 """Integration-shaped tests for `EventMixIn.poll_league_events`.
 
 `plan_batch` is covered directly in `test_events.py`. These exercise the whole
-poll: config reads and writes, dispatch, handler invocation, and Discord output,
-with the API and Red's Config faked out.
+poll: settings reads, cursor writes, dispatch, handler invocation, and Discord
+output, against the real store with the API faked out.
 """
 
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from redbot.core import Config
 from rscapi import Configuration
 
-from rsc.db import EventSettings
+from rsc.db import EventSettings, Store
+from rsc.db.state.event_cursor import Cursor
 from rsc.enums import EventAction
 from rsc.events import handlers
-from rsc.events.events import EventMixIn, defaults_guild
+from rsc.events.events import EventMixIn
 from rsc.events.models import MAX_EVENTS_PER_TICK, EventPage, EventPollState, LeagueEventData
-from scripts.import_red_settings import SETTINGS_MAP
-from tests.memory_store import MemoryStore
-
-
-class FakeValue:
-    """Stands in for a redbot Config value proxy."""
-
-    def __init__(self, store: dict, key: str):
-        self._store, self._key = store, key
-
-    async def __call__(self):
-        return self._store[self._key]
-
-    async def set(self, value):
-        self._store[self._key] = value
-
-
-class FakeGroup:
-    def __init__(self, store: dict):
-        self._store = store
-
-    def __getattr__(self, name: str) -> FakeValue:
-        return FakeValue(self._store, name)
-
-    async def all(self) -> dict:
-        return dict(self._store)
-
-
-def fake_config(store: dict) -> MagicMock:
-    config = MagicMock(spec=Config)
-    config.custom.side_effect = lambda *_args: FakeGroup(store)
-    return config
-
-
-def settings_from_red(store: dict) -> EventSettings:
-    """The settings document for the Red-keyed `store`, through the importer's key map."""
-    _, mapping = SETTINGS_MAP["Events"]
-    return EventSettings.model_validate({field: store[key] for key, field in mapping.items() if store[key] is not None})
+from tests.utils import command_callback
 
 
 class Poller(EventMixIn):
-    """Minimal harness: no Red bot, no task loop, no live API. `store` holds the Red keys:
-    the cursor keys stay there and the settings keys seed the settings store."""
+    """Minimal harness: no Red bot, no task loop, no live API."""
 
-    def __init__(self, store: dict, events: list[LeagueEventData]):
-        self.config = fake_config(store)
-        self.store = MemoryStore(1, settings_from_red(store))
+    def __init__(self, store: Store, events: list[LeagueEventData]):
+        self.store = store
         self.bot = MagicMock()
         self.bot.dispatch = MagicMock()
         self._api_conf = {1: MagicMock(spec=Configuration)}
@@ -106,7 +67,7 @@ class Poller(EventMixIn):
 Poller.__abstractmethods__ = frozenset()
 
 
-def make_poller(store: dict, events: list[LeagueEventData]) -> Poller:
+def make_poller(store: Store, events: list[LeagueEventData]) -> Poller:
     """Build a `Poller`. ty cannot see the cleared abstract set, so `Poller(...)` reads as abstract."""
     poller = object.__new__(Poller)
     poller.__init__(store, events)
@@ -131,61 +92,72 @@ def evt(event_id: int, **kwargs) -> LeagueEventData:
     return LeagueEventData(id=event_id, **kwargs)
 
 
-def enabled_store(**overrides) -> dict:
-    store = dict(defaults_guild)
-    store["EventsEnabled"] = True
-    store.update(overrides)
+async def enable(store: Store, **settings) -> Store:
+    await store.settings.update(EventSettings, 1, lambda s: s.replace(enabled=True, **settings))
     return store
 
 
-def primed_store(confirmed_id: int = 5, **overrides) -> dict:
+async def prime(store: Store, confirmed_id: int = 5, seen_ids: list[int] | None = None, **settings) -> Store:
     """A guild that has already bootstrapped."""
-    return enabled_store(
-        ConfirmedId=confirmed_id,
-        ConfirmedCreatedAt=(datetime.now(UTC) - timedelta(minutes=1)).isoformat(),
-        **overrides,
-    )
+    await enable(store, **settings)
+    cursor = await store.event_cursors.move(1, confirmed_id=confirmed_id, confirmed_created_at=datetime.now(UTC) - timedelta(minutes=1))
+    if seen_ids:
+        await store.event_cursors.advance(
+            1,
+            expect=cursor,
+            confirmed_id=confirmed_id,
+            confirmed_created_at=cursor.confirmed_created_at,
+            seen_ids=frozenset(seen_ids),
+            processed=0,
+        )
+    return store
+
+
+async def cursor_of(store: Store) -> Cursor:
+    cursor = await store.event_cursors.get(1)
+    assert cursor is not None
+    return cursor
 
 
 class TestBootstrap:
-    async def test_seeds_cursor_without_processing(self, guild):
+    async def test_seeds_cursor_without_processing(self, guild, store):
         """A fresh guild must not dump its whole history into the channel."""
-        store = enabled_store()
+        await enable(store)
         poller = make_poller(store, [evt(i) for i in range(1, 6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 5
-        assert store["ConfirmedCreatedAt"] is not None
+        assert (await cursor_of(store)).confirmed_id == 5
+        assert (await cursor_of(store)).confirmed_created_at is not None
         assert poller.sent == []
         assert poller.bot.dispatch.call_count == 0
 
-    async def test_empty_api_still_records_a_timestamp(self, guild):
+    async def test_empty_api_still_records_a_timestamp(self, guild, store):
         """Otherwise it would re-bootstrap forever and never bound its fetches."""
-        store = enabled_store()
+        await enable(store)
         poller = make_poller(store, [])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 0
-        assert store["ConfirmedCreatedAt"] is not None
+        assert (await cursor_of(store)).confirmed_id == 0
+        assert (await cursor_of(store)).confirmed_created_at is not None
 
 
 class TestSteadyState:
-    async def test_processes_dispatches_and_posts_new_events(self, guild):
-        store = primed_store()
+    async def test_processes_dispatches_and_posts_new_events(self, guild, store):
+        await prime(store)
         poller = make_poller(store, [evt(i) for i in range(1, 9)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.bot.dispatch.call_count == 3
         assert sum(len(call["embeds"]) for call in poller.sent) == 3
-        assert store["SeenIds"] == [6, 7, 8]
-        assert store["TotalProcessed"] == 3
+        assert sorted((await cursor_of(store)).seen_ids) == [6, 7, 8]
+        assert (await cursor_of(store)).total_processed == 3
 
-    async def test_dispatches_the_local_dataclass(self, guild):
+    async def test_dispatches_the_local_dataclass(self, guild, store):
         """Consumers must not be coupled to the generated client model."""
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -194,17 +166,17 @@ class TestSteadyState:
         assert event_name == "rsc_league_event"
         assert isinstance(event, LeagueEventData)
 
-    async def test_watermark_lags_behind_processed_events(self, guild):
-        store = primed_store()
+    async def test_watermark_lags_behind_processed_events(self, guild, store):
+        await prime(store)
         poller = make_poller(store, [evt(i) for i in range(1, 9)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 5, "watermark must not jump to the newest id"
+        assert (await cursor_of(store)).confirmed_id == 5, "watermark must not jump to the newest id"
 
-    async def test_repolling_the_same_response_does_not_duplicate(self, guild):
+    async def test_repolling_the_same_response_does_not_duplicate(self, guild, store):
         """The dedup set is persisted precisely so this cannot happen."""
-        store = primed_store()
+        await prime(store)
         events = [evt(i) for i in range(1, 9)]
         state = EventPollState()
 
@@ -217,9 +189,9 @@ class TestSteadyState:
 
 
 class TestDiscordOutput:
-    async def test_every_send_suppresses_mentions(self, guild):
+    async def test_every_send_suppresses_mentions(self, guild, store):
         """`payload` is untrusted API JSON and could contain @everyone."""
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(6, payload={"msg": "@everyone"})])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -231,29 +203,29 @@ class TestDiscordOutput:
             assert mentions.roles is False
             assert mentions.users is False
 
-    async def test_filters_suppress_posting_but_not_processing(self, guild):
-        store = primed_store(CategoryFilter=["ANN"])
+    async def test_filters_suppress_posting_but_not_processing(self, guild, store):
+        await prime(store, category_filter=["ANN"])
         poller = make_poller(store, [evt(6, category="TRN")])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.sent == [], "filtered event must not be posted"
         assert poller.bot.dispatch.call_count == 1, "filtered event must still dispatch"
-        assert store["SeenIds"] == [6], "filtered event must still advance the cursor"
+        assert sorted((await cursor_of(store)).seen_ids) == [6], "filtered event must still advance the cursor"
 
-    async def test_unconfigured_channel_still_advances(self, guild):
+    async def test_unconfigured_channel_still_advances(self, guild, store):
         """Configuring a channel later must not replay everything into it."""
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(i) for i in range(1, 9)])
         poller._get_event_channel = AsyncMock(return_value=None)
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.bot.dispatch.call_count == 3
-        assert store["SeenIds"] == [6, 7, 8]
+        assert sorted((await cursor_of(store)).seen_ids) == [6, 7, 8]
 
-    async def test_oversized_backlog_posts_a_summary_instead(self, guild):
-        store = primed_store()
+    async def test_oversized_backlog_posts_a_summary_instead(self, guild, store):
+        await prime(store)
         poller = make_poller(store, [evt(i) for i in range(6, 1000)])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -262,16 +234,16 @@ class TestDiscordOutput:
         assert len(embeds) == 1
         assert embeds[0].title == "League Event Backlog Skipped"
 
-    async def test_oversized_backlog_skips_to_the_newest_id(self, guild):
+    async def test_oversized_backlog_skips_to_the_newest_id(self, guild, store):
         """Safe from a partial walk: the feed is newest-first, so page one
         carries the maximum id."""
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(i) for i in range(6, 1000)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 999
-        assert store["SeenIds"] == []
+        assert (await cursor_of(store)).confirmed_id == 999
+        assert sorted((await cursor_of(store)).seen_ids) == []
         assert poller.bot.dispatch.call_count == 0, "skipped events must not be dispatched"
 
 
@@ -282,49 +254,49 @@ class TestScope:
     def scope_kwargs(poller: "Poller") -> dict:
         return poller.fetch_calls[-1]
 
-    async def test_league_scope_when_global_is_disabled(self, guild):
-        store = primed_store(IncludeGlobal=False)
+    async def test_league_scope_when_global_is_disabled(self, guild, store):
+        await prime(store, include_global=False)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert self.scope_kwargs(poller)["include_global"] is False
 
-    async def test_global_scope_is_the_default(self, guild):
+    async def test_global_scope_is_the_default(self, guild, store):
         """Off by default, the entire `SYS` error stream is unreachable: every
         event the nightly pull emits is global, because it runs across all
         leagues at once. Sibling leagues that come with guild scoping are
         dropped by `_in_scope`, so this costs nothing."""
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert self.scope_kwargs(poller)["include_global"] is True
 
-    async def test_include_global_is_passed_through(self, guild):
-        store = primed_store(IncludeGlobal=True)
+    async def test_include_global_is_passed_through(self, guild, store):
+        await prime(store, include_global=True)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert self.scope_kwargs(poller)["include_global"] is True
 
-    async def test_cursor_is_the_lagged_watermark(self, guild):
+    async def test_cursor_is_the_lagged_watermark(self, guild, store):
         """Not the highest id seen. Re-reading the lag window is what catches a
         transaction that committed after a higher id was already visible."""
-        store = primed_store(confirmed_id=5, SeenIds=[6, 7, 8])
+        await prime(store, confirmed_id=5, seen_ids=[6, 7, 8])
         poller = make_poller(store, [evt(i) for i in range(1, 12)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert self.scope_kwargs(poller)["id__gt"] == 5
 
-    async def test_window_covers_the_dedup_set_plus_a_batch(self, guild):
+    async def test_window_covers_the_dedup_set_plus_a_batch(self, guild, store):
         """The window opens at the watermark, so its oldest rows are ids already
         handled. Requesting only a batch's worth would return nothing new and
         the poller would stall."""
-        store = primed_store(confirmed_id=5, SeenIds=list(range(6, 106)))
+        await prime(store, confirmed_id=5, seen_ids=list(range(6, 106)))
         poller = make_poller(store, [evt(i) for i in range(1, 200)])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -332,9 +304,9 @@ class TestScope:
         call = self.scope_kwargs(poller)
         assert call["limit"] >= 100 + MAX_EVENTS_PER_TICK
 
-    async def test_makes_progress_with_a_large_dedup_set(self, guild):
+    async def test_makes_progress_with_a_large_dedup_set(self, guild, store):
         """The stall this guards against is silent, so assert on the outcome."""
-        store = primed_store(confirmed_id=5, SeenIds=list(range(6, 106)))
+        await prime(store, confirmed_id=5, seen_ids=list(range(6, 106)))
         poller = make_poller(store, [evt(i) for i in range(1, 200)])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -343,8 +315,8 @@ class TestScope:
         dispatched = [c.args[2].id for c in poller.bot.dispatch.call_args_list]
         assert dispatched == list(range(106, 106 + MAX_EVENTS_PER_TICK))
 
-    async def test_global_events_are_processed_when_returned(self, guild):
-        store = primed_store(IncludeGlobal=True)
+    async def test_global_events_are_processed_when_returned(self, guild, store):
+        await prime(store, include_global=True)
         poller = make_poller(store, [LeagueEventData(id=6, league=None, category="SYS", action="MPF", severity="ERR")])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -363,15 +335,15 @@ class TestLeagueScoping:
     def foreign(event_id: int) -> LeagueEventData:
         return evt(event_id, league=999)
 
-    async def test_other_league_is_not_dispatched(self, guild):
-        store = primed_store(IncludeGlobal=True)
+    async def test_other_league_is_not_dispatched(self, guild, store):
+        await prime(store, include_global=True)
         poller = make_poller(store, [self.foreign(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.bot.dispatch.call_count == 0
 
-    async def test_other_league_does_not_run_handlers(self, guild, monkeypatch):
+    async def test_other_league_does_not_run_handlers(self, guild, store, monkeypatch):
         """The concrete hazard: a sibling league's `PTR` announcing a foreign
         trade into this guild's transaction channel."""
         ran = []
@@ -381,42 +353,42 @@ class TestLeagueScoping:
 
         monkeypatch.setitem(handlers.EVENT_HANDLERS, EventAction.PLAYER_SIGNED, record)
 
-        store = primed_store(IncludeGlobal=True)
+        await prime(store, include_global=True)
         poller = make_poller(store, [self.foreign(6), evt(7)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert ran == [7]
 
-    async def test_other_league_is_not_posted(self, guild):
-        store = primed_store(IncludeGlobal=True)
+    async def test_other_league_is_not_posted(self, guild, store):
+        await prime(store, include_global=True)
         poller = make_poller(store, [self.foreign(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.sent == []
 
-    async def test_other_league_still_advances_the_cursor(self, guild):
+    async def test_other_league_still_advances_the_cursor(self, guild, store):
         """Out of scope means "not ours to act on", never "not yet read".
         Re-reading it every tick would wedge the watermark behind it forever."""
-        store = primed_store(confirmed_id=5, IncludeGlobal=True)
+        await prime(store, confirmed_id=5, include_global=True)
         poller = make_poller(store, [self.foreign(6), self.foreign(7)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["SeenIds"] == [6, 7]
+        assert sorted((await cursor_of(store)).seen_ids) == [6, 7]
 
-    async def test_global_events_are_always_in_scope(self, guild):
+    async def test_global_events_are_always_in_scope(self, guild, store):
         """The whole point of `IncludeGlobal`. A null league is not a mismatch."""
-        store = primed_store(IncludeGlobal=True)
+        await prime(store, include_global=True)
         poller = make_poller(store, [LeagueEventData(id=6, league=None, category="SYS", action="TMF", severity="ERR")])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.bot.dispatch.call_count == 1
 
-    async def test_own_league_is_in_scope(self, guild):
-        store = primed_store(IncludeGlobal=True)
+    async def test_own_league_is_in_scope(self, guild, store):
+        await prime(store, include_global=True)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
@@ -425,46 +397,94 @@ class TestLeagueScoping:
 
 
 class TestGating:
-    async def test_disabled_guild_is_a_no_op(self, guild):
-        store = dict(defaults_guild)
+    async def test_disabled_guild_is_a_no_op(self, guild, store):
         poller = make_poller(store, [evt(i) for i in range(1, 9)])
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.bot.dispatch.call_count == 0
-        assert store["ConfirmedId"] == 0
+        assert await store.event_cursors.get(1) is None
 
-    async def test_unconfigured_api_is_a_no_op(self, guild):
-        store = enabled_store()
+    async def test_unconfigured_api_is_a_no_op(self, guild, store):
+        await enable(store)
         poller = make_poller(store, [evt(1)])
         poller._api_conf = {}
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 0
+        assert await store.event_cursors.get(1) is None
 
-    async def test_unconfigured_league_is_a_no_op(self, guild):
+    async def test_unconfigured_league_is_a_no_op(self, guild, store):
         """`_league` is a plain dict only populated on successful setup."""
-        store = enabled_store()
+        await enable(store)
         poller = make_poller(store, [evt(1)])
         poller._league = {}
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["ConfirmedId"] == 0
+        assert await store.event_cursors.get(1) is None
 
 
 class TestHandlers:
-    async def test_a_failing_handler_does_not_block_the_cursor(self, guild, monkeypatch):
+    async def test_a_failing_handler_does_not_block_the_cursor(self, guild, store, monkeypatch):
         async def boom(_cog, _guild, _event):
             raise RuntimeError("handler exploded")
 
         monkeypatch.setitem(handlers.EVENT_HANDLERS, EventAction.PLAYER_SIGNED, boom)
 
-        store = primed_store()
+        await prime(store)
         poller = make_poller(store, [evt(6)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert store["SeenIds"] == [6]
+        assert sorted((await cursor_of(store)).seen_ids) == [6]
         assert poller.bot.dispatch.call_count == 1
+
+
+class TestCursorRace:
+    async def test_an_admin_move_during_a_poll_is_not_overwritten(self, guild, store, monkeypatch):
+        """`/rsc events cursor` used to lose to a poll that read the cursor before the move and saved after it."""
+
+        async def admin_moves_the_cursor(_cog, _guild, _event):
+            await store.event_cursors.move(1, confirmed_id=50, confirmed_created_at=datetime.now(UTC))
+
+        monkeypatch.setitem(handlers.EVENT_HANDLERS, EventAction.PLAYER_SIGNED, admin_moves_the_cursor)
+        await prime(store)
+        poller = make_poller(store, [evt(6)])
+
+        await poller.poll_league_events(guild, EventPollState())
+
+        cursor = await cursor_of(store)
+        assert (cursor.confirmed_id, cursor.seen_ids, cursor.total_processed) == (50, frozenset(), 0)
+
+
+class TestStatus:
+    async def _fields(self, poller: Poller, guild) -> dict[str, str | None]:
+        interaction = MagicMock(guild=guild)
+        interaction.response.send_message = AsyncMock()
+        await command_callback(EventMixIn._rsc_events_status)(poller, interaction)
+        sent = interaction.response.send_message.await_args
+        assert sent is not None
+        return {f.name: f.value for f in sent.kwargs["embed"].fields}
+
+    async def test_shows_the_cursor(self, guild, store):
+        await prime(store, confirmed_id=5, seen_ids=[6, 7])
+        await store.event_cursors.advance(
+            1,
+            expect=await cursor_of(store),
+            confirmed_id=5,
+            confirmed_created_at=None,
+            seen_ids=frozenset({6, 7}),
+            processed=4,
+        )
+
+        fields = await self._fields(make_poller(store, []), guild)
+
+        assert (fields["Confirmed Event ID"], fields["Pending Dedup IDs"], fields["Lifetime Processed"]) == ("5", "2", "4")
+        assert fields["Latest Event Time"] == "Never"
+
+    async def test_a_guild_never_bootstrapped_shows_zeroes(self, guild, store):
+        fields = await self._fields(make_poller(store, []), guild)
+
+        assert (fields["Confirmed Event ID"], fields["Pending Dedup IDs"], fields["Lifetime Processed"]) == ("0", "0", "0")
+        assert fields["Latest Event Time"] == "Never"

@@ -14,6 +14,7 @@ from rsc.abc import RSCMixIn
 from rsc.checks import bot_owner_required
 from rsc.const import API_TIMEOUT
 from rsc.db import EventSettings
+from rsc.db.state.event_cursor import Cursor
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, EmbedLimits, ErrorEmbed, SuccessEmbed
 from rsc.enums import EventAction, EventCategory
 from rsc.events.formatters import (
@@ -32,6 +33,7 @@ from rsc.events.models import (
     MAX_EVENTS_PER_TICK,
     MAX_WINDOW_LIMIT,
     SUPPRESSED_ACTIONS,
+    BatchPlan,
     EventPage,
     EventPollState,
     LeagueEventData,
@@ -143,19 +145,15 @@ class EventMixIn(RSCMixIn):
             return
 
         state.last_poll = datetime.now(UTC)
-        # The cursor keys. The settings keys in this group are read from the store.
-        settings = await self.config.custom("Events", str(guild.id)).all()
-
-        confirmed_id: int = settings["ConfirmedId"]
-        confirmed_at = self._parse_dt(settings["ConfirmedCreatedAt"])
-
-        if not confirmed_id and confirmed_at is None:
+        cursor = await self.store.event_cursors.get(guild.id)
+        if cursor is None:
             await self._bootstrap_cursor(guild)
             state.consecutive_failures = 0
             state.last_success = datetime.now(UTC)
             return
 
-        seen_ids = set(settings["SeenIds"])
+        confirmed_id = cursor.confirmed_id
+        seen_ids = set(cursor.seen_ids)
 
         # The window starts at the lagged watermark, so its oldest entries are
         # the ids already handled and awaiting confirmation. Ask for enough rows
@@ -171,7 +169,7 @@ class EventMixIn(RSCMixIn):
         )
 
         if page.count > MAX_BACKLOG:
-            await self._skip_backlog(guild, state, page.count, settings)
+            await self._skip_backlog(guild, state, page.count, cursor)
             return
 
         plan = plan_batch(
@@ -206,16 +204,15 @@ class EventMixIn(RSCMixIn):
         if embeds:
             await self._try_post_embeds(guild, embeds)
 
-        # One write per tick, and only when something actually moved. Red's JSON
-        # driver rewrites the whole cog file per set(), so an idle guild polling
-        # every 60s must not keep rewriting it.
+        # One write per tick, and only when something actually moved, so an idle
+        # guild polling every 60s does not write at all.
         #
         # Note this persists AFTER the whole batch, so a crash or cog reload
         # partway through re-runs every handler in the batch on restart. Handlers
-        # are expected to be idempotent for that reason - see the AnnouncedTrades
-        # dedup in rsc.transactions.trade_announce.
-        if plan.confirmed_id != confirmed_id or set(settings["SeenIds"]) != plan.seen_ids or processed:
-            await self._persist_poll(guild, plan, processed, confirmed_at)
+        # are expected to be idempotent for that reason - see the announced trades
+        # claim in rsc.transactions.trade_announce.
+        if plan.confirmed_id != confirmed_id or cursor.seen_ids != plan.seen_ids or processed:
+            await self._persist_poll(guild, cursor, plan, processed)
 
         state.processed_since_start += processed
         state.consecutive_failures = 0
@@ -229,14 +226,14 @@ class EventMixIn(RSCMixIn):
         if plan.remaining:
             log.debug("%d events remain queued for next tick", plan.remaining, guild=guild)
 
-    async def _skip_backlog(self, guild: discord.Guild, state: EventPollState, count: int, settings: dict):
+    async def _skip_backlog(self, guild: discord.Guild, state: EventPollState, count: int, cursor: Cursor):
         """Jump the cursor past an oversized backlog instead of draining it.
 
         Deliberately lossy, and the same decision bootstrap makes: posting
         hundreds of embeds would rate limit the channel for an hour and bury
         anything useful. The events remain retrievable via `/rsc events replay`.
         """
-        low = settings["ConfirmedId"]
+        low = cursor.confirmed_id
         cfg = self.store.settings.get(EventSettings, guild.id)
         newest = await self.newest_league_event(
             guild,
@@ -256,11 +253,11 @@ class EventMixIn(RSCMixIn):
             guild=guild,
         )
 
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(newest.id)
-        await conf.SeenIds.set([])
-        if newest.created_at:
-            await conf.ConfirmedCreatedAt.set(newest.created_at.isoformat())
+        await self.store.event_cursors.move(
+            guild.id,
+            confirmed_id=newest.id,
+            confirmed_created_at=newest.created_at or cursor.confirmed_created_at,
+        )
         state.watermark_history.clear()
 
         await self._try_post_embeds(guild, [backlog_summary_embed(count, low, newest.id)])
@@ -280,35 +277,35 @@ class EventMixIn(RSCMixIn):
             include_private=self.store.settings.get(EventSettings, guild.id).include_private,
             include_global=self.store.settings.get(EventSettings, guild.id).include_global,
         )
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(newest.id if newest else 0)
-        # Recorded even on an empty feed, so bootstrap does not run again.
-        await conf.ConfirmedCreatedAt.set((newest.created_at or datetime.now(UTC)).isoformat() if newest else datetime.now(UTC).isoformat())
-        await conf.SeenIds.set([])
+        # The cursor row is stored even on an empty feed, so bootstrap does not run again.
+        await self.store.event_cursors.move(
+            guild.id,
+            confirmed_id=newest.id if newest else 0,
+            confirmed_created_at=(newest.created_at if newest else None) or datetime.now(UTC),
+        )
         log.info(
             "Bootstrapped league event cursor at id %d (skipped backlog)",
             newest.id if newest else 0,
             guild=guild,
         )
 
-    async def _persist_poll(
-        self,
-        guild: discord.Guild,
-        plan,  # noqa: ANN001 - BatchPlan
-        processed: int,
-        previous_confirmed_at: datetime | None,
-    ):
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(plan.confirmed_id)
-        await conf.SeenIds.set(sorted(plan.seen_ids))
-
+    async def _persist_poll(self, guild: discord.Guild, cursor: Cursor, plan: BatchPlan, processed: int):
+        """Save the poll's result in one statement, unless the cursor moved since it was read."""
+        confirmed_at = cursor.confirmed_created_at
         newest_at = max((e.created_at for e in plan.to_process if e.created_at), default=None)
-        if newest_at and (previous_confirmed_at is None or newest_at > previous_confirmed_at):
-            await conf.ConfirmedCreatedAt.set(newest_at.isoformat())
+        if newest_at and (confirmed_at is None or newest_at > confirmed_at):
+            confirmed_at = newest_at
 
-        if processed:
-            total = await conf.TotalProcessed()
-            await conf.TotalProcessed.set(total + processed)
+        saved = await self.store.event_cursors.advance(
+            guild.id,
+            expect=cursor,
+            confirmed_id=plan.confirmed_id,
+            confirmed_created_at=confirmed_at,
+            seen_ids=frozenset(plan.seen_ids),
+            processed=processed,
+        )
+        if saved is None:
+            log.info("League event cursor moved during the poll. The next tick replays the batch.", guild=guild)
 
     async def _run_handler(self, guild: discord.Guild, event: LeagueEventData):
         action = event.event_action
@@ -452,16 +449,6 @@ class EventMixIn(RSCMixIn):
             chunks.append(current)
         return chunks
 
-    @staticmethod
-    def _parse_dt(value: str | None) -> datetime | None:
-        if not value:
-            return None
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
     # Group
 
     _rsc_events = app_commands.Group(
@@ -500,23 +487,22 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        # The cursor keys. Enabled is read from the store.
-        settings = await self.config.custom("Events", str(guild.id)).all()
+        cursor = await self.store.event_cursors.get(guild.id)
         state = self._event_state.get(guild.id)
 
         embed = BlueEmbed(title="League Event Poller Status")
         embed.add_field(name="Loop Running", value=str(self.rsc_events_loop.is_running()), inline=True)
         embed.add_field(name="Enabled", value=str(self.store.settings.get(EventSettings, guild.id).enabled), inline=True)
-        embed.add_field(name="Confirmed Event ID", value=str(settings["ConfirmedId"]), inline=True)
+        embed.add_field(name="Confirmed Event ID", value=str(cursor.confirmed_id if cursor else 0), inline=True)
 
-        confirmed_at = self._parse_dt(settings["ConfirmedCreatedAt"])
+        confirmed_at = cursor.confirmed_created_at if cursor else None
         embed.add_field(
             name="Latest Event Time",
             value=discord.utils.format_dt(confirmed_at, style="R") if confirmed_at else "Never",
             inline=True,
         )
-        embed.add_field(name="Pending Dedup IDs", value=str(len(settings["SeenIds"])), inline=True)
-        embed.add_field(name="Lifetime Processed", value=str(settings["TotalProcessed"]), inline=True)
+        embed.add_field(name="Pending Dedup IDs", value=str(len(cursor.seen_ids) if cursor else 0), inline=True)
+        embed.add_field(name="Lifetime Processed", value=str(cursor.total_processed if cursor else 0), inline=True)
 
         if state:
             embed.add_field(
@@ -691,19 +677,17 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        current = await self.config.custom("Events", str(guild.id)).ConfirmedId()
+        cursor = await self.store.event_cursors.get(guild.id)
 
-        view = ConfirmCursorView(interaction=interaction, current=current, target=id)
+        view = ConfirmCursorView(interaction=interaction, current=cursor.confirmed_id if cursor else 0, target=id)
         await view.prompt()
         await view.wait()
 
         if not view.result:
             return
 
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(id)
-        await conf.SeenIds.set([])
-        await conf.ConfirmedCreatedAt.set(datetime.now(UTC).isoformat())
+        # Unconditional, so a poll in flight loses its persist instead of undoing this move.
+        await self.store.event_cursors.move(guild.id, confirmed_id=id, confirmed_created_at=datetime.now(UTC))
         if state := self._event_state.get(guild.id):
             state.watermark_history.clear()
 

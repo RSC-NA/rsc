@@ -41,7 +41,7 @@ All are under `/rsc events`. The `/rsc` group has `default_permissions` of Manag
 
 ## Configuration
 
-Settings are stored in PostgreSQL as the `EventSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The cursor keys are still in the Red Config custom group `Events`, keyed by guild ID. The Red key is the name the settings importer reads from Red's data.
+Settings are stored in PostgreSQL as the `EventSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The cursor is state: one row per guild in the `event_cursors` table through `store.event_cursors` ([event_cursor.py](../../rsc/db/state/event_cursor.py)), with no row until the first poll. The Red key is the name the settings importer reads from Red's data.
 
 | Field | Red key | Default | Set by |
 |---|---|---|---|
@@ -53,10 +53,10 @@ Settings are stored in PostgreSQL as the `EventSettings` document ([docs.py](../
 | `category_filter` | `CategoryFilter` | empty | `/rsc events filter` |
 | `action_filter` | `ActionFilter` | empty | `/rsc events filter` |
 | `severity_filter` | `SeverityFilter` | empty | `/rsc events filter` |
-| | `ConfirmedId` | `0` | The poller (cursor watermark); `/rsc events cursor` |
-| | `ConfirmedCreatedAt` | `None` | The poller; `/rsc events cursor` |
-| | `SeenIds` | `[]` | The poller (IDs above the watermark already handled) |
-| | `TotalProcessed` | `0` | The poller |
+| cursor `confirmed_id` | `ConfirmedId` | no row | The poller (cursor watermark); `/rsc events cursor` |
+| cursor `confirmed_created_at` | `ConfirmedCreatedAt` | no row | The poller; `/rsc events cursor` |
+| cursor `seen_ids` | `SeenIds` | no row | The poller (IDs above the watermark already handled) |
+| cursor `total_processed` | `TotalProcessed` | no row | The poller |
 
 Filters store the API's short codes, for example `TRN` or `PTR`.
 
@@ -82,7 +82,7 @@ Filters store the API's short codes, for example `TRN` or `PTR`.
 - Newest event (bootstrap and backlog skip): same endpoint with `ordering=-id&limit=1`.
 - Replay: `GET /api/v1/integrations/events/<id>/`.
 
-**Cursor.** The cursor is the bot's own; the website keeps no "read" flag. `ConfirmedId` only advances to an ID first seen at least 5 minutes earlier (`WATERMARK_LAG`), because Postgres hands out IDs before commit and a lower ID can appear after a higher one. IDs above the watermark that were already handled sit in `SeenIds` so they are not repeated. State is saved once per tick, and only when something changed.
+**Cursor.** The cursor is the bot's own; the website keeps no "read" flag. `ConfirmedId` only advances to an ID first seen at least 5 minutes earlier (`WATERMARK_LAG`), because Postgres hands out IDs before commit and a lower ID can appear after a higher one. IDs above the watermark that were already handled sit in `SeenIds` so they are not repeated. State is saved once per tick in one statement, and only when something changed. The save is a compare-and-set: if `/rsc events cursor` or a backlog skip moved the cursor while the poll ran, the poll's save is dropped and the next tick reads from the new position.
 
 **Scope.** With `IncludeGlobal` on, the API returns events for any league sharing this server. `_in_scope` drops events from other leagues before dispatch or handlers run, so a sibling league's trade is never announced here. Events with no league are always in scope.
 
@@ -92,7 +92,7 @@ Filters store the API's short codes, for example `TRN` or `PTR`.
 
 - Turning it on never posts history. The first poll starts at the newest event. Use `/rsc events cursor` to rewind on purpose.
 - `IncludeGlobal` defaults to on, and every server with it on logs its own copy of global events.
-- Events are posted on the next poll, so up to one interval late. The cursor confirms them about 5 minutes later; until then they are re-read each poll and `SeenIds` (saved in Config) stops them being posted twice.
+- Events are posted on the next poll, so up to one interval late. The cursor confirms them about 5 minutes later; until then they are re-read each poll and `seen_ids` (saved on the cursor row) stops them being posted twice.
 - Handlers run before state is saved, so a crash or reload mid-batch re-runs the batch's handlers. Handlers must be idempotent (the trade announcer keeps its own dedup).
 - If the log channel is deleted or the bot loses permission there, the channel setting is cleared and events keep being processed without being posted. Set the channel again.
 - The interval is checked on the 30 second tick, so the real interval is rounded up to a multiple of 30 seconds.
