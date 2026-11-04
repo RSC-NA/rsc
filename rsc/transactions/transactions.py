@@ -31,6 +31,7 @@ from rscapi.models.transaction_response import TransactionResponse
 
 from rsc.abc import RSCMixIn
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import TransactionSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -60,7 +61,7 @@ from rsc.transactions.roles import (
     update_team_captain_discord,
 )
 from rsc.transactions.views import TradeAnnouncementModal, TransactionCard
-from rsc.types import Substitute, TransactionSettings
+from rsc.types import Substitute
 from rsc.utils import utils
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
@@ -81,20 +82,24 @@ FUTURE_TRADE_REGEX = re.compile(
 GM_TRADE_REGEX = re.compile(r"^(?P<gm>.+?) receives:$", re.IGNORECASE)
 PLAYER_TRADE_REGEX = re.compile(r"^@(?P<player>.+?)(?:\sto\s(?P<team>[a-z0-9\x20\x2d]+))?$", re.IGNORECASE)
 
-defaults = TransactionSettings(
-    TransChannel=None,
-    TransDMs=False,
-    TransLogChannel=None,
-    TransNotifications=False,
-    TransGMNotifications=False,
-    TransRole=None,
-    CutMessage=None,
-    ContractExpirationMessage=None,
-    Substitutes=[],
-    TradeAnnouncements=True,
-    TradeRoleUpdates=True,
-    AnnouncedTrades=[],
-)
+# The two `Trade*` switches govern what the bot does when the API reports a trade made
+# in the web UI (a `PTR` league event). Role updates have their own switch because they
+# edit real members on an external system's say-so. `AnnouncedTrades` is the only
+# announcement guard that survives a cursor rewind or a batch re-run after a reload.
+defaults = {
+    "TransChannel": None,
+    "TransDMs": False,
+    "TransLogChannel": None,
+    "TransNotifications": False,
+    "TransGMNotifications": False,
+    "TransRole": None,
+    "CutMessage": None,
+    "ContractExpirationMessage": None,
+    "Substitutes": [],
+    "TradeAnnouncements": True,
+    "TradeRoleUpdates": True,
+    "AnnouncedTrades": [],
+}
 
 
 # Noon - Eastern (-5) - Not DST aware
@@ -304,8 +309,9 @@ class TransactionMixIn(RSCMixIn):
         # Check if notifications are enabled. These gate two different channels,
         # so they have to be evaluated independently -- an AND here meant turning
         # off GM notifications also silenced the transaction committee.
-        tm_notify = await self._notifications_enabled(guild)
-        gm_notify = await self._gm_notifications_enabled(guild)
+        settings = self.store.settings.get(TransactionSettings, guild.id)
+        tm_notify = settings.notifications
+        gm_notify = settings.gm_notifications
         if not (tm_notify or gm_notify):
             return
 
@@ -442,12 +448,13 @@ class TransactionMixIn(RSCMixIn):
         log_channel = await self._trans_log_channel(interaction.guild)
         trans_channel = await self._trans_channel(interaction.guild)
         trans_role = await self._trans_role(interaction.guild)
-        notifications = await self._notifications_enabled(interaction.guild)
-        gm_notifications = await self._gm_notifications_enabled(interaction.guild)
-        dms = await self._trans_dms_enabled(interaction.guild)
-        trade_announcements = await self._trade_announcements_enabled(interaction.guild)
-        trade_role_updates = await self._trade_role_updates_enabled(interaction.guild)
-        cut_msg = await self._get_cut_message(interaction.guild) or "None"
+        settings = self.store.settings.get(TransactionSettings, interaction.guild.id)
+        notifications = settings.notifications
+        gm_notifications = settings.gm_notifications
+        dms = settings.dms
+        trade_announcements = settings.trade_announcements
+        trade_role_updates = settings.trade_role_updates
+        cut_msg = settings.cut_message or "None"
 
         settings_embed = discord.Embed(
             title="Transactions Settings",
@@ -499,11 +506,11 @@ class TransactionMixIn(RSCMixIn):
         guild = interaction.guild
         if not guild:
             return
-        status = await self._notifications_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).notifications
         log.debug(f"Current Notifications: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"Transaction Notifications: {status}", guild=guild)
-        await self._set_notifications(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(notifications=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=discord.Embed(
@@ -525,9 +532,9 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trade_announcements_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).trade_announcements
         status ^= True
-        await self._set_trade_announcements(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(trade_announcements=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -549,9 +556,9 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trade_role_updates_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).trade_role_updates
         status ^= True
-        await self._set_trade_role_updates(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(trade_role_updates=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -620,11 +627,11 @@ class TransactionMixIn(RSCMixIn):
         guild = interaction.guild
         if not guild:
             return
-        status = await self._gm_notifications_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).gm_notifications
         log.debug(f"Current GM Notifications: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"GM Notifications: {status}", guild=guild)
-        await self._set_gm_notifications(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(gm_notifications=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=discord.Embed(
@@ -643,11 +650,11 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trans_dms_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).dms
         log.debug(f"Current DM Status: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"New Transaction DMs Status: {status}", guild=guild)
-        await self._set_trans_dm(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(dms=status))
 
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
@@ -669,7 +676,7 @@ class TransactionMixIn(RSCMixIn):
         """Set transaction channel"""
         if not interaction.guild:
             return
-        await self._save_trans_channel(interaction.guild, channel.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(channel=channel.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -686,7 +693,7 @@ class TransactionMixIn(RSCMixIn):
         """Set transactions log channel"""
         if not interaction.guild:
             return
-        await self._save_trans_log_channel(interaction.guild, channel.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(log_channel=channel.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -702,7 +709,7 @@ class TransactionMixIn(RSCMixIn):
     async def _transactions_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
             return
-        await self._save_trans_role(interaction.guild, role.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(role=role.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -726,7 +733,7 @@ class TransactionMixIn(RSCMixIn):
 
         cutmsg = cutmsg_modal.cutmsg.value
 
-        await self._save_cut_message(interaction.guild, cutmsg)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(cut_message=cutmsg))
         cut_embed = discord.Embed(title="Cut Message", description=f"{cutmsg}", color=discord.Color.green())
         cut_embed.set_footer(text="Successfully configured new cut message.")
         await interaction.followup.send(embed=cut_embed, ephemeral=True)
@@ -2310,12 +2317,12 @@ class TransactionMixIn(RSCMixIn):
         )
 
     async def send_cut_msg(self, guild: discord.Guild, player: discord.Member) -> discord.Message | None:
-        dm_status = await self._trans_dms_enabled(guild)
+        dm_status = self.store.settings.get(TransactionSettings, guild.id).dms
 
         if not dm_status:
             return None
 
-        cutmsg = await self._get_cut_message(guild)
+        cutmsg = self.store.settings.get(TransactionSettings, guild.id).cut_message
         if not cutmsg:
             return None
 
@@ -3112,71 +3119,26 @@ class TransactionMixIn(RSCMixIn):
     # Config
 
     async def _trans_role(self, guild: discord.Guild) -> discord.Role | None:
-        trans_role_id = await self.config.custom("Transactions", str(guild.id)).TransRole()
-        return guild.get_role(trans_role_id)
-
-    async def _save_trans_role(self, guild: discord.Guild, trans_role_id: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransRole.set(trans_role_id)
+        trans_role_id = self.store.settings.get(TransactionSettings, guild.id).role
+        return guild.get_role(trans_role_id) if trans_role_id else None
 
     async def _trans_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("Transactions", str(guild.id)).TransChannel()
+        channel_id = self.store.settings.get(TransactionSettings, guild.id).channel
         if not channel_id:
             return None
         c = guild.get_channel(channel_id)
         if not c or not isinstance(c, discord.TextChannel):
             return None
         return c
-
-    async def _save_trans_channel(self, guild: discord.Guild, trans_channel: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransChannel.set(trans_channel)
 
     async def _trans_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("Transactions", str(guild.id)).TransLogChannel()
+        channel_id = self.store.settings.get(TransactionSettings, guild.id).log_channel
         if not channel_id:
             return None
         c = guild.get_channel(channel_id)
         if not c or not isinstance(c, discord.TextChannel):
             return None
         return c
-
-    async def _save_trans_log_channel(self, guild: discord.Guild, trans_log_channel: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransLogChannel.set(trans_log_channel)
-
-    async def _get_cut_message(self, guild: discord.Guild) -> str | None:
-        return await self.config.custom("Transactions", str(guild.id)).CutMessage()
-
-    async def _save_cut_message(self, guild: discord.Guild, message: str):
-        await self.config.custom("Transactions", str(guild.id)).CutMessage.set(message)
-
-    async def _notifications_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransNotifications()
-
-    async def _set_notifications(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransNotifications.set(enabled)
-
-    async def _gm_notifications_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransGMNotifications()
-
-    async def _set_gm_notifications(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransGMNotifications.set(enabled)
-
-    async def _trade_announcements_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TradeAnnouncements()
-
-    async def _set_trade_announcements(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TradeAnnouncements.set(enabled)
-
-    async def _trade_role_updates_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TradeRoleUpdates()
-
-    async def _set_trade_role_updates(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TradeRoleUpdates.set(enabled)
-
-    async def _trans_dms_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransDMs()
-
-    async def _set_trans_dm(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransDMs.set(enabled)
 
     async def _get_substitutes(self, guild: discord.Guild) -> list[Substitute]:
         return await self.config.custom("Transactions", str(guild.id)).Substitutes()

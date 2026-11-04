@@ -34,6 +34,7 @@ from rscapi.models.trade_object import TradeObject
 from rscapi.models.transaction_franchise import TransactionFranchise
 from rscapi.models.transaction_response import TransactionResponse
 
+from rsc.db import TransactionSettings
 from rsc.embeds import ErrorEmbed, YellowEmbed
 from rsc.enums import TransactionType
 from rsc.exceptions import RscException
@@ -514,14 +515,15 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
         log.debug("Event %d is not a trade transaction. Ignoring.", event.id, guild=guild)
         return
 
-    settings = await cog.config.custom("Transactions", str(guild.id)).all()
+    settings = cog.store.settings.get(TransactionSettings, guild.id)
+    announced: list[int] = await cog.config.custom("Transactions", str(guild.id)).AnnouncedTrades()
     transaction_id = response.id if response.id is not None else event.object_id
 
     # Announce
     skip_reason = None
-    if not settings["TradeAnnouncements"]:
+    if not settings.trade_announcements:
         skip_reason = "announcements are disabled"
-    elif transaction_id is not None and transaction_id in settings["AnnouncedTrades"]:
+    elif transaction_id is not None and transaction_id in announced:
         skip_reason = "it was already announced"
     elif event.created_at and datetime.now(UTC) - event.created_at > TRADE_ANNOUNCE_MAX_AGE:
         skip_reason = "the event is older than the announcement window"
@@ -548,7 +550,7 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
             )
 
     # Roles. Independent of the announcement so neither can suppress the other.
-    if not settings["TradeRoleUpdates"]:
+    if not settings.trade_role_updates:
         return
 
     errors = await apply_trade_role_updates(cog, guild, response)

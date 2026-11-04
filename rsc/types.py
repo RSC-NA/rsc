@@ -136,30 +136,3 @@ class LLMUsageRecord(TypedDict):
     day: str | None
     count: int
     tokens: int
-
-
-class TransactionSettings(TypedDict):
-    """Transaction channel configuration.
-
-    The three `Trade*` keys govern what the bot does when the API reports a trade
-    performed through the web UI (a `PTR` league event). Announcements and role
-    updates get separate switches because the role/nickname half is destructive:
-    it drives edits to real members from an external system.
-
-    `AnnouncedTrades` is a bounded ring of transaction ids already announced. It
-    is the only guard that survives a cursor rewind or a poll batch re-running
-    after a reload, so it must be persisted.
-    """
-
-    TransChannel: discord.TextChannel | None
-    TransDMs: bool
-    TransLogChannel: discord.TextChannel | None
-    TransNotifications: bool
-    TransGMNotifications: bool
-    TransRole: discord.Role | None
-    CutMessage: str | None
-    ContractExpirationMessage: str | None
-    Substitutes: list[Substitute]
-    TradeAnnouncements: bool
-    TradeRoleUpdates: bool
-    AnnouncedTrades: list[int]

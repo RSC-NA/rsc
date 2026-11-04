@@ -106,22 +106,22 @@ All commands are in the `/transactions` group, which is server-only. The group's
 
 ## Configuration
 
-Stored in a Red custom config group `Transactions`, keyed by guild ID (defaults in [transactions.py](../../rsc/transactions/transactions.py), type `TransactionSettings` in [types.py](../../rsc/types.py)):
+Settings are stored in PostgreSQL as the `TransactionSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. `Substitutes` and `AnnouncedTrades` are still in the Red custom config group `Transactions`, keyed by guild ID (defaults in [transactions.py](../../rsc/transactions/transactions.py)). The Red key is the name the settings importer reads from Red's data, and the name the commands above refer to.
 
-| Key | Default | Set by | Used for |
-| --- | --- | --- | --- |
-| `TransChannel` | `None` | `/transactions transactionchannel` | Where cards, trade cards, draft lines and announcements are posted. |
-| `TransLogChannel` | `None` | `/transactions logchannel` | Committee log (leave notices, "franchise channel not found" errors). |
-| `TransRole` | `None` | `/transactions role` | Role pinged in the log channel. Committee posts are skipped if it is unset. |
-| `TransNotifications` | `False` | `/transactions notifications` | Committee notice when a rostered player or GM leaves the server. |
-| `TransGMNotifications` | `False` | `/transactions gmnotifications` | Franchise-channel notice to the GM when a rostered player or GM leaves. |
-| `TransDMs` | `False` | `/transactions toggledm` | Whether the cut message is DMed. |
-| `CutMessage` | `None` | `/transactions cutmsg` | Text of the cut DM. |
-| `TradeAnnouncements` | `True` | `/transactions tools tradeannouncements` | Announce website trades. |
-| `TradeRoleUpdates` | `True` | `/transactions tools traderoleupdates` | Reapply roles and nicknames for website trades. |
-| `Substitutes` | `[]` | `/transactions sub` adds, `expire`, the expiry loop and `tools clearsublist` remove | Active temporary contracts (`date`, `player_in`, `player_out`, `team`, `gm`, `tier`, `franchise`). |
-| `AnnouncedTrades` | `[]` | The website-trade handler | The last 200 announced transaction IDs, used to avoid announcing a trade twice. |
-| `ContractExpirationMessage` | `None` | Nothing | Registered but never read or written. |
+| Field | Red key | Default | Set by | Used for |
+| --- | --- | --- | --- | --- |
+| `channel` | `TransChannel` | `None` | `/transactions transactionchannel` | Where cards, trade cards, draft lines and announcements are posted. |
+| `log_channel` | `TransLogChannel` | `None` | `/transactions logchannel` | Committee log (leave notices, "franchise channel not found" errors). |
+| `role` | `TransRole` | `None` | `/transactions role` | Role pinged in the log channel. Committee posts are skipped if it is unset. |
+| `notifications` | `TransNotifications` | `False` | `/transactions notifications` | Committee notice when a rostered player or GM leaves the server. |
+| `gm_notifications` | `TransGMNotifications` | `False` | `/transactions gmnotifications` | Franchise-channel notice to the GM when a rostered player or GM leaves. |
+| `dms` | `TransDMs` | `False` | `/transactions toggledm` | Whether the cut message is DMed. |
+| `cut_message` | `CutMessage` | `None` | `/transactions cutmsg` | Text of the cut DM. |
+| `trade_announcements` | `TradeAnnouncements` | `True` | `/transactions tools tradeannouncements` | Announce website trades. |
+| `trade_role_updates` | `TradeRoleUpdates` | `True` | `/transactions tools traderoleupdates` | Reapply roles and nicknames for website trades. |
+| | `Substitutes` | `[]` | `/transactions sub` adds, `expire`, the expiry loop and `tools clearsublist` remove | Active temporary contracts (`date`, `player_in`, `player_out`, `team`, `gm`, `tier`, `franchise`). |
+| | `AnnouncedTrades` | `[]` | The website-trade handler | The last 200 announced transaction IDs, used to avoid announcing a trade twice. |
+| `contract_expiration_message` | `ContractExpirationMessage` | `None` | Nothing | Registered but never read or written. |
 
 The module also relies on Discord roles found by name: "Subbed Out", "IR", "Captain", "Free Agent", "League", "General Manager", "Spectator", "Former Player", "Draft Eligible", each tier's role and `<Tier>FA` role, and franchise roles. Franchise transaction channels must be named `<franchise-name-lowercased-with-dashes>-transactions`.
 

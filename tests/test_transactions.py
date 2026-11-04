@@ -17,6 +17,7 @@ from rscapi.models.trade_object import TradeObject
 from rscapi.models.trade_player import TradePlayer
 from rscapi.models.league_player import LeaguePlayer
 
+from rsc.db import TransactionSettings
 from rsc.enums import Status, TransactionType
 from rsc.exceptions import (
     ApiError,
@@ -40,6 +41,7 @@ from rsc.utils import utils
 
 from .test_trade_announce import COMETS_GM, FLARES_GM, WOLVES_GM, pick_trade, player_update
 from .test_trade_announce import response as trade_response
+from .memory_store import MemoryStore
 from .utils import api_error, api_exception, command_callback
 
 
@@ -286,8 +288,7 @@ class TestMemberRemoveListener:
         m._league = {mock_guild.id: 1}
         m.players = AsyncMock()
         m.retire = AsyncMock()
-        m._notifications_enabled = AsyncMock(return_value=True)
-        m._gm_notifications_enabled = AsyncMock(return_value=True)
+        m.store = MemoryStore(mock_guild.id, TransactionSettings(notifications=True, gm_notifications=True))
         m.timezone = AsyncMock(return_value=ZoneInfo("UTC"))
         m._trans_log_channel = AsyncMock(return_value=MagicMock(spec=discord.TextChannel))
         m.announce_to_transaction_committee = AsyncMock()
@@ -357,13 +358,14 @@ class TestMemberRemoveListener:
         mixin.players.return_value = [player_before_retire]
         mixin.retire.return_value = _make_transaction_response(type=TransactionType.RETIRE, player_updates=[bad_update], id=1)
 
+        reads = mixin.store.settings.get = MagicMock(wraps=mixin.store.settings.get)
         with (
             patch("rsc.transactions.transactions.asyncio.sleep", new_callable=AsyncMock),
             caplog.at_level("ERROR", logger="red.rsc.transactions"),
         ):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
-        mixin._notifications_enabled.assert_not_awaited()
+        assert all(c.args[0] is not TransactionSettings for c in reads.call_args_list)
         mixin.announce_to_transaction_committee.assert_not_awaited()
         assert "unable to retire" in caplog.text
 
@@ -507,7 +509,7 @@ class TestMemberRemoveListener:
     async def test_committee_notified_when_gm_notifications_disabled(self, mock_audit_reason, mixin, mock_guild, mock_member):
         """The two toggles gate different channels and must not imply each other."""
         mock_audit_reason.return_value = (None, None)
-        mixin._gm_notifications_enabled.return_value = False
+        await mixin.store.settings.update(TransactionSettings, mock_guild.id, lambda s: s.replace(gm_notifications=False))
         mixin.players.return_value = [_make_league_player(mock_member.id, status=Status.ROSTERED)]
         mixin.retire.return_value = _make_transaction_response(
             type=TransactionType.RETIRE, player_updates=[_make_ptu(mock_member.id, status=Status.FORMER)]
@@ -522,7 +524,7 @@ class TestMemberRemoveListener:
     async def test_franchise_notified_without_a_log_channel(self, mock_audit_reason, mixin, mock_guild, mock_member):
         """The franchise channel does not depend on the transaction log channel."""
         mock_audit_reason.return_value = (None, None)
-        mixin._notifications_enabled.return_value = False
+        await mixin.store.settings.update(TransactionSettings, mock_guild.id, lambda s: s.replace(notifications=False))
         mixin._trans_log_channel.return_value = None
         mixin.players.return_value = [_make_league_player(mock_member.id, status=Status.ROSTERED)]
         mixin.retire.return_value = _make_transaction_response(
@@ -697,25 +699,20 @@ class TestTransactionBanner:
 class TestSendCutMsg:
     @pytest.fixture
     def mixin(self):
-        m = _create_mixin()
-        m._trans_dms_enabled = AsyncMock()
-        m._get_cut_message = AsyncMock()
-        return m
+        return _create_mixin()
 
     async def test_returns_none_when_dms_disabled(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = False
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=False, cut_message="You have been cut."))
         result = await mixin.send_cut_msg(mock_guild, mock_member)
         assert result is None
 
     async def test_returns_none_when_no_cut_message(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = True
-        mixin._get_cut_message.return_value = None
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=True))
         result = await mixin.send_cut_msg(mock_guild, mock_member)
         assert result is None
 
     async def test_sends_dm_when_enabled(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = True
-        mixin._get_cut_message.return_value = "You have been cut."
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=True, cut_message="You have been cut."))
         mock_msg = MagicMock(spec=discord.Message)
         mock_member.send = AsyncMock(return_value=mock_msg)
 

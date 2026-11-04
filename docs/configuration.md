@@ -1,6 +1,6 @@
 # Configuration
 
-Everything the bot needs set up in a server, in one place. All settings are **per server** (guild) and stored in Red's `Config`, so they survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
+Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature, except `LLMBlacklist` and the bot's bookkeeping keys, which are still in Red's `Config` until the migration moves them. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
 
 Each table lists the settings an admin sets. Keys the bot writes for its own bookkeeping (cursors, usage counters, open lobbies) are listed at the end. The module pages have the full detail.
 

@@ -73,7 +73,7 @@ Things worth knowing:
 
 ## Configuration storage
 
-The migration off Red ([plan](plans/red-migration/plan.md)) is moving settings into PostgreSQL, one Red group at a time. `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`. Groups not yet moved still use Red's `Config`, as described below.
+Settings live in PostgreSQL, one document per (guild, feature) in [rsc/db/settings/docs.py](../rsc/db/settings/docs.py). `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`. Runtime state (check-ins, substitutes, PermFA polls, usage counters, cursors, open lobbies) and `LLMBlacklist` still use Red's `Config`, as described below, until the migration ([plan](plans/red-migration/plan.md)) moves them. The Red keys are still registered so Red keeps reading its stored data.
 
 Settings are stored with Red's `Config` under identifier `6349109713`, almost all per guild (`register_guild`). Red keeps them in its data directory, so they survive restarts and code updates, and are included in Red's own backups.
 

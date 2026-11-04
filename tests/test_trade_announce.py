@@ -17,6 +17,7 @@ from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.team_franchise import TeamFranchise
 from rscapi.models.team_list import TeamList
 
+from rsc.db import TransactionSettings
 from rsc.events.models import LeagueEventData
 from rsc.transactions.trade_announce import (
     TRADE_ANNOUNCE_MAX_AGE,
@@ -26,6 +27,8 @@ from rsc.transactions.trade_announce import (
     build_trade_card,
     process_trade_event,
 )
+
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 1
 LEAGUE_ID = 7
@@ -610,6 +613,9 @@ class FakeConfig:
 def make_cog(store: dict, *, channel: MagicMock | None = None) -> MagicMock:
     cog = MagicMock()
     cog.config = FakeConfig(store)
+    cog.store = MemoryStore(
+        GUILD_ID, TransactionSettings(trade_announcements=store["TradeAnnouncements"], trade_role_updates=store["TradeRoleUpdates"])
+    )
     cog._league = {GUILD_ID: LEAGUE_ID}
     cog._trans_channel = AsyncMock(return_value=channel)
     cog.tiers = AsyncMock(return_value=[])
