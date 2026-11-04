@@ -62,22 +62,22 @@ The feature costs money on every question, so spending limits are built in: a pe
 
 ## Configuration
 
-Two Red `Config` custom groups. Everything is per guild. There are no environment variables.
+Everything is per guild. There are no environment variables.
 
-**`LLM`** (identifier: guild id)
+**Settings.** Stored in PostgreSQL as the `LLMSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data. `LLMBlacklist` still lives in Red's `Config` custom group `LLM` until its display order is settled (see the [migration plan](../plans/red-migration/plan.md)).
 
-| Key | Default | Set by |
-|---|---|---|
-| `LLMActive` | `False` | `/llm toggle` |
-| `OpenAIKey` | `None` | `/llm apikey` |
-| `OpenAIOrg` | `None` | `/llm organization` |
-| `LLMUserCooldown` | `20` (seconds) | `/llm cooldown` |
-| `LLMUserDailyCap` | `15` | `/llm dailycap per_user` |
-| `LLMGuildDailyCap` | `400` | `/llm dailycap per_guild` |
-| `LLMPublicAsk` | `True` | No command. Only changeable in Config or code. |
-| `LLMBlacklist` | `None` (empty list) | `/llm blacklist add` / `rm` |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `active` | `LLMActive` | `False` | `/llm toggle` |
+| `openai_key` | `OpenAIKey` | `None` | `/llm apikey` |
+| `openai_org` | `OpenAIOrg` | `None` | `/llm organization` |
+| `user_cooldown` | `LLMUserCooldown` | `20` (seconds) | `/llm cooldown` |
+| `user_daily_cap` | `LLMUserDailyCap` | `15` | `/llm dailycap per_user` |
+| `guild_daily_cap` | `LLMGuildDailyCap` | `400` | `/llm dailycap per_guild` |
+| `public_ask` | `LLMPublicAsk` | `True` | No command. Only changeable in the database or code. |
+| `blacklist` | `LLMBlacklist` | `None` (empty list) | `/llm blacklist add` / `rm`. Read from Red's `Config` for now. |
 
-**`LLMUsage`** (identifiers: guild id, user id; user id `0` is the server-wide total) stores `day` (`YYYY-MM-DD` in the guild timezone), `count` and `tokens`. A record resets the first time it is written on a new day.
+**Usage.** Red `Config` custom group **`LLMUsage`** (identifiers: guild id, user id; user id `0` is the server-wide total) stores `day` (`YYYY-MM-DD` in the guild timezone), `count` and `tokens`. A record resets the first time it is written on a new day.
 
 **Code constants** in [config.py](../../rsc/llm/config.py). Changing these needs a code change:
 
@@ -106,7 +106,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 
 ### Files
 
-- [llm.py](../../rsc/llm/llm.py): `LLMMixIn`. The Discord surface: `/ask`, the mention listener, the `/llm` command group, ticket summarization helpers (transcript and image collection, privacy check) and Config accessors. `answer_with_agent()` is the single entry point for both `/ask` and mentions.
+- [llm.py](../../rsc/llm/llm.py): `LLMMixIn`. The Discord surface: `/ask`, the mention listener, the `/llm` command group, ticket summarization helpers (transcript and image collection, privacy check) and the blacklist accessors. `answer_with_agent()` is the single entry point for both `/ask` and mentions.
 - [config.py](../../rsc/llm/config.py): models, ceilings and timeouts (table above).
 - [summarize.py](../../rsc/llm/summarize.py): the ModMail ticket summary. One multimodal Chat Completions call with no tools.
 - [rulebook.py](../../rsc/llm/rulebook.py): the in-memory rulebook index and BM25 search.
@@ -230,7 +230,7 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 
 ## Gotchas
 
-- `LLMPublicAsk` has no command. If it is ever set to `False`, only a Config edit turns `/ask` back on.
+- `LLMPublicAsk` has no command. If it is ever set to `False`, only a database edit turns `/ask` back on.
 - Ticket summaries need both the OpenAI organization and the key. `/ask` and mentions only need the key.
 - `/llm summarize` does not check whether the AI is enabled, and it is not counted against the cooldown, the caps or `LLMUsage`.
 - The ModMail check in `/llm summarize` is commented out. Any private channel or thread that passes the privacy check can be summarized.

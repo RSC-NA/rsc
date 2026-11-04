@@ -107,8 +107,11 @@ def write_target(node: ast.expr, src: str) -> tuple[Target, ast.expr] | None:
     return (Target(*found[:2], func.value.attr, found[2]), node.value.args[0]) if found else None
 
 
+SKIP: set[str] = set()
+
+
 def is_setting(t: Target, groups: set[str]) -> bool:
-    return t.group in groups and t.key in SETTINGS_MAP[t.group][1]
+    return t.group in groups and t.key in SETTINGS_MAP[t.group][1] and f"{t.group}.{t.key}" not in SKIP
 
 
 def seg(src: str, node: ast.AST) -> str:
@@ -307,8 +310,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("groups", nargs="+", choices=sorted(SETTINGS_MAP), help="Red groups to port")
     parser.add_argument("--dry-run", action="store_true", help="report only, write nothing")
+    parser.add_argument("--skip", action="append", default=[], metavar="GROUP.KEY", help="leave this key on Config")
     args = parser.parse_args()
     groups = set(args.groups)
+    SKIP.update(args.skip)
 
     files = sorted(p for p in RSC.rglob("*.py") if "migrations" not in p.parts)
     sources = {p: p.read_text(encoding="utf-8") for p in files}

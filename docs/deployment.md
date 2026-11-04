@@ -114,7 +114,7 @@ Routes and payloads are described in [Architecture: web server](architecture.md#
 
 ## Secrets
 
-The production bot keeps no secrets in files of its own. They live in Red's data directory:
+The production bot keeps no secrets in files of its own. The per-server keys live in the PostgreSQL database, and the bot token in Red's data directory:
 
 | Secret | Where it's set |
 |---|---|
@@ -123,15 +123,18 @@ The production bot keeps no secrets in files of its own. They live in Red's data
 | ballchasing.com API key | `/ballchasing key`, per guild |
 | OpenAI key and organization | `/llm apikey`, `/llm organization`, per guild |
 | Combines lobby API URL | `/combinemanager api`, per guild. The Dev League API URL is hard-coded |
+| PostgreSQL password | `POSTGRES_PASSWORD` in `~/repos/rsc/.env`, and inside `DATABASE_URL` in the systemd drop-in |
 | Sentry DSN | `SENTRY_DSN` environment variable on the host. It only allows sending events, but keep it out of the repo |
 
-This makes the Red data directory sensitive: protect it and its backups accordingly.
+This makes the database, Red's data directory and their backups sensitive: protect them accordingly.
 
 ## Backups
 
 [scripts/bot_backup.sh](../scripts/bot_backup.sh) archives Red's data directory (`~/.local/share/Red-DiscordBot`) and its instance registry (`~/.config/Red-DiscordBot/config.json`, which maps each instance name to its data path) to `~/backup/rsc_bot_backup.tar.gz`, then overwrites the copy in the `gs://rsc-storage-bucket` Google Cloud Storage bucket. If `tar` fails, the bucket keeps the previous backup. It needs `gcloud` authenticated on the host. Run it on a schedule (for example from cron). Only one copy is kept in the bucket, so each run overwrites the last.
 
 To restore, stop the bot, run `tar -xzf rsc_bot_backup.tar.gz -C /` as the bot's user (the archive stores both directories by absolute path), and start the bot again.
+
+The archive does not include the PostgreSQL database, which now holds the per-server settings. A `pg_dump` job replaces this script later in the migration ([plan](plans/red-migration/plan.md), Phase 5).
 
 ## Future: Docker
 

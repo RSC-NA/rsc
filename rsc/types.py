@@ -142,19 +142,6 @@ class DevLeagueSettings(TypedDict):
     LobbyMessages: dict[str, dict]
 
 
-class LLMSettings(TypedDict):
-    LLMActive: bool
-    LLMBlacklist: list[discord.TextChannel] | None
-    OpenAIKey: str | None
-    OpenAIOrg: str | None
-    # Spend controls. The league is funded personally, so the agent is capped
-    # per user and per guild rather than left open-ended.
-    LLMUserCooldown: int
-    LLMUserDailyCap: int
-    LLMGuildDailyCap: int
-    LLMPublicAsk: bool
-
-
 class LLMUsageRecord(TypedDict):
     """Per-day question and token counts, keyed by (guild id, user id).
 
