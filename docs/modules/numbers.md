@@ -28,11 +28,11 @@ Tracker management (adding, linking, merging trackers) is in [trackers](./tracke
 
 ## Configuration
 
-Stored in the custom Config group `Numbers`, keyed by guild ID.
+Stored in PostgreSQL as the `NumbersSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `NumbersRole` | `None` | `/numbers role` |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `role` | `NumbersRole` | `None` | `/numbers role` |
 
 ## Background work
 
@@ -40,7 +40,7 @@ None.
 
 ## How it works
 
-- [numbers.py](../../rsc/numbers/numbers.py): `NumberMixIn`, the commands, `has_numbers_perms()`, the MMR helpers and Config.
+- [numbers.py](../../rsc/numbers/numbers.py): `NumberMixIn`, the commands, `has_numbers_perms()`, the MMR helpers and the role lookup.
 
 `mmr_pulls()` calls `NumbersApi.numbers_mmr_list` and pages through every result. It accepts filters for pull date, Discord member, RSC ID range and Psyonix season, though the commands only use member and season. `calculate_mmr_peaks()` takes the maximum `*_season_peak` per playlist. `filter_no_games_played_mmr_pulls()` drops pulls with no games in any playlist and pulls whose three games-played counts match one already kept.
 

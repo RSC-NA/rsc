@@ -219,7 +219,3 @@ class EventSettings(TypedDict):
     IncludePrivate: bool
     IncludeGlobal: bool
     TotalProcessed: int
-
-
-class NumbersSettings(TypedDict):
-    NumbersRole: discord.Role | None

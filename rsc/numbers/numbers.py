@@ -7,15 +7,15 @@ from rscapi.models.paginated_player_mmr_list import PaginatedPlayerMMRList
 from rscapi.models.player_mmr import PlayerMMR
 
 from rsc.abc import RSCMixIn
+from rsc.db import NumbersSettings
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, GreenEmbed, YellowEmbed
 from rsc.exceptions import RscException
 from rsc.pagination import iter_pages
-from rsc.types import NumbersSettings
 
 log = logging.getLogger("red.rsc.transactions")
 
 
-defaults_guild = NumbersSettings(NumbersRole=None)
+defaults_guild = {"NumbersRole": None}
 
 
 class NumberMixIn(RSCMixIn):
@@ -81,7 +81,7 @@ class NumberMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_numbers_role(guild, role)
+        await self.store.settings.update(NumbersSettings, guild.id, lambda s: s.replace(role=role.id))
 
         embed = GreenEmbed(
             title="Numbers Role Configured",
@@ -272,14 +272,6 @@ class NumberMixIn(RSCMixIn):
 
             return [pull async for pull in iter_pages(fetch)]
 
-    # Config
-
     async def _get_numbers_role(self, guild: discord.Guild) -> discord.Role | None:
-        role_id = await self.config.custom("Numbers", str(guild.id)).NumbersRole()
-        r = guild.get_role(role_id)
-        if not r:
-            return None
-        return r
-
-    async def _set_numbers_role(self, guild: discord.Guild, role: discord.Role):
-        await self.config.custom("Numbers", str(guild.id)).NumbersRole.set(role.id)
+        role_id = self.store.settings.get(NumbersSettings, guild.id).role
+        return guild.get_role(role_id) if role_id else None
