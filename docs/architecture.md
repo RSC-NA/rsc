@@ -43,9 +43,12 @@ When mixin A needs something from mixin B, add an abstract declaration to `RSCMi
 ## Lifecycle
 
 ```
-RSC.__init__           register Config defaults, start DMHelper, build lobby runners
+RSC.__init__           build the Store from DATABASE_URL, register Config defaults,
+                       start DMHelper, build lobby runners
    │
-cog_load() ───┐
+cog_load()             open the Store (fills the settings cache), subscribe the
+   │                   API, league and ballchasing rebuilds to settings changes
+   ├──────────┐
 on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load AND every on_ready/reconnect)
                     ├─ start_webapp()               bind localhost:8008 once
                     ├─ add_dynamic_items(...)       persistent buttons
@@ -57,7 +60,7 @@ on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load
                          └─ TaskGroup: FA cache, PermFA timers, ballchasing,
                                        tiers, franchises, teams, seasons, activity check
 cog_unload()           cancel loops and timers, remove dynamic items, drop DM queue,
-                       close ballchasing + API sessions, stop the web server
+                       close ballchasing + API sessions, stop the web server, close the Store
 ```
 
 Things worth knowing:
@@ -69,6 +72,8 @@ Things worth knowing:
 - The DM queue is discarded on unload, not drained, so a reload never blocks behind a large batch of DMs.
 
 ## Configuration storage
+
+The migration off Red ([plan](plans/red-migration/plan.md)) is moving settings into PostgreSQL, one Red group at a time. `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`. Groups not yet moved still use Red's `Config`, as described below.
 
 Settings are stored with Red's `Config` under identifier `6349109713`, almost all per guild (`register_guild`). Red keeps them in its data directory, so they survive restarts and code updates, and are included in Red's own backups.
 

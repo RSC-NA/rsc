@@ -49,6 +49,7 @@ from rscapi.models.tracker_link import TrackerLink
 from rscapi.models.tracker_link_stats import TrackerLinkStats
 from rscapi.models.transaction_response import TransactionResponse
 
+from rsc.db import Store
 from rsc.enums import (
     MatchFormat,
     MatchTeamEnum,
@@ -82,6 +83,7 @@ class RSCMixIn(ABC):
 
     bot: Red
     config: RedConfig
+    store: Store
 
     _league: dict[int, int]
     _api_conf: dict[int, ApiConfig]

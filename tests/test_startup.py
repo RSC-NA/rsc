@@ -15,6 +15,7 @@ from aiohttp import (
     ServerTimeoutError,
 )
 
+import rsc
 from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollButton
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
@@ -433,8 +434,38 @@ def _unloadable_cog(**attrs):
         "close_ballchasing_sessions": AsyncMock(),
         "close_api_clients": AsyncMock(),
         "_web_runner": None,
+        "store": MagicMock(close=AsyncMock()),
     }
     return _create_cog(**(defaults | attrs))
+
+
+class TestCogLoad:
+    async def test_refuses_to_load_without_database_url(self, monkeypatch):
+        monkeypatch.delenv("DATABASE_URL", raising=False)
+        monkeypatch.delenv("SENTRY_DSN", raising=False)
+        bot = MagicMock(add_cog=AsyncMock())
+
+        with pytest.raises(RuntimeError, match="DATABASE_URL is not set"):
+            await rsc.setup(bot)
+
+        bot.add_cog.assert_not_awaited()
+
+    async def test_fills_the_settings_cache_before_setup(self):
+        calls = []
+        store = MagicMock(start=AsyncMock(side_effect=lambda: calls.append("store")))
+        cog = _create_cog(store=store, setup=AsyncMock(side_effect=lambda: calls.append("setup")))
+
+        await cog.cog_load()
+
+        assert calls == ["store", "setup"]
+
+    async def test_a_database_that_cannot_be_reached_fails_the_load(self):
+        cog = _create_cog(store=MagicMock(start=AsyncMock(side_effect=OSError("connection refused"))), setup=AsyncMock())
+
+        with pytest.raises(OSError, match="connection refused"):
+            await cog.cog_load()
+
+        cog.setup.assert_not_awaited()
 
 
 class TestCogUnload:
@@ -468,6 +499,13 @@ class TestCogUnload:
             assert recorder not in root.handlers
         finally:
             root.removeHandler(recorder)
+
+    async def test_closes_the_store(self):
+        cog = _unloadable_cog()
+
+        await cog.cog_unload()
+
+        cog.store.close.assert_awaited_once()
 
 
 class TestStartWebapp:

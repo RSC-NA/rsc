@@ -9,6 +9,7 @@ How the production bot is installed and updated. Today it runs on a VPS from a u
 - One Red instance, `rscbot2` (the bot account), that has joined every RSC server it serves. Each server is a guild with its own API URL, key and league configured.
 - The systemd unit `red2@rscbot2.service`, an instance of the `/etc/systemd/system/red2@.service` template. Its drop-in, `/etc/systemd/system/red2@rscbot2.service.d/override.conf`, sets the interpreter and the Sentry DSN (see [The systemd unit](#the-systemd-unit)).
 - The cog itself, installed from this GitHub repo through Red's Downloader.
+- PostgreSQL 17, from the `db` service in [compose.yaml](../compose.yaml), bound to `127.0.0.1:5432`. The cog keeps its settings there and will not load unless Red's environment has `DATABASE_URL` pointing at it.
 - Red's data directory (`~/.local/share/Red-DiscordBot`), which holds every guild's `Config` values and the installed cog code, and Red's instance registry (`~/.config/Red-DiscordBot/config.json`), which maps each instance name to its data path.
 - Two other Red instances on the same host, `RSCBot` and `RSC6Mans`, run from their own `red@.service` units. They share the instance registry and the data directory root with `rscbot2`, so anything that rewrites `config.json` (such as `redbot-setup`) affects all three.
 - Optionally, the RSC website on the same host or reachable through a local proxy, so it can post lobby webhooks to `localhost:8008`.
@@ -33,9 +34,16 @@ How the production bot is installed and updated. Today it runs on a VPS from a u
 
    Pick an instance name and data location. You need the bot token from the Discord developer portal. Enable the privileged gateway intents for the bot there, as Red's install guide describes; the cog reads member lists and roles.
 
-3. **Run it under systemd** with a drop-in that points at the venv and sets the Sentry DSN. See [The systemd unit](#the-systemd-unit).
+3. **Start PostgreSQL and create the schema.** Put `POSTGRES_PASSWORD` in `~/repos/rsc/.env`, then:
 
-4. **Start Red**, then install and load the cog from Discord:
+   ```sh
+   cd ~/repos/rsc && docker compose up -d db
+   DATABASE_URL=postgresql://rsc:<password>@127.0.0.1:5432/rsc .venv/bin/alembic upgrade head
+   ```
+
+4. **Run it under systemd** with a drop-in that points at the venv and sets `DATABASE_URL` and the Sentry DSN. See [The systemd unit](#the-systemd-unit).
+
+5. **Start Red**, then install and load the cog from Discord:
 
    ```
    [p]load downloader
@@ -46,21 +54,22 @@ How the production bot is installed and updated. Today it runs on a VPS from a u
    [p]slash sync
    ```
 
-5. **Configure each server.** See [Configuration](configuration.md). At minimum, in every guild: `/rsc url`, `/rsc key`, `/rsc league`. Then work through the feature settings that guild uses.
+6. **Configure each server.** See [Configuration](configuration.md). At minimum, in every guild: `/rsc url`, `/rsc key`, `/rsc league`. Then work through the feature settings that guild uses.
 
 ### The systemd unit
 
-`red2@.service` sets `User`, `Restart=always` and a default `ExecStart`. The instance's drop-in replaces the interpreter and adds the Sentry DSN, so errors go to the `rsc-discord-bot` Sentry project (see [External services](external-services.md#sentry)):
+`red2@.service` sets `User`, `Restart=always` and a default `ExecStart`. The instance's drop-in replaces the interpreter, sets `DATABASE_URL`, and adds the Sentry DSN, so errors go to the `rsc-discord-bot` Sentry project (see [External services](external-services.md#sentry)):
 
 ```
 # /etc/systemd/system/red2@rscbot2.service.d/override.conf
 [Service]
+Environment=DATABASE_URL=postgresql://rsc:<password>@127.0.0.1:5432/rsc
 Environment=SENTRY_DSN=<dsn>
 ExecStart=
 ExecStart=/home/nickm/repos/rsc/.venv/bin/python -O -m redbot --no-prompt --owner 138778232802508801 %I
 ```
 
-The empty `ExecStart=` clears the command inherited from the template; without it systemd sees two commands and refuses to start the unit. Leaving the template alone keeps the change to this one instance. After editing the drop-in, run `sudo systemctl daemon-reload`, then check `systemctl show red2@rscbot2.service -p ExecStart` lists only the `.venv` interpreter. Without the DSN the bot runs normally and reports nothing.
+The empty `ExecStart=` clears the command inherited from the template; without it systemd sees two commands and refuses to start the unit. Leaving the template alone keeps the change to this one instance. After editing the drop-in, run `sudo systemctl daemon-reload`, then check `systemctl show red2@rscbot2.service -p ExecStart` lists only the `.venv` interpreter. Without the DSN the bot runs normally and reports nothing. Without `DATABASE_URL`, `[p]load rsc` fails with `DATABASE_URL is not set`, and the same happens if the database is unreachable when the cog loads.
 
 `Restart=always` brings the bot back after a crash, a VPS reboot, `[p]restart` and `[p]shutdown`. Logs go to `journalctl -u red2@rscbot2.service` as well as Red's own log files (see [Operations](operations.md)).
 

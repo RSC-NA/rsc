@@ -1,6 +1,7 @@
 import asyncio
 import itertools
 import logging
+import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -37,6 +38,7 @@ from rsc.developer import DeveloperMixIn
 from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
+from rsc.db import BallchasingSettings, DatabaseConfig, GuildSettings, Store
 from rsc.const import API_RETRIES, API_RETRY_EXCEPTIONS, DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
@@ -96,6 +98,13 @@ DYNAMIC_ITEMS = (
 )
 
 
+def _database_config() -> DatabaseConfig:
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        raise RuntimeError("DATABASE_URL is not set. The RSC cog keeps its settings in PostgreSQL, so Red needs it in its environment.")
+    return DatabaseConfig(url)
+
+
 class RSC(
     AdminAGMMixIn,
     AdminAuditMixIn,
@@ -138,6 +147,7 @@ class RSC(
 ):
     def __init__(self, bot: Red):
         self.bot = bot
+        self.store = Store.create(_database_config())
         self.config = Config.get_conf(self, identifier=6349109713, force_registration=True)
 
         self.config.register_guild(**defaults_guild)
@@ -177,6 +187,10 @@ class RSC(
     async def cog_load(self):
         """Perform initial bot setup on Cog reload"""
         log.debug("In cog_load()")
+        # Before setup() and before Red adds the cog's listeners, so no settings read finds an empty cache.
+        await self.store.start()
+        self.store.settings.subscribe(GuildSettings, self._guild_settings_changed)
+        self.store.settings.subscribe(BallchasingSettings, self._ballchasing_settings_changed)
         try:
             await self.setup()
         except ExceptionGroup as eg:
@@ -212,6 +226,7 @@ class RSC(
             await self._web_runner.cleanup()
             self._web_runner = None
             self._web_site = None
+        await self.store.close()
 
     async def setup(self):
         """Prepare the bot API and caches. Requires API configuration"""
@@ -335,6 +350,16 @@ class RSC(
         except* Exception as eg:
             for exc in eg.exceptions:
                 log.exception(f"Setup Error: {exc!r}", exc_info=exc, guild=guild)
+
+    async def _guild_settings_changed(self, guild_id: int, settings: GuildSettings):
+        """Rebuild the API configuration and the league cache, whether a command or a script changed them."""
+        guild = self.bot.get_guild(guild_id)
+        if guild is None:
+            return
+        if settings.api_url and settings.api_key:
+            await self.prepare_api(guild)
+        if settings.league:
+            self._league[guild_id] = settings.league
 
     async def prepare_league(self, guild: discord.Guild):
         league = await self._get_league(guild)

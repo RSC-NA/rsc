@@ -52,17 +52,26 @@ class Store:
         self.permfa_polls = PermFAPolls(db)
 
     @classmethod
+    def create(cls, config: DatabaseConfig, *, sweep_interval: float | None = 5.0) -> Self:
+        """Build the store without connecting. `start()` connects and fills the settings cache."""
+        return cls(Database.create(config), sweep_interval=sweep_interval)
+
+    @classmethod
     async def open(cls, config: DatabaseConfig, *, sweep_interval: float | None = 5.0) -> Self:
-        """Connect and load every settings document. Raises if the database is unreachable,
-        so the bot fails at startup instead of on the first command. Pass `sweep_interval=None`
-        in tests that drive `settings.refresh()` by hand."""
-        store = cls(Database.create(config), sweep_interval=sweep_interval)
-        try:
-            await store.settings.start()
-        except BaseException:
-            await store._db.close()
-            raise
+        """`create()` then `start()`. Pass `sweep_interval=None` in tests that drive
+        `settings.refresh()` by hand."""
+        store = cls.create(config, sweep_interval=sweep_interval)
+        await store.start()
         return store
+
+    async def start(self) -> None:
+        """Connect and load every settings document. Raises if the database is unreachable,
+        so the bot fails at startup instead of on the first command."""
+        try:
+            await self.settings.start()
+        except BaseException:
+            await self._db.close()
+            raise
 
     def lobby_book(self, kind: LobbyKind, card_type: type[C]) -> LobbyBook[C]:
         return LobbyBook(self._db, kind, card_type)

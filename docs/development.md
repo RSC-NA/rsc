@@ -32,30 +32,40 @@ Three dependencies come from git rather than PyPI (see `[tool.uv.sources]` in [p
 
 ## Run a development bot
 
-The bot is a [Red-DiscordBot](https://docs.discord.red/en/stable/) cog, so you run Red and load the cog into it.
+The bot is a [Red-DiscordBot](https://docs.discord.red/en/stable/) cog, so you run Red and load the cog into it. The cog keeps its settings in PostgreSQL and will not load unless Red's environment has `DATABASE_URL`.
 
-1. Create a Red instance once. The name `rsc` matches the VS Code launch config:
+1. Start PostgreSQL from [compose.yaml](../compose.yaml) and create the schema:
+
+   ```sh
+   POSTGRES_PASSWORD=<password> docker compose up -d db
+   export DATABASE_URL=postgresql://rsc:<password>@127.0.0.1:5432/rsc
+   uv run alembic upgrade head
+   ```
+
+   To start from your existing Red settings, import them with [scripts/import_red_settings.py](../scripts/import_red_settings.py), see [Scripts](scripts.md).
+
+2. Create a Red instance once. The name `rsc` matches the VS Code launch config:
 
    ```sh
    uv run redbot-setup
    ```
 
-2. Start it:
+3. Start it from the shell that has `DATABASE_URL` set:
 
    ```sh
    uv run redbot rsc --dev --debug
    ```
 
-   Or use the **Python: RedBot** configuration in [.vscode/launch.json](../.vscode/launch.json), which runs the same thing under the debugger.
+   Or use the **Python: RedBot** configuration in [.vscode/launch.json](../.vscode/launch.json), which runs the same thing under the debugger. Add `DATABASE_URL` to its `env`.
 
-3. In Discord, point Red at your working copy and load the cog. The path is the repo root, because the cog package is the `rsc/` folder inside it:
+4. In Discord, point Red at your working copy and load the cog. The path is the repo root, because the cog package is the `rsc/` folder inside it:
 
    ```
    [p]addpath /path/to/rsc
    [p]load rsc
    ```
 
-4. Enable and sync the slash commands. Red keeps cog app commands disabled until you enable them:
+5. Enable and sync the slash commands. Red keeps cog app commands disabled until you enable them:
 
    ```
    [p]slash enablecog RSC
@@ -64,7 +74,7 @@ The bot is a [Red-DiscordBot](https://docs.discord.red/en/stable/) cog, so you r
 
    Re-sync whenever a command's name, options, choices or description change. Code changes inside a command body need only a reload.
 
-5. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which on a dev instance is you.
+6. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which on a dev instance is you.
 
 After editing code, `[p]reload rsc` picks it up. A reload runs `cog_unload()` then `cog_load()`, which cancels and restarts every task loop and re-registers the persistent buttons. See [Architecture: lifecycle](architecture.md#lifecycle).
 

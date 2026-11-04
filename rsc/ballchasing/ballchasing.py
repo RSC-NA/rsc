@@ -23,6 +23,7 @@ from rsc.ballchasing import groups, process, validation
 from rsc.ballchasing.modals import ReportMatchModal, score_error
 from rsc.ballchasing.views import ChampionsCard, MatchResultCard, ResultCard
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import BallchasingSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     ErrorEmbed,
@@ -165,6 +166,12 @@ class BallchasingMixIn(RSCMixIn):
             return
 
         await self._install_ballchasing_api(guild, api)
+
+    async def _ballchasing_settings_changed(self, guild_id: int, settings: BallchasingSettings):
+        """Rebuild the client when the token changes, whether a command or a script changed it."""
+        guild = self.bot.get_guild(guild_id)
+        if guild is not None:
+            await self.prepare_ballchasing(guild)
 
     @staticmethod
     async def _open_ballchasing_api(token: str) -> ballchasing.Api:
