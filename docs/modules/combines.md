@@ -61,14 +61,14 @@ Every `/combinemanager` reply is private; only the guide card itself is posted p
 
 ## Configuration
 
-Stored in the Red Config custom group `Combines`, keyed by guild ID.
+Settings are stored in PostgreSQL as the `CombinesSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. `LobbyMessages` is still in the Red Config custom group `Combines`, keyed by guild ID. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `Active` | `False` | `/combinemanager start` (True), `/combinemanager stop` (False) |
-| `CombinesApi` | `None` | `/combinemanager api` |
-| `CombinesCategory` | `None` (a category ID) | `/combinemanager category` |
-| `LobbyMessages` | `{}` | Written by the lobby runner: lobby ID to the card and its message IDs, kept until teardown. See [lobbies](./lobbies.md). |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `active` | `Active` | `False` | `/combinemanager start` (True), `/combinemanager stop` (False) |
+| `api_url` | `CombinesApi` | `None` | `/combinemanager api` |
+| `category` | `CombinesCategory` | `None` (a category ID) | `/combinemanager category` |
+| | `LobbyMessages` | `{}` | Written by the lobby runner: lobby ID to the card and its message IDs, kept until teardown. See [lobbies](./lobbies.md). |
 
 The module also relies on roles found by name: `League` (players who may join lobby voice channels), `Admin` (must exist for `start`), and optionally `Muted` (can see lobby channels but not connect or speak).
 
@@ -91,7 +91,7 @@ The module also relies on roles found by name: `League` (players who may join lo
 ## How it works
 
 - [combines.py](../../rsc/combines/combines.py): `CombineMixIn` and the `/combines` player commands. The `active_combines` decorator blocks `checkin`, `checkout` and `lobbyinfo` unless combines are active and the API URL is set. `combine_players_from_lobby` resolves a lobby's players to guild members and is also used by the shared runner.
-- [manager.py](../../rsc/combines/manager.py): `CombineManagerMixIn`, the `/combinemanager` commands, Config registration and getters/setters, channel creation for `start`, and overflow category cleanup for `stop`. `_no_category_msg` tells a category that was never set apart from one that was deleted, for `start`, `guide` and `settings`. `stop` ends open lobbies with the shared runner's `end_now`; `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py). `guide` finds an already posted guide with `is_combines_guide`.
+- [manager.py](../../rsc/combines/manager.py): `CombineManagerMixIn`, the `/combinemanager` commands, Config registration, the category lookup, channel creation for `start`, and overflow category cleanup for `stop`. `_no_category_msg` tells a category that was never set apart from one that was deleted, for `start`, `guide` and `settings`. `stop` ends open lobbies with the shared runner's `end_now`; `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py). `guide` finds an already posted guide with `is_combines_guide`.
 - [api.py](../../rsc/combines/api.py): calls to the combines API. Each sends `discord_id` and `guild_id` as query parameters to `<api>/check_in`, `<api>/check_out`, `<api>/active` and `<api>/lobby/[<id>]` through the shared request helper in [rsc/lobbies/api.py](../../rsc/lobbies/api.py), which has a 10 second timeout and turns every failure into `SiteUnavailable`. A reply with `status` and `message` is treated as a status message; anything else is parsed as lobbies.
 - [models.py](../../rsc/combines/models.py): pydantic models for the webhook and API payloads (`CombinesLobby`, `CombinesPlayer`, `CombineEvent`, `CombineEventType`, `CombinesStatus`). Player `discord_id` and `name` may be null because the API fills them from a LEFT JOIN.
 - [runner.py](../../rsc/combines/runner.py): `CombinesLeague`, the combines settings for the shared [`LobbyRunner`](./lobbies.md). It supplies the Config group, the `combines-announcements` channel, channel names, the match link (`https://devleague.rscna.com/combine/<id>`), the Muted overwrite, and `final_score`, which reads the series score from `<api>/lobby/<id>` as one of the lobby's players. If the site can't answer, the card goes Final without a score.

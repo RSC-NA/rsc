@@ -12,6 +12,7 @@ from rsc.const import (
     MUTED_ROLE,
 )
 from rsc.combines.guide import combines_command_mentions, combines_guide, is_combines_guide
+from rsc.db import CombinesSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, GreenEmbed, OrangeEmbed
 from rsc.lobbies.commands import ended_lines, teardown_command
 from rsc.types import CombineSettings
@@ -54,8 +55,8 @@ class CombineManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        active = await self._get_combines_active(guild)
-        api_url = await self._get_combines_api(guild)
+        active = self.store.settings.get(CombinesSettings, guild.id).active
+        api_url = self.store.settings.get(CombinesSettings, guild.id).api_url
         category = await self._get_combines_category(guild)
 
         embed = BlueEmbed(
@@ -80,7 +81,7 @@ class CombineManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_combines_category(guild, category)
+        await self.store.settings.update(CombinesSettings, guild.id, lambda s: s.replace(category=category.id))
         await interaction.response.send_message(
             embed=GreenEmbed(
                 title="Combines Category",
@@ -96,7 +97,7 @@ class CombineManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_combines_api(guild, url)
+        await self.store.settings.update(CombinesSettings, guild.id, lambda s: s.replace(api_url=url))
         await interaction.response.send_message(
             embed=GreenEmbed(
                 title="Combines API",
@@ -111,11 +112,11 @@ class CombineManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_combines_active(guild)
+        status = self.store.settings.get(CombinesSettings, guild.id).active
         if status:
             return await interaction.response.send_message(embed=ErrorEmbed(description="Combines are already active!"), ephemeral=True)
 
-        api = await self._get_combines_api(guild)
+        api = self.store.settings.get(CombinesSettings, guild.id).api_url
         category = await self._get_combines_category(guild)
 
         if not api:
@@ -247,7 +248,7 @@ class CombineManagerMixIn(RSCMixIn):
                 reason="Starting combines",
             )
 
-        await self._set_combines_active(guild, active=True)
+        await self.store.settings.update(CombinesSettings, guild.id, lambda s: s.replace(active=True))
 
         await interaction.followup.send(
             embed=GreenEmbed(
@@ -263,7 +264,7 @@ class CombineManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_combines_active(guild)
+        status = self.store.settings.get(CombinesSettings, guild.id).active
         if not status:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines are not currently active."), ephemeral=True
@@ -271,7 +272,7 @@ class CombineManagerMixIn(RSCMixIn):
 
         await interaction.response.defer(ephemeral=True)
         # Off first, so no new lobby starts while the open ones are torn down
-        await self._set_combines_active(guild, active=False)
+        await self.store.settings.update(CombinesSettings, guild.id, lambda s: s.replace(active=False))
 
         # Ending a lobby turns its card and DMs Final and deletes its channels
         runner = self._combines_runner
@@ -393,11 +394,8 @@ class CombineManagerMixIn(RSCMixIn):
 
     # Config
 
-    async def _set_combines_category(self, guild: discord.Guild, category: discord.CategoryChannel):
-        await self.config.custom("Combines", str(guild.id)).CombinesCategory.set(category.id)
-
     async def _get_combines_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
-        cat_id = await self.config.custom("Combines", str(guild.id)).CombinesCategory()
+        cat_id = self.store.settings.get(CombinesSettings, guild.id).category
         if not cat_id:
             return None
         category = guild.get_channel(cat_id)
@@ -407,22 +405,10 @@ class CombineManagerMixIn(RSCMixIn):
 
     async def _combines_category_deleted(self, guild: discord.Guild) -> bool:
         """A category was set, but it no longer exists in the guild."""
-        return bool(await self.config.custom("Combines", str(guild.id)).CombinesCategory()) and not await self._get_combines_category(guild)
+        return bool(self.store.settings.get(CombinesSettings, guild.id).category) and not await self._get_combines_category(guild)
 
     async def _no_category_msg(self, guild: discord.Guild) -> str:
         """Why there is no combines category to use."""
         if await self._combines_category_deleted(guild):
             return "The combines category no longer exists. Set a new one with `/combinemanager category`."
         return "Combines category channel has not been configured!"
-
-    async def _get_combines_api(self, guild: discord.Guild) -> str | None:
-        return await self.config.custom("Combines", str(guild.id)).CombinesApi()
-
-    async def _set_combines_api(self, guild: discord.Guild, url: str):
-        await self.config.custom("Combines", str(guild.id)).CombinesApi.set(url)
-
-    async def _get_combines_active(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Combines", str(guild.id)).Active()
-
-    async def _set_combines_active(self, guild: discord.Guild, active: bool):
-        await self.config.custom("Combines", str(guild.id)).Active.set(active)

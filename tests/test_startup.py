@@ -21,7 +21,7 @@ from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollBut
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
 from rsc.core import RSC
-from rsc.db import GuildSettings
+from rsc.db import CombinesSettings, GuildSettings
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
@@ -577,7 +577,7 @@ class TestStartWebapp:
         cog = _create_cog(_web_runner=None, _web_site=None)
         cog.bot = MagicMock()
         cog.bot.get_guild.return_value = guild
-        cog._get_combines_active = AsyncMock(return_value=True)
+        cog.store = MemoryStore(guild.id, CombinesSettings(active=True))
         cog._get_devleague_active = AsyncMock(return_value=False)
         cog._combines_runner = LobbyRunner(cog, CombinesLeague(cog))
         cog._devleague_runner = LobbyRunner(cog, DevLeague(cog))

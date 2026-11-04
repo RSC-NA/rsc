@@ -17,9 +17,11 @@ from rsc import const
 from rsc.combines.models import CombinesLobby
 from rsc.combines.runner import CombinesLeague
 from rsc.combines.views import LobbyScore
+from rsc.db import CombinesSettings
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.channels import Side
 from rsc.lobbies.runner import CATEGORY_CHANNEL_LIMIT, OVERFLOW_CATEGORIES, LobbyRunner
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 
@@ -92,7 +94,7 @@ class Rig:
         self.category = self.make_category("Combines" if system == "combines" else "Dev League")
         self.category_getter = AsyncMock(return_value=self.category)
         if system == "combines":
-            self.cog._get_combines_active = self.active
+            self.cog.store = MemoryStore(GUILD_ID, CombinesSettings(active=True))
             self.cog._get_combines_category = self.category_getter
             self.league = CombinesLeague(self.cog)
             self.tier = "Premier"
@@ -104,6 +106,12 @@ class Rig:
             self.tier = "S+"
         self.runner = LobbyRunner(self.cog, self.league)
         self.runner.TEARDOWN_DELAY = 0
+
+    async def switch_off(self) -> None:
+        if self.system == "combines":
+            await self.cog.store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(active=False))
+        else:
+            self.active.return_value = False
 
     def make_category(self, name: str, *, full: bool = False) -> MagicMock:
         category = _channel(discord.CategoryChannel, name)
@@ -192,7 +200,7 @@ class TestStartGame:
 
     async def test_inactive_is_503_and_creates_nothing(self, rig):
         create = _stub_create(rig)
-        rig.active.return_value = False
+        await rig.switch_off()
 
         assert (await rig.runner.start_game(_request({"101": rig.payload()}))).status == 503
         create.assert_not_called()
@@ -302,7 +310,7 @@ class TestCreateChannels:
         assert await rig.runner.create_channels(rig.lobby()) == []
 
     async def test_stopped_creates_nothing(self, rig):
-        rig.active.return_value = False
+        await rig.switch_off()
         assert await rig.runner.create_channels(rig.lobby()) == []
         rig.category.create_voice_channel.assert_not_called()
 

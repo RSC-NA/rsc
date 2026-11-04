@@ -28,11 +28,13 @@ from rsc.combines.manager import CombineManagerMixIn
 from rsc.combines.models import CombinesLobby
 from rsc.combines.runner import ANNOUNCE_CHANNEL, CombinesLeague
 from rsc.combines.views import FINAL_COLOUR, LIVE_COLOUR
+from rsc.db import CombinesSettings, Store
 from rsc.devleague import devleague as devleague_cog
 from rsc.devleague.manager import DevLeagueManagerMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
 from rsc.utils.dm import DMHelper
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 LOBBY_IDS = (101, 102, 103)
@@ -241,16 +243,16 @@ def _colour(view: ui.LayoutView) -> discord.Colour | int | None:
     return container.accent_colour
 
 
-def _cog(fake: FakeDiscord, config: Config, helper: DMHelper) -> MagicMock:
+def _cog(fake: FakeDiscord, config: Config, helper: DMHelper, store: Store | None = None) -> MagicMock:
     """The cog as the runners see it, with the real settings getters and player lookup."""
     cog = MagicMock()
     cog.bot = fake.bot
     cog.config = config
+    cog.store = store or MemoryStore(GUILD_ID)
     cog._dm_helper = helper
     cog.live_emoji = lambda: ""
     for mixin, names in (
-        (CombineManagerMixIn, ("_get_combines_active", "_get_combines_category", "_get_combines_api")),
-        (CombineManagerMixIn, ("_set_combines_active", "_set_combines_category", "_set_combines_api")),
+        (CombineManagerMixIn, ("_get_combines_category",)),
         (DevLeagueManagerMixIn, ("_get_devleague_active", "_get_devleague_category", "_get_devleague_announce_channel")),
         (DevLeagueManagerMixIn, ("_set_devleague_active", "_set_devleague_category", "_set_devleague_announce_channel")),
         (CombineMixIn, ("combine_players_from_lobby",)),
@@ -264,10 +266,8 @@ async def _combines(fake: FakeDiscord, config: Config, helper: DMHelper) -> Lobb
     """Combines switched on, with its category set and its announcement channel in the guild."""
     category = fake.category("Combines")
     fake.add_announce_channel(ANNOUNCE_CHANNEL)
-    settings = config.custom("Combines", str(GUILD_ID))
-    await settings.Active.set(True)
-    await settings.CombinesCategory.set(category.id)
     cog = _cog(fake, config, helper)
+    await cog.store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(active=True, category=category.id))
     runner = LobbyRunner(cog, CombinesLeague(cog))
     runner.TEARDOWN_DELAY = 0
     return runner
@@ -381,26 +381,26 @@ class TestDevLeagueLifecycle:
 
 
 class TestSettingsLookups:
-    """The getters each system reads its settings through, against real Config."""
+    """The settings each system reads, against real Config and the real settings store."""
 
-    async def test_unset_settings_read_as_off_or_missing(self, config):
-        cog = _cog(FakeDiscord(), config, MagicMock())
+    async def test_unset_settings_read_as_off_or_missing(self, config, store):
+        cog = _cog(FakeDiscord(), config, MagicMock(), store)
         guild = cog.bot.get_guild(GUILD_ID)
 
-        assert await cog._get_combines_active(guild) is False
+        assert store.settings.get(CombinesSettings, GUILD_ID).active is False
         assert await cog._get_combines_category(guild) is None
-        assert await cog._get_combines_api(guild) is None
+        assert store.settings.get(CombinesSettings, GUILD_ID).api_url is None
         assert await cog._get_devleague_active(guild) is False
         assert await cog._get_devleague_category(guild) is None
         assert await cog._get_devleague_announce_channel(guild) is None
 
-    async def test_ids_pointing_at_the_wrong_kind_of_channel_read_as_missing(self, config):
+    async def test_ids_pointing_at_the_wrong_kind_of_channel_read_as_missing(self, config, store):
         fake = FakeDiscord()
         fake.add_announce_channel("announcements")
         category = fake.category("Lobbies")
-        cog = _cog(fake, config, MagicMock())
+        cog = _cog(fake, config, MagicMock(), store)
         # A text channel saved as a category, and a category saved as the announcement channel
-        await config.custom("Combines", str(GUILD_ID)).CombinesCategory.set(fake.announce.id)
+        await store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(category=fake.announce.id))
         await config.custom("DevLeague", str(GUILD_ID)).DevLeagueCategory.set(fake.announce.id)
         await config.custom("DevLeague", str(GUILD_ID)).DevLeagueAnnounceChannel.set(category.id)
 
@@ -408,30 +408,30 @@ class TestSettingsLookups:
         assert await cog._get_devleague_category(fake.guild) is None
         assert await cog._get_devleague_announce_channel(fake.guild) is None
 
-    async def test_what_the_setters_save_the_getters_read_back(self, config):
+    async def test_what_the_setters_save_the_getters_read_back(self, config, store):
         fake = FakeDiscord()
         fake.add_announce_channel("announcements")
         category = fake.category("Lobbies")
-        cog = _cog(fake, config, MagicMock())
+        cog = _cog(fake, config, MagicMock(), store)
 
-        await cog._set_combines_active(fake.guild, True)
-        await cog._set_combines_category(fake.guild, category)
-        await cog._set_combines_api(fake.guild, "https://combines.example/api/")
+        await store.settings.update(
+            CombinesSettings, GUILD_ID, lambda s: s.replace(active=True, category=category.id, api_url="https://combines.example/api/")
+        )
         await cog._set_devleague_active(fake.guild, True)
         await cog._set_devleague_category(fake.guild, category)
         await cog._set_devleague_announce_channel(fake.guild, fake.announce)
 
-        assert await cog._get_combines_active(fake.guild) is True
+        assert store.settings.get(CombinesSettings, GUILD_ID).active is True
         assert await cog._get_combines_category(fake.guild) is category
-        assert await cog._get_combines_api(fake.guild) == "https://combines.example/api/"
+        assert store.settings.get(CombinesSettings, GUILD_ID).api_url == "https://combines.example/api/"
         assert await cog._get_devleague_active(fake.guild) is True
         assert await cog._get_devleague_category(fake.guild) is category
         assert await cog._get_devleague_announce_channel(fake.guild) is fake.announce
 
-    async def test_ids_that_no_longer_exist_read_as_missing(self, config):
+    async def test_ids_that_no_longer_exist_read_as_missing(self, config, store):
         fake = FakeDiscord()
-        cog = _cog(fake, config, MagicMock())
-        await config.custom("Combines", str(GUILD_ID)).CombinesCategory.set(424242)
+        cog = _cog(fake, config, MagicMock(), store)
+        await store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(category=424242))
 
         assert await cog._get_combines_category(fake.guild) is None
 

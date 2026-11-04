@@ -10,7 +10,9 @@ from rsc.combines import models
 from rsc.combines.lobby import LobbyMessages
 from rsc.combines.runner import ANNOUNCE_CHANNEL, CombinesLeague
 from rsc.combines.views import LobbyCard, LobbyKind, LobbyScore
+from rsc.db import CombinesSettings
 from rsc.exceptions import SiteUnavailable
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 
@@ -71,7 +73,7 @@ class TestCombinesLeague:
     async def test_settings_come_from_the_combines_getters(self):
         league = _league()
         category = MagicMock(spec=discord.CategoryChannel)
-        league.cog._get_combines_active = AsyncMock(return_value=True)
+        league.cog.store = MemoryStore(GUILD_ID, CombinesSettings(active=True))
         league.cog._get_combines_category = AsyncMock(return_value=category)
 
         assert await league.active(_guild()) is True
@@ -116,11 +118,11 @@ def _entry(executor_id: int | None = 1) -> LobbyMessages:
 class TestCombineFinalScore:
     def _league(self) -> CombinesLeague:
         league = _league()
-        league.cog._get_combines_api = AsyncMock(return_value="https://combines.example/api/")
+        league.cog.store = MemoryStore(GUILD_ID, CombinesSettings(api_url="https://combines.example/api/"))
         return league
 
     def _guild(self) -> MagicMock:
-        guild = MagicMock()
+        guild = MagicMock(id=GUILD_ID)
         guild.get_member.return_value = MagicMock(spec=discord.Member)
         return guild
 

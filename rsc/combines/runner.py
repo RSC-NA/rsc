@@ -9,6 +9,7 @@ from rsc import const
 from rsc.combines import api, models
 from rsc.combines.lobby import LobbyMessages
 from rsc.combines.views import LobbyKind, LobbyScore
+from rsc.db import CombinesSettings
 from rsc.exceptions import SiteUnavailable
 from rsc.lobbies.channels import Side
 from rsc.lobbies.runner import LobbyLeague, Overwrites
@@ -29,7 +30,7 @@ class CombinesLeague(LobbyLeague):
         return self.cog.config.custom("Combines", str(guild.id))
 
     async def active(self, guild: discord.Guild) -> bool:
-        return await self.cog._get_combines_active(guild)
+        return self.cog.store.settings.get(CombinesSettings, guild.id).active
 
     async def category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
         return await self.cog._get_combines_category(guild)
@@ -53,7 +54,7 @@ class CombinesLeague(LobbyLeague):
 
     async def final_score(self, guild: discord.Guild, entry: LobbyMessages) -> LobbyScore | None:
         """The series score from the combines API, or None when it can't be read."""
-        url = await self.cog._get_combines_api(guild)
+        url = self.cog.store.settings.get(CombinesSettings, guild.id).api_url
         executor = guild.get_member(entry.executor_id) if entry.executor_id else None
         if not (url and executor):
             return None
