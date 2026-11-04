@@ -27,6 +27,8 @@ aiosignal==1.4.0 ; platform_python_implementation == 'CPython' and sys_platform 
     # via
     #   aiohttp
     #   red-discordbot
+alembic==1.20.1 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via rsc-discord-bot
 annotated-types==0.7.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via pydantic
 anyio==4.14.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
@@ -35,6 +37,8 @@ anyio==4.14.2 ; platform_python_implementation == 'CPython' and sys_platform == 
     #   openai
 apsw==3.46.1.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via red-discordbot
+asyncpg==0.32.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via rsc-discord-bot
 attrs==25.3.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via
     #   aiohttp
@@ -65,6 +69,8 @@ frozenlist==1.5.0 ; platform_python_implementation == 'CPython' and sys_platform
     #   aiohttp
     #   aiosignal
     #   red-discordbot
+greenlet==3.5.6 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via sqlalchemy
 h11==0.16.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via httpcore
 httpcore==1.0.9 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
@@ -82,12 +88,16 @@ idna==3.20 ; platform_python_implementation == 'CPython' and sys_platform == 'li
     #   yarl
 jiter==0.14.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via openai
+mako==1.4.3 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via alembic
 markdown==3.11.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via red-discordbot
 markdown-it-py==3.0.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via
     #   red-discordbot
     #   rich
+markupsafe==3.0.4 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via mako
 mdurl==0.1.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via
     #   markdown-it-py
@@ -172,6 +182,10 @@ sniffio==1.3.1 ; platform_python_implementation == 'CPython' and sys_platform ==
     #   trio
 sortedcontainers==2.4.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via trio
+sqlalchemy==2.1.8 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via
+    #   alembic
+    #   rsc-discord-bot
 tqdm==4.67.3 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via openai
 trio==0.33.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
@@ -180,12 +194,14 @@ typing-extensions==4.13.2 ; platform_python_implementation == 'CPython' and sys_
     # via
     #   aiohttp
     #   aiosignal
+    #   alembic
     #   anyio
     #   openai
     #   pydantic
     #   pydantic-core
     #   red-discordbot
     #   rscapi
+    #   sqlalchemy
     #   typing-inspection
 typing-inspection==0.4.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via pydantic

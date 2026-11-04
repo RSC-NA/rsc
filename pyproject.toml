@@ -5,6 +5,8 @@ requires-python = ">=3.11,<3.12"
 dependencies = [
     "aiofiles>=24.1.0",
     "aiohttp-retry>=2.9.1",
+    "alembic>=1.20.1",
+    "asyncpg>=0.32.0",
     "httpx>=0.28.1",
     "openai>=2.28.0",
     "pillow>=13.0.0",
@@ -19,6 +21,7 @@ dependencies = [
     "rich>=14.2.0",
     "rscapi>=2.4.0",
     "sentry-sdk>=2.73.0",
+    "sqlalchemy[asyncio]>=2.1.8",
     "trio>=0.33.0",
     "validators>=0.35.0",
 ]

@@ -1,0 +1,27 @@
+# PostgreSQL for the bot. The bot itself runs from the uv venv under systemd
+# (see docs/deployment.md), so this file only runs the database.
+#
+#   POSTGRES_PASSWORD=... docker compose up -d db
+#
+# The port is published on 127.0.0.1 only. Docker's published ports bypass ufw,
+# so binding to all interfaces would expose the database to the internet.
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: rsc
+      POSTGRES_DB: rsc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U rsc -d rsc"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  pgdata:
