@@ -16,6 +16,7 @@ from rsc.exceptions import ServerError
 
 from rscapi import Configuration
 
+from .postgres import database_url, postgres_server  # noqa: F401
 from .utils import random_string, generate_discord_id
 
 # Add the project root to the path so we can import the modules

@@ -133,8 +133,9 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Discord message copy. Wrapping would insert line breaks into the rendered output.
 "rsc/const.py" = ["E501"]
-# Tests assert freely, take unannotated pytest fixtures, and use fake credentials and non-crypto randomness.
-"tests/**" = ["S101", "ANN", "S105", "S106", "S107", "S311"]
+# Tests assert freely, take unannotated pytest fixtures, use fake credentials and non-crypto randomness,
+# and start local tools (initdb, pg_ctl) with fixed arguments.
+"tests/**" = ["S101", "ANN", "S105", "S106", "S107", "S311", "S603"]
 
 [tool.ruff.format]
 # Like Black, use double quotes for strings.
