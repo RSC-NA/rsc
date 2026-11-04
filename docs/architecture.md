@@ -55,7 +55,7 @@ on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load
                     ├─ prepare_application_emojis() upload the "live" emoji if missing
                     ├─ load_rulebooks()             parse rule Markdown for the LLM
                     └─ for every guild, concurrently: _setup_guild()
-                         ├─ prepare_api()          build Configuration from Config url+key
+                         ├─ prepare_api()          build Configuration from GuildSettings url+key
                          ├─ prepare_league()       cache league id
                          └─ TaskGroup: FA cache, PermFA timers, ballchasing,
                                        tiers, franchises, teams, seasons, activity check

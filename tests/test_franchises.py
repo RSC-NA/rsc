@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from tests.memory_store import MemoryStore
 from tests.utils import api_exception
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_gm import FranchiseGM
@@ -9,6 +10,7 @@ from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.rebrand_a_franchise import RebrandAFranchise
 
 from rsc.const import API_TIMEOUT
+from rsc.db import GuildSettings
 from rsc.exceptions import NotFoundError, RscException
 from rsc.franchises.franchises import FranchiseMixIn
 
@@ -327,14 +329,14 @@ class TestDeleteFranchiseByName:
 class TestFullLogoUrl:
     async def test_returns_full_url(self, mock_guild):
         mixin = _create_mixin(
-            _get_api_url=AsyncMock(return_value="https://api.example.com/api/v1/"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/api/v1/")),
         )
         result = await mixin.full_logo_url(mock_guild, "/media/logos/test.png")
         assert result == "https://api.example.com/media/logos/test.png"
 
     async def test_raises_when_no_host(self, mock_guild):
         mixin = _create_mixin(
-            _get_api_url=AsyncMock(return_value=None),
+            store=MemoryStore(mock_guild.id),
         )
         with pytest.raises(RuntimeError, match="not configured"):
             await mixin.full_logo_url(mock_guild, "/media/logos/test.png")
@@ -599,7 +601,7 @@ class TestFranchiseLogoApi:
     async def test_returns_full_logo_url(self, mock_guild):
         mixin = _create_mixin(
             _api_conf={mock_guild.id: MagicMock()},
-            _get_api_url=AsyncMock(return_value="https://api.example.com/api/v1/"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/api/v1/")),
         )
         logo_mock = MagicMock()
         logo_mock.logo = "/media/logos/eagles.png"
@@ -617,7 +619,7 @@ class TestFranchiseLogoApi:
     async def test_returns_none_when_no_host(self, mock_guild):
         mixin = _create_mixin(
             _api_conf={mock_guild.id: MagicMock()},
-            _get_api_url=AsyncMock(return_value=None),
+            store=MemoryStore(mock_guild.id),
         )
         result = await mixin.franchise_logo(mock_guild, 1)
         assert result is None
@@ -625,7 +627,7 @@ class TestFranchiseLogoApi:
     async def test_returns_none_when_no_logo(self, mock_guild):
         mixin = _create_mixin(
             _api_conf={mock_guild.id: MagicMock()},
-            _get_api_url=AsyncMock(return_value="https://api.example.com/"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
         logo_mock = MagicMock()
         logo_mock.logo = None
@@ -643,7 +645,7 @@ class TestFranchiseLogoApi:
     async def test_returns_none_on_not_found(self, mock_guild):
         mixin = _create_mixin(
             _api_conf={mock_guild.id: MagicMock()},
-            _get_api_url=AsyncMock(return_value="https://api.example.com/"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
 
         with patch("rsc.abc.ApiClient") as mock_client:
@@ -659,7 +661,7 @@ class TestFranchiseLogoApi:
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         mixin = _create_mixin(
             _api_conf={mock_guild.id: MagicMock()},
-            _get_api_url=AsyncMock(return_value="https://api.example.com/"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
 
         with patch("rsc.abc.ApiClient") as mock_client:

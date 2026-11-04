@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from pydantic import SecretStr
 from aiohttp.test_utils import TestClient, TestServer
 from rscapi.rest import ALLOW_RETRY_METHODS
 from aiohttp import (
@@ -20,12 +21,14 @@ from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollBut
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
 from rsc.core import RSC
+from rsc.db import GuildSettings
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
 from rsc.matches.views import MatchRefreshButton
 from rsc.members.views import PlayerInfoButton, PlayerTrackersButton
 from rsc.tiers.tiers import TierMixIn
+from tests.memory_store import MemoryStore
 
 
 def _create_cog(**attrs):
@@ -128,8 +131,7 @@ class TestPrepareApiInvalidation:
         cog = _create_cog(
             _api_conf={},
             _api_clients={mock_guild.id: stale},
-            _get_api_url=AsyncMock(return_value="https://api.example.com"),
-            _get_api_key=AsyncMock(return_value="key"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
         )
 
         await cog.prepare_api(mock_guild)
@@ -144,8 +146,7 @@ class TestPrepareApiInvalidation:
         cog = _create_cog(
             _api_conf={},
             _api_clients={},
-            _get_api_url=AsyncMock(return_value="https://api.example.com"),
-            _get_api_key=AsyncMock(return_value="key"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
         )
         await cog.prepare_api(mock_guild)
         conf = cog._api_conf[mock_guild.id]
@@ -166,15 +167,13 @@ class TestPrepareApiInvalidation:
         cog = _create_cog(
             _api_conf={},
             _api_clients={},
-            _get_api_url=AsyncMock(return_value="https://api.example.com"),
-            _get_api_key=AsyncMock(return_value="key"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
         )
         await cog.prepare_api(mock_guild)
         conf = cog._api_conf[mock_guild.id]
         client = AsyncMock()
         cog._api_clients[mock_guild.id] = client
-        cog._get_api_url = AsyncMock(return_value=url)
-        cog._get_api_key = AsyncMock(return_value=key)
+        cog.store = MemoryStore(mock_guild.id, GuildSettings(api_url=url, api_key=SecretStr(key)))
 
         await cog.prepare_api(mock_guild)
 
@@ -191,8 +190,7 @@ class TestPrepareApiInvalidation:
         cog = _create_cog(
             _api_conf={},
             _api_clients={},
-            _get_api_url=AsyncMock(return_value="https://api.example.com"),
-            _get_api_key=AsyncMock(return_value="key"),
+            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
         )
 
         await cog.prepare_api(mock_guild)
@@ -216,8 +214,7 @@ class TestPrepareApiInvalidation:
         cog = _create_cog(
             _api_conf={},
             _api_clients={},
-            _get_api_url=AsyncMock(return_value=None),
-            _get_api_key=AsyncMock(return_value=None),
+            store=MemoryStore(mock_guild.id),
         )
 
         await cog.prepare_api(mock_guild)
@@ -458,6 +455,28 @@ class TestCogLoad:
         await cog.cog_load()
 
         assert calls == ["store", "setup"]
+
+    async def test_a_script_changing_the_guild_settings_rebuilds_the_api_and_league(self, store, second_store, mock_guild):
+        cog = _create_cog(
+            store=store,
+            setup=AsyncMock(),
+            bot=MagicMock(get_guild=MagicMock(return_value=mock_guild)),
+            _api_conf={},
+            _api_clients={},
+            _league={},
+        )
+        await cog.cog_load()
+
+        await second_store.settings.update(
+            GuildSettings,
+            mock_guild.id,
+            lambda s: s.replace(api_url="https://api.example.com", api_key="key", league=3),
+        )
+        await store.settings.refresh()
+
+        assert cog._api_conf[mock_guild.id].host == "https://api.example.com"
+        assert cog._api_conf[mock_guild.id].api_key == {"Api-Key": "key"}
+        assert cog._league[mock_guild.id] == 3
 
     async def test_a_database_that_cannot_be_reached_fails_the_load(self):
         cog = _create_cog(store=MagicMock(start=AsyncMock(side_effect=OSError("connection refused"))), setup=AsyncMock())

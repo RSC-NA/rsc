@@ -352,25 +352,24 @@ class RSC(
                 log.exception(f"Setup Error: {exc!r}", exc_info=exc, guild=guild)
 
     async def _guild_settings_changed(self, guild_id: int, settings: GuildSettings):
-        """Rebuild the API configuration and the league cache, whether a command or a script changed them."""
-        guild = self.bot.get_guild(guild_id)
-        if guild is None:
-            return
-        if settings.api_url and settings.api_key:
-            await self.prepare_api(guild)
+        """Rebuild the league cache and the API configuration, whether a command or a script changed them."""
         if settings.league:
             self._league[guild_id] = settings.league
+        guild = self.bot.get_guild(guild_id)
+        if guild is not None and settings.api_url and settings.api_key:
+            await self.prepare_api(guild)
 
     async def prepare_league(self, guild: discord.Guild):
-        league = await self._get_league(guild)
+        league = self.store.settings.get(GuildSettings, guild.id).league
         if league:
             self._league[guild.id] = league
         else:
             log.warning("RSC API league has not been configured!", guild=guild)
 
     async def prepare_api(self, guild: discord.Guild):
-        url = await self._get_api_url(guild)
-        key = await self._get_api_key(guild)
+        settings = self.store.settings.get(GuildSettings, guild.id)
+        url = settings.api_url
+        key = settings.api_key.get_secret_value() if settings.api_key else None
         if url and key:
             # setup() re-runs on every on_ready(). Invalidating unconditionally
             # closes the session under in-flight requests, and a caller already
@@ -381,9 +380,9 @@ class RSC(
                 log.debug("RSC API already configured", guild=guild)
                 return
 
-            # The cached client is bound to the old Configuration. Both
-            # _set_api_key() and _set_api_url() funnel through here, so this is
-            # the only invalidation point required.
+            # The cached client is bound to the old Configuration. Every change
+            # to the url or key funnels through here from _guild_settings_changed(),
+            # so this is the only invalidation point required.
             stale = self._api_clients.pop(guild.id, None)
             if stale is not None:
                 try:
@@ -511,7 +510,7 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_api_key(interaction.guild, key)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_key=key))
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description="RSC API key has been successfully configured.",
@@ -525,7 +524,7 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_api_url(interaction.guild, url)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_url=url))
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description="RSC API url has been successfully configured.",
@@ -539,7 +538,9 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_modmail_bot(interaction.guild, member)
+        await self.store.settings.update(
+            GuildSettings, interaction.guild.id, lambda s: s.replace(modmail_bot=member.id if member else None)
+        )
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description=f"ModMail bot has been set to {member.mention}",
@@ -553,13 +554,14 @@ class RSC(
         if not guild:
             return
 
-        key = "Configured" if await self._get_api_key(guild) else "Not Configured"
-        url = await self._get_api_url(guild) or "Not Configured"
-        tz = await self._get_timezone(guild)
+        settings = self.store.settings.get(GuildSettings, guild.id)
+        key = "Configured" if settings.api_key else "Not Configured"
+        url = settings.api_url or "Not Configured"
+        tz = settings.time_zone.key
 
         modmail_id = await self._get_modmail_bot(guild)
         modmail_str = f"<@{modmail_id}>"
-        if not await self.config.guild(guild).ModmailBot():
+        if not settings.modmail_bot:
             modmail_str = f"{modmail_str} (default)"
 
         # Find league name if it is configured/exists
@@ -596,7 +598,7 @@ class RSC(
         await league_view.wait()
 
         if league_view.result:
-            await self._set_league(interaction.guild, league_view.result)
+            await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(league=league_view.result))
             league_name = next(x.name for x in leagues if x.id == league_view.result)
             await interaction.edit_original_response(
                 embed=SuccessEmbed(description=f"Configured the server league to **{league_name}**"),
@@ -631,8 +633,8 @@ class RSC(
             )
             return
 
-        await self._set_api_url(interaction.guild, setup_modal.url.value)
-        await self._set_api_key(interaction.guild, setup_modal.key.value)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_url=setup_modal.url.value))
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_key=setup_modal.key.value))
         await interaction.followup.send(embed=SuccessEmbed(description="Successfully configured RSC API key and url"))
 
     @RSCSettingsMixIn.rsc_settings.command(name="timezone", description="Set the desired time zone for the guild")
@@ -650,7 +652,7 @@ class RSC(
             )
             return
 
-        await self._set_timezone(interaction.guild, timezone)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(time_zone=timezone))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Time zone set to **{timezone}**"),
             ephemeral=True,
@@ -778,43 +780,8 @@ class RSC(
 
     async def timezone(self, guild: discord.Guild) -> ZoneInfo:
         """Returns server timezone as ZoneInfo object for use in datetime objects"""
-        return ZoneInfo(await self._get_timezone(guild))
-
-    # Config
-
-    async def _set_api_key(self, guild: discord.Guild, key: str):
-        await self.config.guild(guild).ApiKey.set(key)
-        if await self._get_api_url(guild):
-            await self.prepare_api(guild)
-
-    async def _get_api_key(self, guild: discord.Guild) -> str | None:
-        return await self.config.guild(guild).ApiKey()
-
-    async def _set_api_url(self, guild: discord.Guild, url: str):
-        await self.config.guild(guild).ApiUrl.set(url)
-        if await self._get_api_key(guild):
-            await self.prepare_api(guild)
-
-    async def _get_api_url(self, guild: discord.Guild) -> str | None:
-        return await self.config.guild(guild).ApiUrl()
-
-    async def _set_league(self, guild: discord.Guild, league: int):
-        await self.config.guild(guild).League.set(league)
-        self._league[guild.id] = league
-
-    async def _get_league(self, guild: discord.Guild) -> int | None:
-        return await self.config.guild(guild).League()
-
-    async def _set_timezone(self, guild: discord.Guild, tz: str):
-        await self.config.guild(guild).TimeZone.set(tz)
-
-    async def _get_timezone(self, guild: discord.Guild) -> str:
-        """Default: UTC"""
-        return await self.config.guild(guild).TimeZone()
-
-    async def _set_modmail_bot(self, guild: discord.Guild, member: discord.Member | discord.User | None):
-        await self.config.guild(guild).ModmailBot.set(member.id if member else None)
+        return self.store.settings.get(GuildSettings, guild.id).time_zone
 
     async def _get_modmail_bot(self, guild: discord.Guild) -> int:
         """ModMail bot discord ID. Falls back to `DEFAULT_MODMAIL_BOT_ID` if unconfigured."""
-        return await self.config.guild(guild).ModmailBot() or DEFAULT_MODMAIL_BOT_ID
+        return self.store.settings.get(GuildSettings, guild.id).modmail_bot or DEFAULT_MODMAIL_BOT_ID

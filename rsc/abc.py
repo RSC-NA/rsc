@@ -155,9 +155,6 @@ class RSCMixIn(ABC):
     async def timezone(self, guild: discord.Guild) -> ZoneInfo: ...
 
     @abstractmethod
-    async def _get_api_url(self, guild: discord.Guild) -> str | None: ...
-
-    @abstractmethod
     async def _get_modmail_bot(self, guild: discord.Guild) -> int: ...
 
     # Events

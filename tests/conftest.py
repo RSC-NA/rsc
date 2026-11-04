@@ -4,7 +4,7 @@ import sys
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 from dotenv import load_dotenv
 
 import aiohttp
@@ -12,11 +12,13 @@ import pytest
 import discord
 
 from rsc.core import RSC
+from rsc.db import GuildSettings
 from rsc.exceptions import ServerError
 
 from rscapi import Configuration
 
 from .postgres import database_url, migrated_template, migrated_url, postgres_server, second_store, store  # noqa: F401
+from .memory_store import MemoryStore
 from .utils import random_string, generate_discord_id
 
 # Add the project root to the path so we can import the modules
@@ -190,7 +192,7 @@ class MockBot(RSC):
         self._team_cache = {GUILD_ID: []}
         self._tier_cache = {GUILD_ID: []}
 
-        self._get_api_url = AsyncMock(return_value=self._api_conf[self.guild_id].host)
+        self.store = MemoryStore(guild.id, GuildSettings(api_url=self._api_conf[self.guild_id].host))
 
 
 @pytest.fixture

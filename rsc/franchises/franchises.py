@@ -16,6 +16,7 @@ from rscapi.models.franchise_transfer_request import FranchiseTransferRequest
 
 from rsc.abc import RSCMixIn
 from rsc.const import API_TIMEOUT
+from rsc.db import GuildSettings
 from rsc.embeds import BlueEmbed
 from rsc.exceptions import NotFoundError, RscException
 from rsc.utils.cache import merge_name_cache
@@ -147,7 +148,7 @@ class FranchiseMixIn(RSCMixIn):
         await self.delete_franchise(guild, f.id)
 
     async def full_logo_url(self, guild: discord.Guild, logo_url: str) -> str:
-        host = await self._get_api_url(guild)
+        host = self.store.settings.get(GuildSettings, guild.id).api_url
         if not host:
             raise RuntimeError(f"[{guild.name}] RSC API host is not configured.")
         return urljoin(host, logo_url)
@@ -370,7 +371,7 @@ class FranchiseMixIn(RSCMixIn):
         return result
 
     async def franchise_logo(self, guild: discord.Guild, id: int) -> str | None:
-        host = await self._get_api_url(guild)
+        host = self.store.settings.get(GuildSettings, guild.id).api_url
         if not host:
             return None
 
