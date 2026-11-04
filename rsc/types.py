@@ -41,11 +41,6 @@ class Substitute(TypedDict):
     tier: str
 
 
-class ThreadGroup(TypedDict):
-    category: int
-    role: int
-
-
 @dataclass
 class Accolades:
     trophy: int = 0
@@ -224,12 +219,6 @@ class EventSettings(TypedDict):
     IncludePrivate: bool
     IncludeGlobal: bool
     TotalProcessed: int
-
-
-class ModThreadSettings(TypedDict):
-    PrimaryCategory: discord.CategoryChannel | None
-    ManagementRole: discord.Role | None
-    Groups: dict[str, ThreadGroup]
 
 
 class NumbersSettings(TypedDict):
