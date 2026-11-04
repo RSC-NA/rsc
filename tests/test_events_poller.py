@@ -12,10 +12,13 @@ import pytest
 from redbot.core import Config
 from rscapi import Configuration
 
+from rsc.db import EventSettings
 from rsc.enums import EventAction
 from rsc.events import handlers
 from rsc.events.events import EventMixIn, defaults_guild
 from rsc.events.models import MAX_EVENTS_PER_TICK, EventPage, EventPollState, LeagueEventData
+from scripts.import_red_settings import SETTINGS_MAP
+from tests.memory_store import MemoryStore
 
 
 class FakeValue:
@@ -48,11 +51,19 @@ def fake_config(store: dict) -> MagicMock:
     return config
 
 
+def settings_from_red(store: dict) -> EventSettings:
+    """The settings document for the Red-keyed `store`, through the importer's key map."""
+    _, mapping = SETTINGS_MAP["Events"]
+    return EventSettings.model_validate({field: store[key] for key, field in mapping.items() if store[key] is not None})
+
+
 class Poller(EventMixIn):
-    """Minimal harness: no Red bot, no task loop, no live API."""
+    """Minimal harness: no Red bot, no task loop, no live API. `store` holds the Red keys:
+    the cursor keys stay there and the settings keys seed the settings store."""
 
     def __init__(self, store: dict, events: list[LeagueEventData]):
         self.config = fake_config(store)
+        self.store = MemoryStore(1, settings_from_red(store))
         self.bot = MagicMock()
         self.bot.dispatch = MagicMock()
         self._api_conf = {1: MagicMock(spec=Configuration)}

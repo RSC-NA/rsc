@@ -41,22 +41,22 @@ All are under `/rsc events`. The `/rsc` group has `default_permissions` of Manag
 
 ## Configuration
 
-Red Config custom group `Events`, keyed by guild ID.
+Settings are stored in PostgreSQL as the `EventSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The cursor keys are still in the Red Config custom group `Events`, keyed by guild ID. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `EventsEnabled` | `False` | `/rsc events toggle` |
-| `EventChannel` | `None` | `/rsc events channel`; cleared automatically if the channel is deleted or the bot loses permission |
-| `EventInterval` | `60` | `/rsc events interval` |
-| `IncludePrivate` | `False` | `/rsc events private` |
-| `IncludeGlobal` | `True` | `/rsc events global` |
-| `CategoryFilter` | `[]` | `/rsc events filter` |
-| `ActionFilter` | `[]` | `/rsc events filter` |
-| `SeverityFilter` | `[]` | `/rsc events filter` |
-| `ConfirmedId` | `0` | The poller (cursor watermark); `/rsc events cursor` |
-| `ConfirmedCreatedAt` | `None` | The poller; `/rsc events cursor` |
-| `SeenIds` | `[]` | The poller (IDs above the watermark already handled) |
-| `TotalProcessed` | `0` | The poller |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `enabled` | `EventsEnabled` | `False` | `/rsc events toggle` |
+| `channel` | `EventChannel` | `None` | `/rsc events channel`; cleared automatically if the channel is deleted or the bot loses permission |
+| `interval` | `EventInterval` | `60` | `/rsc events interval` |
+| `include_private` | `IncludePrivate` | `False` | `/rsc events private` |
+| `include_global` | `IncludeGlobal` | `True` | `/rsc events global` |
+| `category_filter` | `CategoryFilter` | empty | `/rsc events filter` |
+| `action_filter` | `ActionFilter` | empty | `/rsc events filter` |
+| `severity_filter` | `SeverityFilter` | empty | `/rsc events filter` |
+| | `ConfirmedId` | `0` | The poller (cursor watermark); `/rsc events cursor` |
+| | `ConfirmedCreatedAt` | `None` | The poller; `/rsc events cursor` |
+| | `SeenIds` | `[]` | The poller (IDs above the watermark already handled) |
+| | `TotalProcessed` | `0` | The poller |
 
 Filters store the API's short codes, for example `TRN` or `PTR`.
 

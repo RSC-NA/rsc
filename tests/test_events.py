@@ -2,6 +2,7 @@ import discord
 import pytest
 from rscapi.models.league_event_list import LeagueEventList
 
+from rsc.db import EventSettings
 from rsc.embeds import BlueEmbed, EmbedLimits
 from rsc.enums import EventAction, EventCategory
 from rsc.events.events import EventMixIn
@@ -473,11 +474,7 @@ class TestFilters:
     def check(event: LeagueEventData, categories=None, actions=None, severities=None) -> bool:
         return EventMixIn._passes_filter(
             event,
-            {
-                "CategoryFilter": categories or [],
-                "ActionFilter": actions or [],
-                "SeverityFilter": severities or [],
-            },
+            EventSettings(category_filter=categories or (), action_filter=actions or (), severity_filter=severities or ()),
         )
 
     def test_empty_filters_allow_everything(self):
