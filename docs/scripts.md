@@ -89,3 +89,4 @@ These are manual scripts, not part of the pytest suite.
 | Script | What it does |
 |---|---|
 | [bot_backup.sh](../scripts/bot_backup.sh) | Archives Red's data directory and uploads it to Google Cloud Storage. See [Deployment: backups](deployment.md#backups) |
+| [import_red_settings.py](../scripts/import_red_settings.py) | Imports Red's `cogs/RSC/settings.json` into PostgreSQL. A dry run prints what each stored key becomes (imported, default, stale or anomaly) without printing values. `--apply` writes to `DATABASE_URL` in one transaction, and a second run changes no rows. `--groups` limits it to some Red groups |
