@@ -226,13 +226,6 @@ class EventSettings(TypedDict):
     TotalProcessed: int
 
 
-class WelcomeSettings(TypedDict):
-    WelcomeChannel: discord.TextChannel | None
-    WelcomeMsg: str | None
-    WelcomeRoles: list[discord.Role]
-    WelcomeStatus: bool
-
-
 class ModThreadSettings(TypedDict):
     PrimaryCategory: discord.CategoryChannel | None
     ManagementRole: discord.Role | None

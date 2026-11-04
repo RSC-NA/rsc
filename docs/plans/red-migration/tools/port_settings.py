@@ -246,6 +246,38 @@ class Edits:
         return out.decode()
 
 
+def retire_typed_dict(src: str, edits: Edits, docs: set[str]) -> set[str]:
+    """Free the document's name where an rsc.types TypedDict of the same name only builds Red's
+    registration defaults: its calls become dict literals and its import goes. Returns the names freed."""
+    tree = ast.parse(src)
+    freed: set[str] = set()
+    for node in tree.body:
+        if not (isinstance(node, ast.ImportFrom) and node.module == "rsc.types"):
+            continue
+        clash = {a.name for a in node.names if a.asname is None} & docs
+        if not clash:
+            continue
+        rest = [a.name if a.asname is None else f"{a.name} as {a.asname}" for a in node.names if a.name not in clash]
+        if rest:
+            edits.node(node, f"from rsc.types import {', '.join(rest)}")
+        else:
+            assert node.end_lineno is not None
+            edits.lines(node.lineno, node.end_lineno)
+        freed |= clash
+    converted: set[int] = set()
+    for call in ast.walk(tree):
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id in freed:
+            if call.args or any(k.arg is None for k in call.keywords):
+                raise SystemExit(f"{call.func.id}(...) at line {call.lineno} is not keywords only")
+            items = ", ".join(f'"{k.arg}": {seg(src, k.value)}' for k in call.keywords)
+            edits.node(call, "{" + items + "}")
+            converted.add(id(call.func))
+    for name in ast.walk(tree):
+        if isinstance(name, ast.Name) and name.id in freed and id(name) not in converted:
+            raise SystemExit(f"the rsc.types {name.id} is used at line {name.lineno} for more than registration defaults")
+    return freed
+
+
 def def_lines(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[int, int]:
     first = min([fn.lineno, *(d.lineno for d in fn.decorator_list)])
     assert fn.end_lineno is not None
@@ -356,6 +388,19 @@ def main() -> int:
     for fn in (n for n in ast.walk(trees[ABC]) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         if fn.name in accessors:
             edits[ABC].lines(*def_lines(fn))
+
+    freed: set[str] = set()
+    for path, docs in needs.items():
+        freed |= retire_typed_dict(sources[path], edits[path], docs)
+    types_py = RSC / "types.py"
+    for name in sorted(freed):
+        still_used = any(
+            re.search(rf"from rsc\.types import .*\b{name}\b", sources[p]) and p not in needs for p in files if p != types_py
+        )
+        cls = next(n for n in trees[types_py].body if isinstance(n, ast.ClassDef) and n.name == name)
+        if not still_used:
+            edits[types_py].lines(*def_lines(cls))
+            print(f"Deleted the rsc.types TypedDict {name}, which only built Red's registration defaults")
 
     changed: list[Path] = []
     for path, e in edits.items():

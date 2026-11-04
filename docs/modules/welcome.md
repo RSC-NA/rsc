@@ -29,14 +29,14 @@ After that it runs on its own for every join.
 
 ## Configuration
 
-Stored in the custom Config group `Welcome`, keyed by guild ID.
+Stored in PostgreSQL as the `WelcomeSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `WelcomeChannel` | `None` | `/welcome channel` |
-| `WelcomeMsg` | `None` | `/welcome message` |
-| `WelcomeRoles` | `[]` | `/welcome roles` |
-| `WelcomeStatus` | `True` | `/welcome toggle` |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `channel` | `WelcomeChannel` | `None` | `/welcome channel` |
+| `message` | `WelcomeMsg` | `None` | `/welcome message` |
+| `roles` | `WelcomeRoles` | `()` | `/welcome roles` |
+| `status` | `WelcomeStatus` | `True` | `/welcome toggle` |
 
 ## Background work
 
@@ -44,9 +44,9 @@ Stored in the custom Config group `Welcome`, keyed by guild ID.
 
 ## How it works
 
-- [welcome.py](../../rsc/welcome/welcome.py): `WelcomeMixIn`, the listener, the `/welcome` commands, and the Config getters and setters.
+- [welcome.py](../../rsc/welcome/welcome.py): `WelcomeMixIn`, the listener, the `/welcome` commands, and the channel and role lookups.
 
-`_get_welcome_roles()` drops any stored role ID that no longer exists in the guild and saves the cleaned list back. It is called from other modules as the "default roles" source: `rsc/transactions/transactions.py` (after a cut), `rsc/admin/admin.py`, `rsc/admin/agm.py` and `rsc/admin/sync.py` pass it into the role sync helpers in `rsc/transactions/roles.py`, which add any default role the member is missing.
+`_get_welcome_roles()` skips any stored role ID that no longer exists in the guild. It does not rewrite the saved list. It is called from other modules as the "default roles" source: `rsc/transactions/transactions.py` (after a cut), `rsc/admin/admin.py`, `rsc/admin/agm.py` and `rsc/admin/sync.py` pass it into the role sync helpers in `rsc/transactions/roles.py`, which add any default role the member is missing.
 
 ## Gotchas
 
