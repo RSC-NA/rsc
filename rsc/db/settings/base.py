@@ -40,15 +40,8 @@ def _none_is_empty(value: object) -> object:
     return () if value is None else value
 
 
-IdSet = Annotated[
-    frozenset[Snowflake],
-    BeforeValidator(_none_is_empty),
-    PlainSerializer(sorted, return_type=list[int]),
-]
-"""A set of ids stored as a sorted JSON array, so a rewrite with no change is byte-identical."""
-
 IdList = Annotated[tuple[Snowflake, ...], BeforeValidator(_none_is_empty)]
-"""An ordered list of ids (WelcomeRoles keeps the order staff set)."""
+"""An ordered list of ids. WelcomeRoles and the LLM blacklist keep the order staff set."""
 
 StrSet = Annotated[
     frozenset[str],

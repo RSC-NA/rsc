@@ -74,7 +74,10 @@ RED = {
                 ]
             }
         },
-        "LLM": {G: {"LLMActive": True, "LLMBlacklist": None, "OpenAIKey": SECRETS[1], "SimilarityCount": 3, "LLMGuildDailyCap": 400}},
+        "LLM": {
+            G: {"LLMActive": True, "LLMBlacklist": None, "OpenAIKey": SECRETS[1], "SimilarityCount": 3, "LLMGuildDailyCap": 400},
+            G2: {"LLMBlacklist": [33, 31, 32]},
+        },
         "LLMUsage": {
             G: {
                 "0": {"day": "2026-11-03", "count": 4, "tokens": 900},
@@ -237,7 +240,8 @@ async def test_the_bot_reads_what_was_imported(migrated_url: URL):
         assert guild.api_key.get_secret_value() == SECRETS[0]
         assert store.settings.get(GuildSettings, int(G2)).modmail_bot is None
         llm = store.settings.get(LLMSettings, g)
-        assert (llm.active, llm.blacklist, llm.guild_daily_cap, llm.user_cooldown) == (True, frozenset(), 400, 20)
+        assert (llm.active, llm.blacklist, llm.guild_daily_cap, llm.user_cooldown) == (True, (), 400, 20)
+        assert store.settings.get(LLMSettings, int(G2)).blacklist == (33, 31, 32)
         assert store.settings.get(ThreadSettings, g).groups["mods"].role == 6
         assert store.settings.get(TransactionSettings, g).dms is True
         assert store.settings.get(WelcomeSettings, g).roles == (12, 13)

@@ -1,8 +1,8 @@
 {
   "active": true,
   "blacklist": [
-    701,
-    702
+    702,
+    701
   ],
   "guild_daily_cap": 300,
   "openai_key": "synthetic-openai-key",

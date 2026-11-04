@@ -4,55 +4,23 @@ None of this existed under the RAG pipeline: the mention listener answered every
 mention with no rate limit, no cap, and no record of what it cost.
 """
 
-from datetime import UTC, datetime, timedelta
+import asyncio
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
 import pytest
 from openai.types.responses import ResponseUsage
 from openai.types.responses.response_usage import InputTokensDetails, OutputTokensDetails
+from sqlalchemy import text
+
+from rsc.db.state.llm_usage import GUILD_BUCKET
 
 from rsc.llm.agent.budget import CooldownTracker, UsageAccumulator, usage_day
 from rsc.llm.agent.cache import ToolCache, cache_key
-from rsc.llm.agent.service import check_budget, is_budget_exempt
+from rsc.llm.agent.service import check_budget, is_budget_exempt, record_usage, usage_today
 
 NOW = datetime(2026, 8, 10, 12, 0, tzinfo=UTC)
-
-
-class FakeRecord:
-    """Stands in for a Red Config custom group."""
-
-    def __init__(self, store: dict, key: tuple):
-        self._store = store
-        self._key = key
-
-    def _get(self, field: str):
-        return self._store.get(self._key, {}).get(field)
-
-    def __getattr__(self, field: str) -> "FakeValue":
-        return FakeValue(self, field)
-
-
-class FakeValue:
-    """A Config value: await it to read, `.set()` to write."""
-
-    def __init__(self, record: FakeRecord, field: str):
-        self._record = record
-        self._field = field
-
-    async def __call__(self):
-        return self._record._get(self._field)
-
-    async def set(self, value):
-        self._record._store.setdefault(self._record._key, {})[self._field] = value
-
-
-class FakeConfig:
-    def __init__(self):
-        self.store: dict = {}
-
-    def custom(self, _scope: str, *identifiers: str) -> FakeRecord:
-        return FakeRecord(self.store, tuple(identifiers))
 
 
 @pytest.fixture
@@ -75,15 +43,19 @@ def member():
 
 
 @pytest.fixture
-def cog():
+def cog(store):
     mock = MagicMock()
-    mock.config = FakeConfig()
+    mock.store = store
     mock.elevated_positions = AsyncMock(return_value=frozenset())
     return mock
 
 
-def seed_usage(cog, guild_id: int, user_id: int, *, day: str, count: int) -> None:
-    cog.config.store[(str(guild_id), str(user_id))] = {"day": day, "count": count, "tokens": 0}
+async def seed_usage(cog, guild_id: int, user_id: int, *, day: date, count: int) -> None:
+    async with cog.store._db.begin() as tx:
+        await tx.execute(
+            text("INSERT INTO llm_usage (guild_id, user_id, day, count, tokens) VALUES (:g, :u, :d, :c, 0)"),
+            {"g": guild_id, "u": user_id, "d": day, "c": count},
+        )
 
 
 # Cooldown
@@ -138,7 +110,7 @@ async def test_check_budget_reports_cooldown(cog, guild, member, monkeypatch):
 
 
 async def test_user_cap_blocks_at_the_limit(cog, guild, member):
-    seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=15)
+    await seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=15)
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
 
@@ -149,7 +121,7 @@ async def test_user_cap_blocks_at_the_limit(cog, guild, member):
 async def test_usage_resets_on_a_new_day(cog, guild, member):
     """Counters key off the day, so yesterday's total must not carry over."""
     yesterday = usage_day(NOW - timedelta(days=1))
-    seed_usage(cog, guild.id, member.id, day=yesterday, count=15)
+    await seed_usage(cog, guild.id, member.id, day=yesterday, count=15)
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
 
@@ -157,7 +129,7 @@ async def test_usage_resets_on_a_new_day(cog, guild, member):
 
 
 async def test_guild_cap_blocks_everyone(cog, guild, member):
-    seed_usage(cog, guild.id, 0, day=usage_day(NOW), count=400)
+    await seed_usage(cog, guild.id, GUILD_BUCKET, day=usage_day(NOW), count=400)
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
 
@@ -166,7 +138,7 @@ async def test_guild_cap_blocks_everyone(cog, guild, member):
 
 
 async def test_elevated_members_bypass_the_user_cap(cog, guild, member):
-    seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=999)
+    await seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=999)
     cog.elevated_positions.return_value = frozenset({"ADM"})
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
@@ -176,7 +148,7 @@ async def test_elevated_members_bypass_the_user_cap(cog, guild, member):
 
 async def test_elevated_members_do_not_bypass_the_guild_cap(cog, guild, member):
     """Staff should not be able to exhaust the whole budget alone."""
-    seed_usage(cog, guild.id, 0, day=usage_day(NOW), count=400)
+    await seed_usage(cog, guild.id, GUILD_BUCKET, day=usage_day(NOW), count=400)
     cog.elevated_positions.return_value = frozenset({"ADM"})
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
@@ -188,8 +160,8 @@ async def test_manage_guild_bypasses_every_limit(cog, guild, member, monkeypatch
     """Whoever configures the limits is not subject to them."""
     monkeypatch.setattr("rsc.llm.agent.budget.time.monotonic", lambda: 1000.0)
     member.guild_permissions = discord.Permissions(manage_guild=True)
-    seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=999)
-    seed_usage(cog, guild.id, 0, day=usage_day(NOW), count=999)
+    await seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=999)
+    await seed_usage(cog, guild.id, GUILD_BUCKET, day=usage_day(NOW), count=999)
     tracker = CooldownTracker(seconds=20)
     tracker.start(guild.id, member.id)
 
@@ -198,13 +170,42 @@ async def test_manage_guild_bypasses_every_limit(cog, guild, member, monkeypatch
     assert verdict.allowed
 
 
+async def test_recorded_questions_count_toward_both_caps(cog, guild, member):
+    for _ in range(15):
+        await record_usage(cog, guild, member.id, tokens=10, now=NOW)
+
+    user = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=15, guild_cap=400, now=NOW)
+    server = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=0, guild_cap=15, now=NOW)
+
+    assert (user.reason, server.reason) == ("user_cap", "guild_cap")
+
+
+async def test_concurrent_answers_lose_no_usage(cog, guild, member):
+    """Red's read, add and write per counter dropped increments when two answers finished together."""
+    other = 200
+    await asyncio.gather(
+        *(record_usage(cog, guild, member.id, tokens=10, now=NOW) for _ in range(20)),
+        *(record_usage(cog, guild, other, tokens=1, now=NOW) for _ in range(20)),
+    )
+
+    assert await usage_today(cog, guild, member.id, NOW) == (20, 200)
+    assert await usage_today(cog, guild, other, NOW) == (20, 20)
+    assert await usage_today(cog, guild, GUILD_BUCKET, NOW) == (40, 220)
+
+
+async def test_usage_today_is_zero_before_the_first_question_of_the_day(cog, guild, member):
+    await record_usage(cog, guild, member.id, tokens=10, now=NOW - timedelta(days=1))
+
+    assert await usage_today(cog, guild, member.id, NOW) == (0, 0)
+
+
 def test_users_outside_a_guild_are_not_exempt():
     """A discord.User has no guild permissions to check."""
     assert not is_budget_exempt(MagicMock(spec=discord.User))
 
 
 async def test_zero_cap_disables_the_limit(cog, guild, member):
-    seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=9999)
+    await seed_usage(cog, guild.id, member.id, day=usage_day(NOW), count=9999)
 
     verdict = await check_budget(cog, guild, member, cooldown=CooldownTracker(seconds=0), user_cap=0, guild_cap=0, now=NOW)
 

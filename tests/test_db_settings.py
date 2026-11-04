@@ -17,7 +17,7 @@ GOLDEN = Path(__file__).parent / "golden" / "settings"
 
 async def test_unconfigured_guild_reads_defaults_without_io(store: Store):
     s = store.settings.get(LLMSettings, 999)
-    assert (s.active, s.user_cooldown, s.blacklist) == (False, 20, frozenset())
+    assert (s.active, s.user_cooldown, s.blacklist) == (False, 20, ())
 
 
 async def test_update_is_visible_to_the_caller_immediately(store: Store):

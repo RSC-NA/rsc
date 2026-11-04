@@ -10,6 +10,7 @@ from redbot.core import app_commands, commands
 
 from rsc.abc import RSCMixIn
 from rsc.db import LLMSettings
+from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.embeds import BetterEmbed, BlueEmbed, ErrorEmbed, GreenEmbed, SuccessEmbed, YellowEmbed
 from rsc.llm.agent import AgentError, CooldownTracker, ToolCache, run_agent
 from rsc.llm.agent.service import (
@@ -77,7 +78,7 @@ class LLMMixIn(RSCMixIn):
         self.config.register_custom("LLMUsage", **defaults_usage)
 
         # Cooldowns live for seconds, so memory is the right store; the daily
-        # caps in Config are what must survive a reload.
+        # caps in the database are what must survive a reload.
         self._llm_cooldown = CooldownTracker(seconds=LLMSettings().user_cooldown)
         self._llm_tool_cache = ToolCache()
         super().__init__()
@@ -116,7 +117,7 @@ class LLMMixIn(RSCMixIn):
             return
 
         # Check if channel in blacklist
-        if message.channel.id in await self._get_llm_channel_blacklist(guild):
+        if message.channel.id in self.store.settings.get(LLMSettings, guild.id).blacklist:
             return
 
         log.debug("Received mention, generating LLM response.")
@@ -205,7 +206,7 @@ class LLMMixIn(RSCMixIn):
                 embed=ErrorEmbed(description="`/ask` is disabled on this server."),
                 ephemeral=True,
             )
-        if interaction.channel_id in await self._get_llm_channel_blacklist(guild):
+        if interaction.channel_id in self.store.settings.get(LLMSettings, guild.id).blacklist:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The RSC AI is not available in this channel."),
                 ephemeral=True,
@@ -273,9 +274,8 @@ class LLMMixIn(RSCMixIn):
         llm = self.store.settings.get(LLMSettings, guild.id)
 
         # Format blacklist
-        blacklist = await self._get_llm_channel_blacklist(guild)
         blacklist_channels = []
-        for b in blacklist:
+        for b in llm.blacklist:
             c = guild.get_channel(b)
             if c:
                 blacklist_channels.append(c)
@@ -417,8 +417,7 @@ class LLMMixIn(RSCMixIn):
 
         tz = await self.timezone(guild)
         now = datetime.now(tz)
-        # User id 0 is the guild-wide bucket.
-        scope_id = member.id if member else 0
+        scope_id = member.id if member else GUILD_BUCKET
         count, tokens = await usage_today(self, guild, scope_id, now)
         llm = self.store.settings.get(LLMSettings, guild.id)
         cap = llm.user_daily_cap if member else llm.guild_daily_cap
@@ -564,10 +563,8 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        blacklist = await self._get_llm_channel_blacklist(guild)
-
         channels = []
-        for b in blacklist:
+        for b in self.store.settings.get(LLMSettings, guild.id).blacklist:
             c = guild.get_channel(b)
             if c:
                 channels.append(c)
@@ -592,7 +589,11 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._add_llm_channel_blacklist(guild, channel)
+        await self.store.settings.update(
+            LLMSettings,
+            guild.id,
+            lambda s: s if channel.id in s.blacklist else s.replace(blacklist=(*s.blacklist, channel.id)),
+        )
         embed = GreenEmbed(
             title="LLM Channel Blacklisted",
             description=f"{channel.mention} has been added to the LLM channel blacklist.",
@@ -607,7 +608,17 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._rm_llm_channel_blacklist(guild, channel)
+        if channel.id not in self.store.settings.get(LLMSettings, guild.id).blacklist:
+            return await interaction.response.send_message(
+                embed=ErrorEmbed(description=f"{channel.mention} is not on the LLM channel blacklist."),
+                ephemeral=True,
+            )
+
+        await self.store.settings.update(
+            LLMSettings,
+            guild.id,
+            lambda s: s.replace(blacklist=tuple(c for c in s.blacklist if c != channel.id)),
+        )
         embed = GreenEmbed(
             title="LLM Blacklist Removed",
             description=f"{channel.mention} has been removed from the LLM channel blacklist.",
@@ -861,28 +872,3 @@ class LLMMixIn(RSCMixIn):
 
         await record_usage(self, guild, member.id, tokens=ctx.usage.total, now=now)
         return result.answer
-
-    # Config
-
-    async def _get_llm_channel_blacklist(self, guild: discord.Guild) -> list[int]:
-        """Get channel blacklist for LLM responses"""
-        blacklist = await self.config.custom("LLM", str(guild.id)).LLMBlacklist()
-        if blacklist is None:
-            return []
-        return blacklist
-
-    async def _set_llm_channel_blacklist(self, guild: discord.Guild, channels: list[discord.TextChannel]):
-        """Set channel blacklist for LLM responses"""
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set([c.id for c in channels])
-
-    async def _add_llm_channel_blacklist(self, guild: discord.Guild, channel: discord.TextChannel):
-        """Set channel blacklist for LLM responses"""
-        blacklist: list[int] = await self._get_llm_channel_blacklist(guild)
-        blacklist.append(channel.id)
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set(blacklist)
-
-    async def _rm_llm_channel_blacklist(self, guild: discord.Guild, channel: discord.TextChannel):
-        """Set channel blacklist for LLM responses"""
-        blacklist: list[int] = await self._get_llm_channel_blacklist(guild)
-        blacklist.remove(channel.id)
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set(blacklist)

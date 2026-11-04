@@ -64,7 +64,7 @@ The feature costs money on every question, so spending limits are built in: a pe
 
 Everything is per guild. There are no environment variables.
 
-**Settings.** Stored in PostgreSQL as the `LLMSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data. `LLMBlacklist` still lives in Red's `Config` custom group `LLM` until its display order is settled (see the [migration plan](../plans/red-migration/plan.md)).
+**Settings.** Stored in PostgreSQL as the `LLMSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data.
 
 | Field | Red key | Default | Set by |
 |---|---|---|---|
@@ -75,9 +75,9 @@ Everything is per guild. There are no environment variables.
 | `user_daily_cap` | `LLMUserDailyCap` | `15` | `/llm dailycap per_user` |
 | `guild_daily_cap` | `LLMGuildDailyCap` | `400` | `/llm dailycap per_guild` |
 | `public_ask` | `LLMPublicAsk` | `True` | No command. Only changeable in the database or code. |
-| `blacklist` | `LLMBlacklist` | `None` (empty list) | `/llm blacklist add` / `rm`. Read from Red's `Config` for now. |
+| `blacklist` | `LLMBlacklist` | empty | `/llm blacklist add` / `rm`. Channel IDs in the order they were added. |
 
-**Usage.** Red `Config` custom group **`LLMUsage`** (identifiers: guild id, user id; user id `0` is the server-wide total) stores `day` (`YYYY-MM-DD` in the guild timezone), `count` and `tokens`. A record resets the first time it is written on a new day.
+**Usage.** State, not settings. The `llm_usage` table, through `store.llm_usage` ([llm_usage.py](../../rsc/db/state/llm_usage.py)), holds one row per (guild, user, day), where the day is the calendar date in the guild timezone and user id `0` is the server-wide total. Each row has `count` and `tokens`. A new day starts a new row, and the importer reads Red's `LLMUsage` group into it.
 
 **Code constants** in [config.py](../../rsc/llm/config.py). Changing these needs a code change:
 
@@ -106,7 +106,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 
 ### Files
 
-- [llm.py](../../rsc/llm/llm.py): `LLMMixIn`. The Discord surface: `/ask`, the mention listener, the `/llm` command group, ticket summarization helpers (transcript and image collection, privacy check) and the blacklist accessors. `answer_with_agent()` is the single entry point for both `/ask` and mentions.
+- [llm.py](../../rsc/llm/llm.py): `LLMMixIn`. The Discord surface: `/ask`, the mention listener, the `/llm` command group, and ticket summarization helpers (transcript and image collection, privacy check). `answer_with_agent()` is the single entry point for both `/ask` and mentions.
 - [config.py](../../rsc/llm/config.py): models, ceilings and timeouts (table above).
 - [summarize.py](../../rsc/llm/summarize.py): the ModMail ticket summary. One multimodal Chat Completions call with no tools.
 - [rulebook.py](../../rsc/llm/rulebook.py): the in-memory rulebook index and BM25 search.
@@ -135,7 +135,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
    - On each iteration the model either answers or asks for tool calls. Tool calls run concurrently, each with a 20 second timeout. A tool failure (RSC API error, timeout, bad arguments) goes back to the model as an `ERROR: ...` string, not to the user.
    - When the iteration cap (4) or the 60k token ceiling is hit, one more call is made with `tool_choice="none"` and a developer message telling the model to answer from what it already has.
    - The whole run is capped at 60 seconds. A rate-limit error is retried once after 2 seconds. Nothing else is retried.
-5. `record_usage()` adds one question and the tokens used to both the user's and the server's `LLMUsage` records.
+5. `record_usage()` adds one question and the tokens used to both the user's and the server's `llm_usage` rows in one statement, so answers that finish together lose no count.
 6. The answer leaves the loop through `sanitize_response()`, then goes to Discord with `AllowedMentions.none()`.
 
 ### Tools
@@ -232,9 +232,9 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 
 - `LLMPublicAsk` has no command. If it is ever set to `False`, only a database edit turns `/ask` back on.
 - Ticket summaries need both the OpenAI organization and the key. `/ask` and mentions only need the key.
-- `/llm summarize` does not check whether the AI is enabled, and it is not counted against the cooldown, the caps or `LLMUsage`.
+- `/llm summarize` does not check whether the AI is enabled, and it is not counted against the cooldown, the caps or `llm_usage`.
 - The ModMail check in `/llm summarize` is commented out. Any private channel or thread that passes the privacy check can be summarized.
-- `/llm blacklist rm` on a channel that is not on the list fails with an error, because the code calls `list.remove()`. `add` does not check for duplicates.
+- `/llm blacklist rm` on a channel that is not on the list replies with an error saying so. `add` on a listed channel replies with success and leaves the list as it was.
 - Mentioning the bot inside a reply to another message is ignored on purpose. Users have to start a new message.
 - The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on reload. The daily counts are in Config and survive a reload.
 - Daily caps count questions, not tokens. Tokens are recorded but never enforced, apart from the 60k ceiling per question.

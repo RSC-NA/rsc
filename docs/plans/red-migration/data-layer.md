@@ -318,7 +318,7 @@ Module map.
 ```
 rsc/db/engine.py            DatabaseConfig, Database (private)        rsc/db/store.py     Store
 rsc/db/tables.py            Core tables (private)                     rsc/db/_util.py     aware()
-rsc/db/settings/base.py     Settings, Snowflake, IdSet, Secret, TimeZone, FrozenMap
+rsc/db/settings/base.py     Settings, Snowflake, IdList, Secret, TimeZone, FrozenMap
 rsc/db/settings/docs.py     the 11 documents                          rsc/db/settings/store.py   SettingsStore
 rsc/db/state/               checkins substitutes devleague_roles dm_runs llm_usage trades
                             event_cursor permfa lobbies
@@ -349,6 +349,7 @@ Changed during implementation:
 - `SettingsStore.get` narrows with a check that raises `TypeError`, because production runs `python -O`, which strips `assert`.
 - The importer keeps one ledger entry per stored key and exits 1 if a key is unaccounted. Its upserts skip rows that already match, so a second `--apply` changes no rows and bumps no versions. It reports every repair as an anomaly and prints no values.
 - `STATE_KEYS` lists the PermFAPoll and LLMUsage keys, and `tests/test_settings_map_coverage.py` checks that all 89 registered keys map exactly once.
+- `LLMSettings.blacklist` is an ordered `IdList`, not a `frozenset`, because `/llm blacklist show` and `/llm settings` list channels in the order staff added them. `add` appends only if the channel is absent. `IdSet` had no other user and is gone.
 
 ## Tradeoffs accepted
 

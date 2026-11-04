@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from rsc.db.settings.base import FrozenMap, IdList, IdSet, Secret, Settings, Snowflake, StrSet, TimeZone
+from rsc.db.settings.base import FrozenMap, IdList, Secret, Settings, Snowflake, StrSet, TimeZone
 
 
 class GuildSettings(Settings):
@@ -85,7 +85,7 @@ class LLMSettings(Settings):
     kind = "llm"
 
     active: bool = False
-    blacklist: IdSet = frozenset()
+    blacklist: IdList = ()
     openai_key: Secret | None = None
     openai_org: str | None = None
     user_cooldown: Annotated[int, Field(ge=0)] = 20

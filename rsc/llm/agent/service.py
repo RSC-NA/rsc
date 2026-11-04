@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 import discord
 from openai import AsyncOpenAI
 
+from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.llm.agent.budget import CooldownTracker, usage_day
 from rsc.llm.agent.cache import ToolCache
 from rsc.llm.agent.context import AgentContext, UserIdentity
@@ -164,7 +165,7 @@ async def check_budget(
         return BudgetVerdict(allowed=False, reason="cooldown", retry_after=retry_after)
 
     day = usage_day(now)
-    guild_used = await _usage_count(cog, guild.id, 0, day)
+    guild_used = (await cog.store.llm_usage.today(guild.id, GUILD_BUCKET, day)).count
     if guild_cap and guild_used >= guild_cap:
         return BudgetVerdict(allowed=False, reason="guild_cap")
 
@@ -176,18 +177,11 @@ async def check_budget(
             log.warning(f"Could not check elevated roles for {member.id}: {exc}", guild=guild)
 
     if not privileged and user_cap:
-        used = await _usage_count(cog, guild.id, member.id, day)
+        used = (await cog.store.llm_usage.today(guild.id, member.id, day)).count
         if used >= user_cap:
             return BudgetVerdict(allowed=False, reason="user_cap")
 
     return BudgetVerdict(allowed=True)
-
-
-async def _usage_count(cog: "RSCMixIn", guild_id: int, user_id: int, day: str) -> int:
-    record = cog.config.custom("LLMUsage", str(guild_id), str(user_id))
-    if await record.day() != day:
-        return 0
-    return int(await record.count())
 
 
 async def record_usage(
@@ -198,24 +192,11 @@ async def record_usage(
     tokens: int,
     now: datetime,
 ) -> None:
-    """Increment the per-user and per-guild counters for today.
-
-    User id 0 is the guild-wide bucket.
-    """
-    day = usage_day(now)
-    for scope in (user_id, 0):
-        record = cog.config.custom("LLMUsage", str(guild.id), str(scope))
-        if await record.day() != day:
-            await record.day.set(day)
-            await record.count.set(0)
-            await record.tokens.set(0)
-        await record.count.set(int(await record.count()) + 1)
-        await record.tokens.set(int(await record.tokens()) + tokens)
+    """Increment the per-user and guild-wide counters for today, in one statement."""
+    await cog.store.llm_usage.record(guild.id, user_id, usage_day(now), tokens=tokens)
 
 
 async def usage_today(cog: "RSCMixIn", guild: discord.Guild, user_id: int, now: datetime) -> tuple[int, int]:
-    """Questions asked and tokens spent today, for `/llm usage`."""
-    record = cog.config.custom("LLMUsage", str(guild.id), str(user_id))
-    if await record.day() != usage_day(now):
-        return (0, 0)
-    return (int(await record.count()), int(await record.tokens()))
+    """Questions asked and tokens spent today, for `/llm usage`. `GUILD_BUCKET` is the server total."""
+    usage = await cog.store.llm_usage.today(guild.id, user_id, usage_day(now))
+    return (usage.count, usage.tokens)

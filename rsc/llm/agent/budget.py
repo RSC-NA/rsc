@@ -7,7 +7,7 @@ every mention with no ceiling, no rate limit, and no record of what it cost.
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 
 from openai.types.responses import ResponseUsage
 
@@ -80,9 +80,8 @@ def log_usage(
 class CooldownTracker:
     """Per-user cooldown, held in memory.
 
-    Intentionally not persisted: the value is only meaningful for seconds, and
-    Red's Config writes go to disk. Losing it on reload is harmless -- unlike
-    the daily cap, which must survive.
+    Intentionally not persisted: the value is only meaningful for seconds.
+    Losing it on reload is harmless -- unlike the daily cap, which must survive.
     """
 
     seconds: float
@@ -102,6 +101,6 @@ class CooldownTracker:
         self._last.pop((guild_id, user_id), None)
 
 
-def usage_day(now: datetime) -> str:
+def usage_day(now: datetime) -> date:
     """Calendar day key in the guild's timezone."""
-    return now.strftime("%Y-%m-%d")
+    return now.date()

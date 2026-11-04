@@ -98,6 +98,6 @@ async def test_late_dm_after_finish_is_reported_not_lost(store: Store):
 
 async def test_settings_updates_compose_under_the_row_lock(store: Store):
     await asyncio.gather(
-        *(store.settings.update(LLMSettings, G, lambda s, i=i: s.replace(blacklist=s.blacklist | {i + 1})) for i in range(30))
+        *(store.settings.update(LLMSettings, G, lambda s, i=i: s.replace(blacklist=(*s.blacklist, i + 1))) for i in range(30))
     )
-    assert store.settings.get(LLMSettings, G).blacklist == frozenset(range(1, 31))
+    assert sorted(store.settings.get(LLMSettings, G).blacklist) == list(range(1, 31))
