@@ -64,15 +64,17 @@ If two people report the same match at once, the second waits for the first to f
 
 ## Configuration
 
-Red `Config` custom group **`Ballchasing`** (identifier: guild id):
+Stored in PostgreSQL as the `BallchasingSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `AuthToken` | `None` | `/ballchasing key` |
-| `TopLevelGroup` | `None` | `/ballchasing toplevelgroup` |
-| `LogChannel` | `None` | `/ballchasing log` |
-| `ManagerRole` | `None` | `/ballchasing manager` |
-| `ReportCategory` | `None` | `/ballchasing category` |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `auth_token` | `AuthToken` | `None` | `/ballchasing key` |
+| `top_level_group` | `TopLevelGroup` | `None` | `/ballchasing toplevelgroup` |
+| `log_channel` | `LogChannel` | `None` | `/ballchasing log` |
+| `manager_role` | `ManagerRole` | `None` | `/ballchasing manager` |
+| `report_category` | `ReportCategory` | `None` | `/ballchasing category` |
+
+A change to `auth_token`, from the command or from a script writing the database, rebuilds the guild's ballchasing client.
 
 No environment variables. The ballchasing base URL is hard-coded as `BALLCHASING_URL = "https://ballchasing.com"` and is used to build group and replay links. API calls go through the `python-ballchasing` client (`ballchasing.Api`), which the project takes from a git fork (see `pyproject.toml`).
 
@@ -98,7 +100,7 @@ The form itself times out after `MODAL_TIMEOUT` (600 seconds, from `rsc/const.py
 
 ### Files
 
-- [ballchasing.py](../../rsc/ballchasing/ballchasing.py): `BallchasingMixIn`. Settings commands, `/reportmatch`, upload orchestration, locks, the upload ledger, channel announcements and Config accessors.
+- [ballchasing.py](../../rsc/ballchasing/ballchasing.py): `BallchasingMixIn`. Settings commands, `/reportmatch`, upload orchestration, locks, the upload ledger, channel announcements and the channel, role and category lookups.
 - [groups.py](../../rsc/ballchasing/groups.py): finds or creates the group ladder for a match. Also holds `purge_ballchasing_group()`, a destructive helper that no command uses.
 - [process.py](../../rsc/ballchasing/process.py): reads and parses replays (`replay_parser`), builds fingerprints, detects duplicates, and holds the upload result types.
 - [modals.py](../../rsc/ballchasing/modals.py): `ReportMatchModal` (score inputs and a `FileUpload`) and `score_error()` for series validation.
