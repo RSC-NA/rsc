@@ -1,0 +1,91 @@
+# Red migration plan
+
+Moves the bot off Red-DiscordBot (issue #10). After the migration the bot runs on plain discord.py, keeps its settings and state in PostgreSQL, and updates itself from Discord with `/dev update`. Production keeps running from a uv venv under systemd at cutover. The branch also ships a Dockerfile and a compose service for the bot, for a later move into a container.
+
+All work lands on the `migrate-off-red` branch. Nothing touches production until the operator runs the cutover guide.
+
+## Status
+
+| Phase | State |
+|---|---|
+| 0. Validate the issue against real data | Done. See [validation.md](validation.md) |
+| 1. Database scaffold | Not started |
+| 2. Port Config to the database | Not started |
+| 3. Replace the Red runner | Not started |
+| 4. Self-update from Discord | Not started |
+| 5. Deployment files | Not started |
+| 6. Cutover guide | Not started |
+
+The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red. The migration is done when `scripts/red_remaining.py --gate` exits 0.
+
+## Decisions
+
+| Decision | Choice | Why |
+|---|---|---|
+| Database | PostgreSQL 17 through SQLAlchemy 2 async (`asyncpg`) and Alembic | `/dev update` runs migrations in a subprocess while the bot holds connections, and scripts can read live data. Chosen by the operator. |
+| Where Postgres runs | A `postgres:17` compose service bound to `127.0.0.1:5432` | Pins the version and stays out of the host's apt packages. The same compose file serves local development and CI. |
+| Where the bot runs at cutover | uv venv under systemd, as today | The cutover already changes the framework, the storage and the logging. Keeping the process model the same leaves one less thing to suspect on match night. A bot Dockerfile and compose service ship on the branch for later. |
+| Phase order | Database first while Red still runs the bot, then the runner | Red's `Config` needs Red's runner. Porting storage first means no temporary shim to bootstrap `Config` without Red, and each phase stays runnable on the dev bot with real data. The issue proposed the reverse order. |
+| Command sync | An explicit allowlist, seeded from production's 62 enabled commands | Production hides `devtest`, `mod`, `staff`, `leagueinfo`, `clearavailability` and `clearallavailability`. Syncing the whole tree would publish them. |
+| Logs | Rotating files on disk plus stdout | The operator requires on-disk files. Red keeps 1 MB x 9 parts today, about a month of production history. |
+| Owners | `OWNER_IDS` from the environment, required at startup | Production passes `--owner` with one ID. discord.py would otherwise treat every team admin as an owner. |
+
+## Phase 1. Database scaffold
+
+1. Add `sqlalchemy[asyncio]`, `asyncpg` and `alembic` to the runtime dependencies.
+2. Add `compose.yaml` with a `db` service (`postgres:17`, named volume, `pg_isready` healthcheck, `127.0.0.1:5432`).
+3. Design the schema and the data-access layer with the architect skill. The design has to cover every group and key in validation.md, the per-tier `PermFAPoll` key, the `LLMUsage` user 0 bucket, list state as child tables, and transactions for the read-modify-write sites in AUDIT H-7 and H-17.
+4. Add the models, the Alembic baseline, the engine and session factory, and a pytest fixture that runs each test against a fresh Postgres database.
+5. Run Postgres in CI as a service container.
+
+Check: `alembic upgrade head` on an empty database, then `alembic downgrade base`, both succeed. The test suite passes.
+
+## Phase 2. Port Config to the database
+
+1. Write `scripts/export_red_config.py`. It reads `cogs/RSC/settings.json` from a Red data folder without Red installed, converts each value to its table shape, reports stale keys and anomalies, and writes nothing to the source.
+2. Write `scripts/import_settings.py`. It loads the export into a migrated database in one transaction and prints a per-guild diff against the source. Running it twice leaves the same rows.
+3. Run both against the production backup into a local database. Every one of the 552 production keys is either imported or listed as a known stale key.
+4. Port the call sites one settings group at a time. Each group is one commit, and the bot still runs on Red after each one.
+5. Delete `self.config`, the `Config.get_conf` call and the `Group` imports.
+
+Check: `scripts/red_remaining.py` reports 0 Config calls. The dev bot runs on Red against the imported dev data, and every settings command reads and writes the database.
+
+## Phase 3. Replace the Red runner
+
+1. Add `RSCBot(commands.AutoShardedBot)` and `python -m rsc`. It sets `allowed_mentions=AllowedMentions(everyone=False, roles=False)`, the `members`, `message_content`, `presences` and `voice_states` intents, `help_command=None`, uvloop, a SIGTERM handler that awaits `bot.close()`, and `owner_ids` from `OWNER_IDS`.
+2. Add `BotSettings` (pydantic-settings) for `DISCORD_TOKEN`, `DATABASE_URL`, `OWNER_IDS`, `LOG_DIR`, `LOG_LEVEL`, `WEB_HOST`, `WEB_PORT` and the Sentry variables. Startup fails with a clear message when a required value is missing.
+3. Add a `CommandTree` subclass. Its `on_error` gives the replies listed in validation.md and logs with `exc_info`, so Sentry and `/logs traceback` keep working. Its `interaction_check` ignores bots.
+4. Configure logging in the entry point. Rotating files go in `LOG_DIR`, a separate file holds DEBUG LLM payloads, and stdout gets the same records. `/logs tail` reads the new files. `/rsc loglevel` and every logger use `rsc.*`.
+5. Run a codemod for the `redbot.core` imports, the `Cog` base and the `red.rsc` logger names.
+6. Add owner-only `/dev sync`, which syncs the allowlist.
+7. Remove `red-discordbot`, `pip`, `trio`, the `info.json` files, the requirements exports and their hooks. Turn `uv audit` back on. Update the CI runtime job.
+
+Check: `scripts/red_remaining.py --gate` exits 0. A test sends with `AllowedMentions(users=True)` and asserts the merged payload has no `everyone` or `roles`. The dev bot starts under `python -m rsc` on the staging token and answers commands.
+
+## Phase 4. Self-update from Discord
+
+1. Add owner-only `/dev update` outside the `rsc` cog. It runs `git fetch`, `git pull --ff-only`, `uv sync --locked`, an import check in a subprocess, and `alembic upgrade head`. If a step fails, it resets to the old commit and posts the error. The running bot keeps serving.
+2. On success it writes a pending-update file and closes the bot, and systemd restarts it. The first `on_ready` posts the commit range, a compare link, and whether dependencies, migrations or the command tree changed.
+3. A boot counter in the pending-update file rolls back to the previous commit after 3 failed starts.
+4. Migrations follow an expand-only rule, so the previous commit still runs against the new schema.
+
+Check: on the dev box, `/dev update` from an older commit to a newer one restarts the bot and posts the report. A deliberately broken commit rolls back.
+
+## Phase 5. Deployment files
+
+1. `deploy/rsc-bot.service`, a systemd unit with `Restart=always` and the environment file.
+2. The production `compose.yaml` for Postgres, and a `pg_dump` backup job that replaces `scripts/bot_backup.sh`.
+3. A multi-stage `Dockerfile` and a `bot` compose service, for the later container move.
+4. `GET /healthz` on the web app.
+
+Check: the image builds in CI. The unit file passes `systemd-analyze verify`.
+
+## Phase 6. Cutover guide
+
+Write `docs/migration-from-red.md`, a how-to the operator follows on the host. It covers the pre-flight checks, the staging run, the export and import, the cutover, the checks after cutover, and the rollback to Red.
+
+## Out of scope
+
+- Splitting the `RSC` mega-cog into separate cogs.
+- Webhook authentication (AUDIT H-0). The web app stays on localhost under systemd. It becomes required before the container move publishes the port.
+- Enabling the 6 commands production hides today. That is a separate product decision.

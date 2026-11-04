@@ -62,7 +62,8 @@ profile = "black"
 [tool.ruff]
 line-length = 140
 indent-width = 4
-exclude = ["data/"]
+exclude = ["data/", "docs/"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = [
@@ -216,3 +217,7 @@ override-dependencies = [
     "propcache>=0.2.1",
     "yarl>=1.25.1",
 ]
+
+[tool.ty.src]
+# One-off evidence scripts under docs/ are records, not maintained code.
+exclude = ["docs/"]
