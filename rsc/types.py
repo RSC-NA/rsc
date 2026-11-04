@@ -108,23 +108,6 @@ class Accolades:
         return NotImplemented
 
 
-class AdminSettings(TypedDict):
-    ActivityCheckMissingRole: discord.Role | None
-    ActivityCheckMsgId: int | None
-    ActivityCheckDmLastSeason: int | None
-    ActivityCheckDmLastRun: int | None  # unix timestamp, rendered with discord <t:> markup
-    ActivityCheckDmLastExecutor: int | None
-    AgmMessage: str | None
-    Dates: str | None
-    IntentChannel: discord.TextChannel | None
-    IntentMissingRole: discord.Role | None
-    IntentMissingMsg: str | None
-    IntentDmLastSeason: int | None
-    IntentDmLastRun: int | None  # unix timestamp, rendered with discord <t:> markup
-    IntentDmLastExecutor: int | None
-    RetireAuditEnabled: bool
-
-
 class CombineSettings(TypedDict):
     Active: bool
     CombinesApi: str | None

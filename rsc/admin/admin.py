@@ -11,6 +11,7 @@ from rsc.abc import RSCMixIn
 from rsc.admin.modals import BulkRetireModal, LeagueDatesModal
 from rsc.admin.models import BulkRetireResult
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -25,7 +26,6 @@ from rsc.exceptions import MalformedTransactionResponse, RscException
 from rsc.logs import GuildLogAdapter
 from rsc.transactions.roles import update_nonplaying_discord
 from rsc.transformers import DateTransformer
-from rsc.types import AdminSettings
 
 if TYPE_CHECKING:
     from rsc.transactions import TransactionMixIn
@@ -43,22 +43,22 @@ MEMBER_FETCH_LIMIT = 25
 # expires. Bound it and fall through to the capped per-member fetch instead.
 CHUNK_TIMEOUT = 30.0
 
-defaults_guild = AdminSettings(
-    ActivityCheckMissingRole=None,
-    ActivityCheckMsgId=None,
-    ActivityCheckDmLastSeason=None,
-    ActivityCheckDmLastRun=None,
-    ActivityCheckDmLastExecutor=None,
-    AgmMessage=None,
-    Dates=None,
-    IntentChannel=None,
-    IntentMissingRole=None,
-    IntentMissingMsg=None,
-    IntentDmLastSeason=None,
-    IntentDmLastRun=None,
-    IntentDmLastExecutor=None,
-    RetireAuditEnabled=True,
-)
+defaults_guild = {
+    "ActivityCheckMissingRole": None,
+    "ActivityCheckMsgId": None,
+    "ActivityCheckDmLastSeason": None,
+    "ActivityCheckDmLastRun": None,
+    "ActivityCheckDmLastExecutor": None,
+    "AgmMessage": None,
+    "Dates": None,
+    "IntentChannel": None,
+    "IntentMissingRole": None,
+    "IntentMissingMsg": None,
+    "IntentDmLastSeason": None,
+    "IntentDmLastRun": None,
+    "IntentDmLastExecutor": None,
+    "RetireAuditEnabled": True,
+}
 
 
 class AdminMixIn(RSCMixIn):
@@ -88,9 +88,9 @@ class AdminMixIn(RSCMixIn):
 
         intent_role = await self._get_intent_missing_role(guild)
         intent_channel = await self._get_intent_channel(guild)
-        intent_missing_msg = await self._get_intent_missing_message(guild)
-        dates = await self._get_dates(guild)
-        agm_msg = await self._get_agm_message(guild)
+        intent_missing_msg = self.store.settings.get(AdminSettings, guild.id).intent_missing_msg
+        dates = self.store.settings.get(AdminSettings, guild.id).dates
+        agm_msg = self.store.settings.get(AdminSettings, guild.id).agm_message
 
         # Intents
 
@@ -125,7 +125,7 @@ class AdminMixIn(RSCMixIn):
         if await dates_modal.wait():
             return
 
-        await self._set_dates(interaction.guild, value=dates_modal.date_input.value)
+        await self.store.settings.update(AdminSettings, interaction.guild.id, lambda s: s.replace(dates=dates_modal.date_input.value))
 
     @_admin.command(name="dmstatus", description="Check the status of the bot DM queue")
     async def _admin_dmstatus_cmd(self, interaction: discord.Interaction):
@@ -380,43 +380,19 @@ class AdminMixIn(RSCMixIn):
 
     # Config
 
-    async def _set_agm_message(self, guild: discord.Guild, value: str):
-        await self.config.custom("Admin", str(guild.id)).AgmMessage.set(value)
-
-    async def _get_agm_message(self, guild: discord.Guild) -> str:
-        return await self.config.custom("Admin", str(guild.id)).AgmMessage()
-
-    async def _set_dates(self, guild: discord.Guild, value: str):
-        await self.config.custom("Admin", str(guild.id)).Dates.set(value)
-
-    async def _get_dates(self, guild: discord.Guild) -> str:
-        return await self.config.custom("Admin", str(guild.id)).Dates()
-
-    async def _set_intent_channel(self, guild: discord.Guild, channel: discord.TextChannel):
-        await self.config.custom("Admin", str(guild.id)).IntentChannel.set(channel.id)
-
     async def _get_intent_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("Admin", str(guild.id)).IntentChannel()
-        channel = guild.get_channel(channel_id)
+        channel_id = self.store.settings.get(AdminSettings, guild.id).intent_channel
+        channel = guild.get_channel(channel_id) if channel_id else None
         if not isinstance(channel, discord.TextChannel):
             return None
         log.debug(f"Intent Channel: {channel}")
         return channel
 
-    async def _set_intent_missing_role(self, guild: discord.Guild, role: discord.Role):
-        await self.config.custom("Admin", str(guild.id)).IntentMissingRole.set(role.id)
-
     async def _get_intent_missing_role(self, guild: discord.Guild) -> discord.Role | None:
-        role_id = await self.config.custom("Admin", str(guild.id)).IntentMissingRole()
-        role = guild.get_role(role_id)
+        role_id = self.store.settings.get(AdminSettings, guild.id).intent_missing_role
+        role = guild.get_role(role_id) if role_id else None
         log.debug(f"Intent Missing Role: {role}")
         return role
-
-    async def _set_intent_missing_message(self, guild: discord.Guild, msg: str):
-        await self.config.custom("Admin", str(guild.id)).IntentMissingMsg.set(msg)
-
-    async def _get_intent_missing_message(self, guild: discord.Guild) -> str | None:
-        return await self.config.custom("Admin", str(guild.id)).IntentMissingMsg()
 
     async def _set_intent_dm_last_run(self, guild: discord.Guild, season: int, timestamp: int, executor: int):
         await self.config.custom("Admin", str(guild.id)).IntentDmLastSeason.set(season)
@@ -523,20 +499,11 @@ class AdminMixIn(RSCMixIn):
 
         return found, left_guild, lookup_failed
 
-    async def _set_activity_check_missing_role(self, guild: discord.Guild, role_id: int | None):
-        await self.config.custom("Admin", str(guild.id)).ActivityCheckMissingRole.set(role_id)
-
     async def _get_activity_check_missing_role(self, guild: discord.Guild) -> discord.Role | None:
-        role_id = await self.config.custom("Admin", str(guild.id)).ActivityCheckMissingRole()
+        role_id = self.store.settings.get(AdminSettings, guild.id).activity_check_missing_role
         if not role_id:
             return None
         return guild.get_role(role_id)
-
-    async def _set_actvity_check_msg_id(self, guild: discord.Guild, msg_id: int | None):
-        await self.config.custom("Admin", str(guild.id)).ActivityCheckMsgId.set(msg_id)
-
-    async def _get_activity_check_msg_id(self, guild: discord.Guild) -> int | None:
-        return await self.config.custom("Admin", str(guild.id)).ActivityCheckMsgId()
 
     @staticmethod
     def _format_truncated_list(lines: list[str]) -> str:

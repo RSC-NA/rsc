@@ -21,7 +21,7 @@ General league information commands: the list of RSC leagues, the current season
 
 ## Configuration
 
-No Config keys of its own. `/dates` reads the `Dates` key in the admin module's `Admin` Config group. The API calls use the guild's league ID (see [../configuration.md](../configuration.md)).
+No Config keys of its own. `/dates` reads `dates` from the admin module's `AdminSettings` document. The API calls use the guild's league ID (see [../configuration.md](../configuration.md)).
 
 ## Background work
 

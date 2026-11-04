@@ -190,9 +190,6 @@ class RSCMixIn(ABC):
 
     # Admin
 
-    @abstractmethod
-    async def _get_dates(self, guild: discord.Guild) -> str: ...
-
     # Ballchasing
 
     @abstractmethod

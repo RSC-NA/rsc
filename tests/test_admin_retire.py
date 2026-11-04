@@ -16,9 +16,11 @@ from rsc.admin.retire import (
     AUDIT_MEMBER_FETCH_LIMIT,
     AdminRetireMixIn,
 )
+from rsc.db import AdminSettings
 from rsc.enums import Status
 
 from .utils import command_callback
+from .memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 
@@ -85,7 +87,7 @@ def mixin(guild):
     m.paged_players = _paged([])
     m._get_event_channel = AsyncMock(return_value=MagicMock(spec=discord.TextChannel))
     m._try_post_embeds = AsyncMock()
-    m._get_retire_audit_enabled = AsyncMock(return_value=True)
+    m.store = MemoryStore(guild.id, AdminSettings(retire_audit_enabled=True))
     m.bulk_retire_players = AsyncMock()
     m._format_truncated_list = AdminRetireMixIn._format_truncated_list
     return m
@@ -225,7 +227,7 @@ class TestAuditLoop:
         mixin.bulk_retire_players.assert_not_awaited()
 
     async def test_skips_when_disabled(self, mixin, guild):
-        mixin._get_retire_audit_enabled.return_value = False
+        await mixin.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(retire_audit_enabled=False))
 
         assert await mixin.run_retire_audit(guild) is None
         mixin._try_post_embeds.assert_not_awaited()

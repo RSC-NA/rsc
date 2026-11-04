@@ -17,8 +17,10 @@ import pytest
 from rsc.admin.admin import AdminMixIn
 from rsc.admin.inactivity import AdminInactivityMixIn
 from rsc.core import RSC
+from rsc.db import AdminSettings
 
 from .utils import command_callback
+from .memory_store import MemoryStore
 
 # Called unbound with a stub `self`; the mixin needs a full cog to instantiate.
 fetch_missing = AdminInactivityMixIn._fetch_missing_activity_checks
@@ -82,7 +84,7 @@ def _mock_cog(checks, *, season=None, last_run=(None, None, None)):
 
     cog.paged_activity_checks.side_effect = _paged
     cog.current_season.return_value = season if season is not None else _mock_season()
-    cog._get_activity_check_msg_id.return_value = MSG_ID
+    cog.store = MemoryStore(GUILD_ID, AdminSettings(activity_check_msg_id=MSG_ID))
     cog._get_activity_check_dm_last_run.return_value = last_run
     cog._get_modmail_bot.return_value = MODMAIL_ID
     cog._dm_helper = MagicMock()

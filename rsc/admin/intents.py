@@ -9,6 +9,7 @@ from rsc.admin import AdminMixIn
 from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -138,7 +139,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        await self._set_intent_missing_role(guild, role)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_missing_role=role.id))
         await interaction.response.send_message(
             embed=BlueEmbed(
                 title="Intent Missing Role",
@@ -156,7 +157,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        await self._set_intent_channel(guild, channel)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_channel=channel.id))
         await interaction.response.send_message(
             embed=BlueEmbed(
                 title="Intent Missing Channel",
@@ -179,7 +180,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if await intent_modal.wait():
             return
 
-        await self._set_intent_missing_message(guild, intent_modal.intent_msg.value)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_missing_msg=intent_modal.intent_msg.value))
 
     @_intents.command(name="populate", description="Apply Intent Missing role to applicable players")
     async def _intents_populate_role_cmd(self, interaction: discord.Interaction):
@@ -576,7 +577,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        intent_msg = await self._get_intent_missing_message(guild)
+        intent_msg = self.store.settings.get(AdminSettings, guild.id).intent_missing_msg
         if not intent_msg:
             return await interaction.response.send_message(embed=ErrorEmbed(description="Intent missing message has not been configured."))
 

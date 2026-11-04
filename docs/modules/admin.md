@@ -158,20 +158,20 @@ Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, 
 
 ## Configuration
 
-Per-guild settings are stored in Red `Config` under the custom group `"Admin"`, keyed by guild ID ([admin.py](../../rsc/admin/admin.py)):
+Per-guild settings are stored in PostgreSQL as the `AdminSettings` document ([docs.py](../../rsc/db/settings/docs.py)). The two "last run" triples are still in Red `Config` under the custom group `"Admin"`, keyed by guild ID ([admin.py](../../rsc/admin/admin.py)). The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `Dates` | `None` | `/admin dates` (read by `/dates` in the leagues module and by the LLM agent's league tool) |
-| `AgmMessage` | `None` | `/admin agm message` |
-| `IntentChannel` | `None` | `/admin intents missingchannel` |
-| `IntentMissingRole` | `None` | `/admin intents missingrole` |
-| `IntentMissingMsg` | `None` | `/admin intents missingmsg` |
-| `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` | `None` | Written by `/admin intents dm` when confirmed. Used for the "already sent this season" warning. |
-| `ActivityCheckMissingRole` | `None` | `/admin inactivecheck role` |
-| `ActivityCheckMsgId` | `None` | Set by `/admin inactivecheck start`, cleared by `stop`. Its presence means "an activity check is running". |
-| `ActivityCheckDmLastSeason`, `ActivityCheckDmLastRun`, `ActivityCheckDmLastExecutor` | `None` | Written by `/admin inactivecheck dm` when confirmed. |
-| `RetireAuditEnabled` | `True` | `/admin retire audit` (toggle) |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `dates` | `Dates` | `None` | `/admin dates` (read by `/dates` in the leagues module and by the LLM agent's league tool) |
+| `agm_message` | `AgmMessage` | `None` | `/admin agm message` |
+| `intent_channel` | `IntentChannel` | `None` | `/admin intents missingchannel` |
+| `intent_missing_role` | `IntentMissingRole` | `None` | `/admin intents missingrole` |
+| `intent_missing_msg` | `IntentMissingMsg` | `None` | `/admin intents missingmsg` |
+| | `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` | `None` | Written by `/admin intents dm` when confirmed. Used for the "already sent this season" warning. |
+| `activity_check_missing_role` | `ActivityCheckMissingRole` | `None` | `/admin inactivecheck role` |
+| `activity_check_msg_id` | `ActivityCheckMsgId` | `None` | Set by `/admin inactivecheck start`, cleared by `stop`. Its presence means "an activity check is running". |
+| | `ActivityCheckDmLastSeason`, `ActivityCheckDmLastRun`, `ActivityCheckDmLastExecutor` | `None` | Written by `/admin inactivecheck dm` when confirmed. |
+| `retire_audit_enabled` | `RetireAuditEnabled` | `True` | `/admin retire audit` (toggle) |
 
 PermFA polls are stored in a second custom group, `"PermFAPoll"`, keyed by (guild ID, tier ID). Each tier keeps one record, with `PollId`, `TierId`, `TierName`, `Season`, `CreatedAt`, `ExpiresAt`, `CreatedBy`, `ClosedAt`, `ClosedBy`, `LastRemindAt`, `DmsCleaned` and `Recipients`. Each recipient has a name, MMR, delivery state, answer, answer time, and the DM message IDs kept until the poll is cleaned up. These records are written by the `/admin permfa` commands and by the DM buttons.
 

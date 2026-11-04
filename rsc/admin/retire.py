@@ -8,6 +8,7 @@ from redbot.core import app_commands
 from rsc.admin import AdminMixIn
 from rsc.admin.models import DepartedReport
 from rsc.admin.views import ConfirmRetireView
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -99,7 +100,7 @@ class AdminRetireMixIn(AdminMixIn):
 
     async def run_retire_audit(self, guild: discord.Guild) -> DepartedReport | None:
         """Audit one guild and post the report to its league events channel."""
-        if not await self._get_retire_audit_enabled(guild):
+        if not self.store.settings.get(AdminSettings, guild.id).retire_audit_enabled:
             return None
 
         if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
@@ -321,8 +322,8 @@ class AdminRetireMixIn(AdminMixIn):
         if not guild:
             return
 
-        status = not await self._get_retire_audit_enabled(guild)
-        await self._set_retire_audit_enabled(guild, status)
+        status = not self.store.settings.get(AdminSettings, guild.id).retire_audit_enabled
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(retire_audit_enabled=status))
 
         channel = await self._get_event_channel(guild)
         embed = BlueEmbed(
@@ -338,9 +339,3 @@ class AdminRetireMixIn(AdminMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     # Config
-
-    async def _get_retire_audit_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Admin", str(guild.id)).RetireAuditEnabled()
-
-    async def _set_retire_audit_enabled(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Admin", str(guild.id)).RetireAuditEnabled.set(enabled)

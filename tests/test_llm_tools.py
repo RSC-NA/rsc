@@ -12,6 +12,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from openai.types.responses import ResponseFunctionToolCall
 
+from rsc.db import AdminSettings
+from tests.memory_store import MemoryStore
 from rsc.llm.agent.context import AgentContext, UserIdentity
 from rsc.llm.agent.loop import _dispatch
 from rsc.llm.agent.tools.league import (
@@ -304,7 +306,7 @@ async def test_top_players_clamps_limit(ctx, cog):
 
 @pytest.fixture
 def season_cog(cog):
-    cog._get_dates = AsyncMock(return_value="")
+    cog.store = MemoryStore(12345, AdminSettings(dates=""))
     return cog
 
 

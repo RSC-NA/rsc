@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, cast
 import discord
 
 from rsc.const import DEFAULT_MODMAIL_BOT_ID, DEFAULT_TIMEOUT, RSC_COG_NAME
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     GreenEmbed,
@@ -413,7 +414,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
 
         # An ended check clears the stored message id. That, not the season in the
         # custom_id, is what says whether submissions are still accepted.
-        if not await cog._get_activity_check_msg_id(guild):
+        if not cog.store.settings.get(AdminSettings, guild.id).activity_check_msg_id:
             return await self._finish(
                 interaction,
                 OrangeEmbed(

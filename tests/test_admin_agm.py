@@ -4,9 +4,11 @@ import discord
 import pytest
 
 from rsc.admin.agm import AdminAGMMixIn
+from rsc.db import AdminSettings
 from rsc.enums import Status
 
 from .utils import api_error, command_callback, subcommands
+from .memory_store import MemoryStore
 
 FRANCHISE = "The Ocean"
 FRANCHISE_ID = 7
@@ -75,7 +77,7 @@ def _base_mixin(guild, channel, **overrides):
     attrs = {
         "players": AsyncMock(return_value=[]),
         "tiers": AsyncMock(return_value=[]),
-        "_get_agm_message": AsyncMock(return_value="Welcome aboard!"),
+        "store": MemoryStore(guild.id, AdminSettings(agm_message="Welcome aboard!")),
         "_get_welcome_roles": AsyncMock(return_value=[]),
         "get_franchise_transaction_channel": AsyncMock(return_value=channel),
         "fetch_franchise": AsyncMock(return_value=MagicMock(id=FRANCHISE_ID, prefix="OCE")),

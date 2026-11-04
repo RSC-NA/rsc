@@ -14,6 +14,7 @@ from rscapi.models.patched_league_player_patch import PatchedLeaguePlayerPatch
 from rscapi.models.season import Season
 
 from rsc.abc import RSCMixIn
+from rsc.db import AdminSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.enums import Status
 from rsc.tiers import TierMixIn
@@ -196,7 +197,7 @@ class LeagueMixIn(RSCMixIn):
         if not guild:
             return
 
-        dates = await self._get_dates(guild)
+        dates = self.store.settings.get(AdminSettings, guild.id).dates
         if not dates:
             await interaction.response.send_message(embed=YellowEmbed(description="No league dates have been posted."))
             return

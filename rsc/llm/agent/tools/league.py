@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from rsc.db import AdminSettings
 from rsc.llm.agent.context import AgentContext
 from rsc.llm.agent.format import fields, format_date, humanize_status, name_of, parse_status, table
 from rsc.llm.agent.registry import tool
@@ -278,7 +279,7 @@ async def get_season_info(ctx: AgentContext) -> str:
 
     # Admin-maintained free text: deadlines and one-off dates that have no
     # field on the Season model.
-    dates = await ctx.cog._get_dates(ctx.guild)
+    dates = ctx.cog.store.settings.get(AdminSettings, ctx.guild.id).dates
     if dates:
         block = f"{block}\n\nLeague dates:\n{dates}"
     return block

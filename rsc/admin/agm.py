@@ -6,6 +6,7 @@ from redbot.core import app_commands
 from rsc.admin import AdminMixIn
 from rsc.admin.modals import AgmMessageModal
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import AdminSettings
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, ErrorEmbed
 from rsc.enums import Status
 from rsc.exceptions import NotFoundError, RscException
@@ -42,7 +43,7 @@ class AdminAGMMixIn(AdminMixIn):
         if await agm_msg_modal.wait():
             return
 
-        await self._set_agm_message(interaction.guild, value=agm_msg_modal.agm_msg.value)
+        await self.store.settings.update(AdminSettings, interaction.guild.id, lambda s: s.replace(agm_message=agm_msg_modal.agm_msg.value))
 
     @_agm.command(name="add", description="Add an Assistant GM to a franchise")
     @app_commands.describe(franchise="Franchise name", agm="Player to promote to AGM")
@@ -76,7 +77,7 @@ class AdminAGMMixIn(AdminMixIn):
                 )
 
         # Get AGM promotion message
-        agm_msg = await self._get_agm_message(guild)
+        agm_msg = self.store.settings.get(AdminSettings, guild.id).agm_message
         if not agm_msg:
             return await interaction.followup.send(embed=ErrorEmbed(description="AGM promotion message is not configured."))
 
