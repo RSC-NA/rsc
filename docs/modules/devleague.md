@@ -65,7 +65,7 @@ Settings are stored in PostgreSQL as the `DevLeagueSettings` document ([docs.py]
 | `active` | `Active` | `False` | `/devleaguemanager enable` / `disable` |
 | `category` | `DevLeagueCategory` | `None` (category ID) | `/devleaguemanager category` |
 | `announce_channel` | `DevLeagueAnnounceChannel` | `None` (channel ID) | `/devleaguemanager announcements` |
-| `devleague_role_users` table | `DevLeagueRoleUsers` | no rows | `/devleague optin` and `/devleague optout` |
+| `devleague_role_users` table | `DevLeagueRoleUsers` | no rows | `/devleague optin` and `/devleague optout`, and every automatic grant from sign-up and role sync |
 | | `LobbyMessages` | `{}` | Written by the lobby runner: match ID to the card and its message IDs, kept until teardown. See [lobbies](./lobbies.md). |
 
 Roles found by name: `League` (who may join match voice channels) and `Dev League Interest` (the opt-in role). The Dev League API URL is fixed in code as `https://devleague.rscna.com`; there is no setting for it.
@@ -82,7 +82,7 @@ Roles found by name: `League` (who may join match voice channels) and `Dev Leagu
   Responses: `400` bad JSON, invalid payload, empty batch, or finished event with no `match_id`; `503` bot not in the guild, or (match route only) Dev League not enabled; `501` any other event type. See [lobbies](./lobbies.md) for the shared handling.
 - **Match voice channels** are named `<tier slug>-<match id>-home` / `-away`, where the slug is the tier lowercased with `+` spelled out (`S+` becomes `splus-101-home`, `B` becomes `b-102-away`). They are capped at 5 users, visible to everyone, joinable only by the League role, and moved into order by tier (S+, S, A, B, ... F, unknown tiers last), then match ID, Home before Away.
 - **Match card** in the configured announcement channel, pinging the players on it, plus an urgent DM per player through the shared DM queue (see [utils](./utils.md)). The Final card has no score: Dev League does not fetch one.
-- **Dev League Interest role elsewhere.** Sign-up, cut and role sync code in [members](./members.md), [transactions](./transactions.md) and [admin](./admin.md) calls `should_get_devleague_role` and adds the role to a player when they are not in `devleague_role_users`.
+- **Dev League Interest role elsewhere.** Sign-up and role sync code in [members](./members.md) and [admin](./admin.md) records the player in `devleague_role_users` with `store.devleague_roles.mark` and adds the role only if that call recorded them for the first time. So each member gets the role automatically at most once, and never after `optin` or `optout`. The cut code in [transactions](./transactions.md) still calls `should_get_devleague_role`, but never adds the role.
 
 ## How it works
 
@@ -97,7 +97,7 @@ The match card itself and its storage live in [rsc/combines/views.py](../../rsc/
 
 ## Gotchas
 
-- `devleague_role_users` is only written by `optin` and `optout`. Automatic grants from sign-up, cuts and sync do not record the player, so the role keeps being re-added by those flows until the player runs one of the two commands.
+- The member is recorded before the role is added. If adding the role then fails, or the `Dev League Interest` role does not exist yet, the bot will not try again for that member. `/devleague optin` still works.
 - `optin` and `optout` fail with an unhandled error if no role named `Dev League Interest` exists.
 - Without an announcement channel, matches still get voice channels but no card and no DMs.
 - If the bot restarts during the 30 second grace period, the voice channels stay up. Use `/devleaguemanager teardown`.

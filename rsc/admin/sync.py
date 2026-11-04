@@ -110,7 +110,8 @@ class AdminSyncMixIn(AdminMixIn):
                         continue
                     franchise = flist.pop(0)
 
-                add_devleague_role = await self.should_get_devleague_role(m)
+                # Only one grant per career. Claimed and recorded before the role is added.
+                add_devleague_role = await self.store.devleague_roles.mark(guild.id, m.id)
                 log.debug(f"Add Dev League Role: {add_devleague_role}")
 
                 log.debug("Syncing Player: %s (%d)", m.display_name, m.id, guild=guild)
@@ -1010,8 +1011,8 @@ class AdminSyncMixIn(AdminMixIn):
                     )
                 franchise = flist.pop(0)
 
-                # Devleague
-                add_devleague_role = await self.should_get_devleague_role(member)
+                # Only one grant per career. Claimed and recorded before the role is added.
+                add_devleague_role = await self.store.devleague_roles.mark(guild.id, member.id)
                 log.debug(f"Add Dev League Role: {add_devleague_role}")
 
                 try:

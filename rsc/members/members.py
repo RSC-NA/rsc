@@ -658,8 +658,8 @@ class MemberMixIn(RSCMixIn):
                         )
                     )
 
-        # Check should get devleague role (only add to users one time in their career)
-        add_devleague_role = await self.should_get_devleague_role(user)
+        # Only one grant per career. Claimed and recorded before the role is added.
+        add_devleague_role = await self.store.devleague_roles.mark(guild.id, user.id)
         log.debug(f"Add Dev League Role: {add_devleague_role}")
 
         # Sync roles and name in discord.

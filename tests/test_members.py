@@ -780,7 +780,7 @@ def _signup_mixin(**attrs):
         "trackers": AsyncMock(return_value=[]),
         "signup": AsyncMock(return_value=MagicMock()),
         "permfa_signup": AsyncMock(return_value=MagicMock()),
-        "should_get_devleague_role": AsyncMock(return_value=False),
+        "store": MagicMock(devleague_roles=MagicMock(mark=AsyncMock(return_value=False))),
     }
     defaults.update(attrs)
     return _create_mixin(**defaults)
@@ -818,6 +818,21 @@ async def _run_flow(mixin, mock_guild, mock_member, flow, banner=None, banner_er
 
 
 class TestSignupFlow:
+    async def test_grants_the_dev_league_role_once_per_career(self, store, mock_guild, mock_member):
+        """AUDIT H-7. The grant used to go unrecorded, so every later sync granted it again."""
+        mixin = _signup_mixin(store=store)
+        update = AsyncMock()
+
+        for _ in range(2):
+            with (
+                patch("rsc.members.members.SignupFlowView", return_value=_flow_mock(SignupKind.FREE_AGENT)),
+                patch("rsc.members.members.update_league_player_discord", update),
+                patch("rsc.members.members.signup_banner_file", AsyncMock(return_value=None)),
+            ):
+                await mixin._signup_flow(MagicMock(), mock_guild, mock_member, SignupContext(season_number=24))
+
+        assert [c.kwargs["devleague"] for c in update.await_args_list] == [True, False]
+
     async def test_signup_sends_parsed_trackers_and_banner(self, mock_guild, mock_member):
         mixin = _signup_mixin()
         flow = _flow_mock(SignupKind.FREE_AGENT)

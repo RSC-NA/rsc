@@ -383,3 +383,40 @@ class TestPlayerSyncNicknameTooLong:
 
         # And the command reported success for the run as a whole.
         assert interaction.edit_original_response.await_args.kwargs["embed"].title == "League Player Sync"
+
+
+class TestNightlySyncDevLeagueRole:
+    """AUDIT H-7. The nightly sync granted the Dev League role without recording it, so a member
+    who removed the role got it back every night."""
+
+    @pytest.fixture
+    def mixin(self, store, mock_guild):
+        member = MagicMock(spec=discord.Member, id=111, display_name="someone")
+        mock_guild.get_member = MagicMock(side_effect={111: member}.get)
+
+        def _players(**_):
+            async def gen():
+                yield TestPlayerSyncNicknameTooLong._api_player(111, "someone")
+
+            return gen()
+
+        mixin = _create_mixin(store=store, bot=MagicMock(guilds=[mock_guild]))
+        mixin.tiers = AsyncMock(return_value=[])
+        mixin.agm_franchise_map = AsyncMock(return_value={})
+        mixin.paged_players = MagicMock(side_effect=_players)
+        return mixin
+
+    async def _nightly(self, mixin, runs: int) -> list[bool]:
+        update = AsyncMock()
+        with patch("rsc.admin.sync.update_league_player_discord", update):
+            for _ in range(runs):
+                await mixin.sync_discord_roles.coro(mixin)
+        return [c.kwargs["devleague"] for c in update.await_args_list]
+
+    async def test_grants_once_and_never_again(self, mixin):
+        assert await self._nightly(mixin, runs=2) == [True, False]
+
+    async def test_never_grants_to_a_member_who_opted_out(self, mixin, store, mock_guild):
+        await store.devleague_roles.mark(mock_guild.id, 111)
+
+        assert await self._nightly(mixin, runs=1) == [False]
