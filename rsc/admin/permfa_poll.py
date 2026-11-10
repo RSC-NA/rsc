@@ -2,17 +2,32 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from enum import StrEnum
 from functools import partial
 from typing import Any
 
 import discord
+from discord.utils import format_dt
 from redbot.core import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.admin.views import DMConfirmView, build_permfa_poll_view
+from rsc.db.state.permfa import (
+    Answered,
+    Blocked,
+    Closed,
+    CloseThisDm,
+    DeliveryOutcome,
+    DmRef,
+    Inactive,
+    NotRecipient,
+    PermFAPoll,
+    PollDelivery,
+    PollRecipient,
+    PollResponse,
+    StillOpen,
+)
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -47,116 +62,8 @@ PREVIEW_POLL_ID = 0
 CURRENT_ANSWER_FIELD = "Your current answer"
 
 
-def _now() -> int:
-    return int(datetime.now(UTC).timestamp())
-
-
-class PollResponse(StrEnum):
-    YES = "yes"
-    NO = "no"
-
-
-class PollDelivery(StrEnum):
-    QUEUED = "queued"
-    SENT = "sent"
-    FAILED = "failed"
-    SKIPPED = "skipped"
-
-
-@dataclass
-class PollRecipient:
-    name: str
-    mmr: int | None = None
-    delivery: str = PollDelivery.QUEUED
-    # [dm_channel_id, message_id] pairs. Only held until the poll is closed and
-    # the DMs have been edited, then cleared.
-    messages: list[list[int]] = field(default_factory=list)
-    response: str | None = None
-    responded_at: int | None = None
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "name": self.name,
-            "mmr": self.mmr,
-            "delivery": str(self.delivery),
-            "messages": self.messages,
-            "response": self.response,
-            "responded_at": self.responded_at,
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PollRecipient":
-        return cls(
-            name=data.get("name") or "Unknown",
-            mmr=data.get("mmr"),
-            delivery=data.get("delivery") or PollDelivery.QUEUED,
-            messages=[list(m) for m in data.get("messages") or []],
-            response=data.get("response"),
-            responded_at=data.get("responded_at"),
-        )
-
-
-@dataclass
-class PermFAPoll:
-    poll_id: int
-    tier_id: int
-    tier_name: str
-    season: int | None
-    created_at: int
-    expires_at: int
-    created_by: int
-    closed_at: int | None = None
-    closed_by: int | None = None
-    last_remind_at: int | None = None
-    dms_cleaned: bool = False
-    recipients: dict[int, PollRecipient] = field(default_factory=dict)
-
-    def is_open(self, now: int) -> bool:
-        """The single authority on whether answers are still accepted."""
-        return self.closed_at is None and now < self.expires_at
-
-    def closed_time(self) -> int:
-        """When the poll closed. An expired poll the sweep has not reached yet closed at its deadline."""
-        return self.closed_at if self.closed_at is not None else self.expires_at
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "PollId": self.poll_id,
-            "TierId": self.tier_id,
-            "TierName": self.tier_name,
-            "Season": self.season,
-            "CreatedAt": self.created_at,
-            "ExpiresAt": self.expires_at,
-            "CreatedBy": self.created_by,
-            "ClosedAt": self.closed_at,
-            "ClosedBy": self.closed_by,
-            "LastRemindAt": self.last_remind_at,
-            "DmsCleaned": self.dms_cleaned,
-            "Recipients": {str(uid): r.to_dict() for uid, r in self.recipients.items()},
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict[str, Any]) -> "PermFAPoll | None":
-        """Parse a stored record. Tolerates missing keys, since Red does not merge
-        registered defaults into partial-identifier reads."""
-        poll_id = data.get("PollId")
-        tier_id = data.get("TierId")
-        if not (poll_id and tier_id):
-            return None
-        return cls(
-            poll_id=int(poll_id),
-            tier_id=int(tier_id),
-            tier_name=data.get("TierName") or "Unknown",
-            season=data.get("Season"),
-            created_at=data.get("CreatedAt") or 0,
-            expires_at=data.get("ExpiresAt") or 0,
-            created_by=data.get("CreatedBy") or 0,
-            closed_at=data.get("ClosedAt"),
-            closed_by=data.get("ClosedBy"),
-            last_remind_at=data.get("LastRemindAt"),
-            dms_cleaned=bool(data.get("DmsCleaned")),
-            recipients={int(uid): PollRecipient.from_dict(r) for uid, r in (data.get("Recipients") or {}).items()},
-        )
+def _now() -> datetime:
+    return datetime.now(UTC)
 
 
 @dataclass
@@ -193,7 +100,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
     Closing is driven by one asyncio timer per poll rather than a recurring
     loop, so nothing runs while no poll is waiting to close. Timers are re-armed
-    from Config on startup by `setup_permfa_poll_timers`.
+    from the database on startup by `setup_permfa_poll_timers`.
     """
 
     def __init__(self):
@@ -201,9 +108,6 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
         self.config.init_custom(POLL_CONFIG_GROUP, 2)
         self.config.register_custom(POLL_CONFIG_GROUP, **defaults_poll)
-        # Every write to a poll is a read-modify-write under its lock. Clicks,
-        # delivery callbacks and the close sweep all touch the same record.
-        self._permfa_poll_locks: dict[tuple[int, int], asyncio.Lock] = {}
         self._permfa_poll_timers: dict[tuple[int, int], asyncio.Task] = {}
         super().__init__()
 
@@ -225,10 +129,10 @@ class AdminPermFAPollMixIn(AdminMixIn):
         swept straight away.
         """
         now = _now()
-        for poll in await self._get_permfa_polls(guild.id):
+        for poll in await self.store.permfa_polls.in_guild(guild.id):
             if poll.dms_cleaned:
                 continue
-            delay = poll.expires_at - now if poll.is_open(now) else 0
+            delay = (poll.expires_at - now).total_seconds() if poll.is_open(now) else 0
             log.debug(f"Arming PermFA poll timer for {poll.tier_name} in {delay}s", guild=guild)
             self._arm_permfa_poll_timer(guild.id, poll.tier_id, delay)
 
@@ -263,7 +167,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
         except ValueError as exc:
             return await interaction.followup.send(embed=ErrorEmbed(description=str(exc)), ephemeral=True)
 
-        existing = await self._get_permfa_poll(guild.id, tier_id)
+        existing = await self.store.permfa_polls.get(guild.id, tier_id)
         blocked = self._permfa_poll_blocked_reason(existing)
         if blocked:
             return await interaction.followup.send(embed=ErrorEmbed(description=blocked), ephemeral=True)
@@ -302,7 +206,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
         if existing:
             desc += (
                 f"\n\n\N{WARNING SIGN} This replaces the results of the previous **{tier}** poll started "
-                f"<t:{existing.created_at}:F> by <@{existing.created_by}>."
+                f"{format_dt(existing.created_at, 'F')} by <@{existing.created_by}>."
             )
 
         confirm_embed = BlueEmbed(title="Confirm PermFA Conversion Poll", description=desc)
@@ -326,26 +230,23 @@ class AdminPermFAPollMixIn(AdminMixIn):
             # The command's interaction id is a unique snowflake, so a replaced
             # poll's buttons can never match the new one.
             poll_id=interaction.id,
+            guild_id=guild.id,
             tier_id=tier_id,
             tier_name=tier,
             season=season.number if season else None,
             created_at=now,
-            expires_at=now + int(POLL_DURATION.total_seconds()),
+            expires_at=now + POLL_DURATION,
             created_by=interaction.user.id,
             recipients={m.id: PollRecipient(name=by_id[m.id].player.name or m.display_name, mmr=by_id[m.id].current_mmr) for m in to_dm},
         )
 
-        # Re-check under the lock. The confirm prompt can sit open for a while,
-        # and two admins confirming at once must not both start a poll.
-        async with self._permfa_poll_lock(guild.id, tier_id):
-            blocked = self._permfa_poll_blocked_reason(await self._get_permfa_poll(guild.id, tier_id))
-            if not blocked:
-                await self._save_permfa_poll(guild.id, poll)
+        # Checked again as the poll is stored. The confirm prompt can sit open for a
+        # while, and two admins confirming at once must not both start a poll.
+        started = await self.store.permfa_polls.start(poll, self._permfa_poll_blocked_reason)
+        if isinstance(started, Blocked):
+            return await interaction.edit_original_response(embed=ErrorEmbed(description=started.reason), view=None)
 
-        if blocked:
-            return await interaction.edit_original_response(embed=ErrorEmbed(description=blocked), view=None)
-
-        self._arm_permfa_poll_timer(guild.id, tier_id, poll.expires_at - now, replace=True)
+        self._arm_permfa_poll_timer(guild.id, tier_id, (poll.expires_at - now).total_seconds(), replace=True)
         log.info(f"{interaction.user} started a PermFA conversion poll for {tier} with {len(to_dm)} recipient(s)", guild=guild)
 
         for member in to_dm:
@@ -356,14 +257,15 @@ class AdminPermFAPollMixIn(AdminMixIn):
                 embed=self._permfa_poll_dm_embed(guild, poll, poll.recipients[member.id]),
                 view=build_permfa_poll_view(guild.id, tier_id, poll.poll_id),
                 precheck=self._permfa_poll_precheck(guild.id, tier_id, poll.poll_id),
-                on_result=self._permfa_poll_on_result(guild, tier_id, poll.poll_id, member.id),
+                on_result=self._permfa_poll_on_result(guild, poll.poll_id, member.id),
             )
 
         await interaction.edit_original_response(
             embed=GreenEmbed(
                 title="PermFA Poll Started",
                 description=(
-                    f"**{len(to_dm)}** DMs queued for **{tier}**. The poll closes <t:{poll.expires_at}:F> (<t:{poll.expires_at}:R>).\n\n"
+                    f"**{len(to_dm)}** DMs queued for **{tier}**. "
+                    f"The poll closes {format_dt(poll.expires_at, 'F')} ({format_dt(poll.expires_at, 'R')}).\n\n"
                     "Use `/admin permfa responses` to see answers and `/admin dmstatus` to track delivery."
                 ),
             ),
@@ -405,11 +307,12 @@ class AdminPermFAPollMixIn(AdminMixIn):
         now = _now()
         preview = PermFAPoll(
             poll_id=PREVIEW_POLL_ID,
+            guild_id=guild.id,
             tier_id=PREVIEW_POLL_ID,
             tier_name=tier_name,
             season=season.number if season else None,
             created_at=now,
-            expires_at=now + int(POLL_DURATION.total_seconds()),
+            expires_at=now + POLL_DURATION,
             created_by=interaction.user.id,
         )
         embed = self._permfa_poll_dm_embed(
@@ -443,7 +346,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
         await interaction.response.defer(ephemeral=True)
 
-        poll = await self._find_permfa_poll(guild.id, tier)
+        poll = await self.store.permfa_polls.find(guild.id, tier)
         if not poll:
             return await interaction.followup.send(
                 embed=YellowEmbed(description=f"There is no PermFA conversion poll for **{tier.capitalize()}**."),
@@ -464,7 +367,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
         await interaction.response.defer(ephemeral=True)
 
-        poll = await self._find_permfa_poll(guild.id, tier)
+        poll = await self.store.permfa_polls.find(guild.id, tier)
         if not (poll and poll.is_open(_now())):
             return await interaction.followup.send(
                 embed=ErrorEmbed(description=f"There is no open PermFA conversion poll for **{tier.capitalize()}**."),
@@ -493,12 +396,12 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
         desc = (
             f"About to remind **{len(to_dm)}** PermFA(s) in **{poll.tier_name}** who have not answered. "
-            f"The poll still closes <t:{poll.expires_at}:F>.\n\n"
+            f"The poll still closes {format_dt(poll.expires_at, 'F')}.\n\n"
             f"Skipped (left the server): **{len(left_guild)}**\n"
             f"Skipped (lookup failed): **{len(lookup_failed)}**"
         )
         if poll.last_remind_at:
-            desc += f"\n\n\N{WARNING SIGN} A reminder was already sent <t:{poll.last_remind_at}:R>."
+            desc += f"\n\n\N{WARNING SIGN} A reminder was already sent {format_dt(poll.last_remind_at, 'R')}."
 
         confirm_embed = BlueEmbed(title="Confirm PermFA Poll Reminder", description=desc)
         confirm_embed.add_field(name="Recipients", value=self._format_truncated_list([m.mention for m in to_dm]), inline=False)
@@ -510,19 +413,13 @@ class AdminPermFAPollMixIn(AdminMixIn):
         if not confirm_view.result:
             return
 
-        async with self._permfa_poll_lock(guild.id, poll.tier_id):
-            current = await self._get_permfa_poll(guild.id, poll.tier_id)
-            still_open = bool(current and current.poll_id == poll.poll_id and current.is_open(_now()))
-            if current and still_open:
-                current.last_remind_at = _now()
-                await self._save_permfa_poll(guild.id, current)
-                poll = current
-
-        if not still_open:
+        reminded = await self.store.permfa_polls.mark_reminded(guild.id, poll.poll_id, _now())
+        if not reminded:
             return await interaction.edit_original_response(
                 embed=ErrorEmbed(description=f"The **{poll.tier_name}** poll closed before the reminder was confirmed."),
                 view=None,
             )
+        poll = reminded
 
         log.info(f"{interaction.user} queued PermFA poll reminders for {poll.tier_name} to {len(to_dm)} player(s)", guild=guild)
 
@@ -532,7 +429,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
                 embed=self._permfa_poll_dm_embed(guild, poll, poll.recipients[member.id], reminder=True),
                 view=build_permfa_poll_view(guild.id, poll.tier_id, poll.poll_id),
                 precheck=self._permfa_poll_precheck(guild.id, poll.tier_id, poll.poll_id, unanswered_by=member.id),
-                on_result=self._permfa_poll_on_result(guild, poll.tier_id, poll.poll_id, member.id),
+                on_result=self._permfa_poll_on_result(guild, poll.poll_id, member.id),
             )
 
         await interaction.edit_original_response(
@@ -550,16 +447,8 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
         await interaction.response.defer(ephemeral=True)
 
-        poll = await self._find_permfa_poll(guild.id, tier)
-        closed: PermFAPoll | None = None
-        if poll:
-            async with self._permfa_poll_lock(guild.id, poll.tier_id):
-                current = await self._get_permfa_poll(guild.id, poll.tier_id)
-                if current and current.poll_id == poll.poll_id and current.is_open(_now()):
-                    current.closed_at = _now()
-                    current.closed_by = interaction.user.id
-                    await self._save_permfa_poll(guild.id, current)
-                    closed = current
+        poll = await self.store.permfa_polls.find(guild.id, tier)
+        closed = await self.store.permfa_polls.close(guild.id, poll.poll_id, interaction.user.id, _now()) if poll else None
 
         if not closed:
             return await interaction.followup.send(
@@ -589,7 +478,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
         """Answer a `dmtest` preview. Shows what a player would see and records nothing."""
         base = message.embeds[0] if message and message.embeds else BlueEmbed(title="Free Agent Conversion")
         embed = discord.Embed.from_dict(base.to_dict())
-        value = f"**{response.capitalize()}** (<t:{_now()}:R>)"
+        value = f"**{response.capitalize()}** ({format_dt(_now(), 'R')})"
         idx = next((i for i, f in enumerate(embed.fields) if f.name == CURRENT_ANSWER_FIELD), None)
         if idx is None:
             embed.add_field(name=CURRENT_ANSWER_FIELD, value=value, inline=False)
@@ -600,37 +489,24 @@ class AdminPermFAPollMixIn(AdminMixIn):
     async def permfa_poll_click(
         self,
         guild: discord.Guild,
-        tier_id: int,
         poll_id: int,
         user_id: int,
         response: PollResponse,
     ) -> PollClickResult:
-        """Record an answer from a DM button. Config only, so it works before the API is ready."""
-        async with self._permfa_poll_lock(guild.id, tier_id):
-            poll = await self._get_permfa_poll(guild.id, tier_id)
-            if not poll or poll.poll_id != poll_id:
+        """Record an answer from a DM button. Database only, so it works before the API is ready."""
+        match await self.store.permfa_polls.answer(guild.id, poll_id, user_id, response, _now()):
+            case Inactive():
                 return PollClickResult(self._permfa_poll_inactive_embed(guild), keep_buttons=False)
-
-            recipient = poll.recipients.get(user_id)
-            if recipient is None:
+            case NotRecipient():
                 return PollClickResult(
                     YellowEmbed(title="Free Agent Conversion", description="This poll was not sent to you."),
                     keep_buttons=False,
                 )
-
-            now = _now()
-            if not poll.is_open(now):
+            case Closed(poll, recipient):
                 return PollClickResult(self._permfa_poll_closed_embed(guild, poll, recipient), keep_buttons=False)
-
-            # Re-pressing the same answer keeps its original time, so it does not
-            # cost the player their first-come position.
-            if recipient.response != response:
-                recipient.response = str(response)
-                recipient.responded_at = now
-                await self._save_permfa_poll(guild.id, poll)
+            case Answered(poll, recipient):
                 log.debug(f"PermFA poll {poll.tier_name}: {user_id} answered {response}", guild=guild)
-
-        return PollClickResult(self._permfa_poll_dm_embed(guild, poll, recipient), keep_buttons=True)
+                return PollClickResult(self._permfa_poll_dm_embed(guild, poll, recipient), keep_buttons=True)
 
     # DM callbacks
 
@@ -648,7 +524,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
         """
 
         async def check() -> bool:
-            poll = await self._get_permfa_poll(guild_id, tier_id)
+            poll = await self.store.permfa_polls.get(guild_id, tier_id)
             if not (poll and poll.poll_id == poll_id and poll.is_open(_now())):
                 return False
             if unanswered_by is not None:
@@ -661,55 +537,37 @@ class AdminPermFAPollMixIn(AdminMixIn):
     def _permfa_poll_on_result(
         self,
         guild: discord.Guild,
-        tier_id: int,
         poll_id: int,
         user_id: int,
     ) -> Callable[[DMOutcome, discord.Message | None], Awaitable[None]]:
         """Build the DMHelper callback that records delivery and keeps the message id."""
 
         async def on_result(outcome: DMOutcome, message: discord.Message | None) -> None:
-            await self._record_permfa_poll_delivery(guild, tier_id, poll_id, user_id, outcome, message)
+            await self._record_permfa_poll_delivery(guild, poll_id, user_id, outcome, message)
 
         return on_result
 
     async def _record_permfa_poll_delivery(
         self,
         guild: discord.Guild,
-        tier_id: int,
         poll_id: int,
         user_id: int,
         outcome: DMOutcome,
         message: discord.Message | None,
     ) -> None:
-        close_now: discord.Embed | None = None
-
-        async with self._permfa_poll_lock(guild.id, tier_id):
-            poll = await self._get_permfa_poll(guild.id, tier_id)
-            recipient = poll.recipients.get(user_id) if poll and poll.poll_id == poll_id else None
-            if poll and recipient:
-                match outcome:
-                    case DMOutcome.SENT:
-                        recipient.delivery = PollDelivery.SENT
-                    case DMOutcome.FAILED:
-                        # A failed reminder must not hide that the original DM arrived
-                        if recipient.delivery != PollDelivery.SENT:
-                            recipient.delivery = PollDelivery.FAILED
-                    case DMOutcome.SKIPPED:
-                        if recipient.delivery == PollDelivery.QUEUED:
-                            recipient.delivery = PollDelivery.SKIPPED
-
-                if message and poll.is_open(_now()):
-                    recipient.messages.append([message.channel.id, message.id])
-                elif message:
-                    # Sent just as the poll closed. The sweep may already have
-                    # copied its refs, so close this DM here instead of storing it.
-                    close_now = self._permfa_poll_closed_embed(guild, poll, recipient)
-                await self._save_permfa_poll(guild.id, poll)
-            elif message:
+        ref = DmRef(message.channel.id, message.id) if message else None
+        match await self.store.permfa_polls.record_delivery(guild.id, poll_id, user_id, DeliveryOutcome(outcome.value), ref, _now()):
+            case CloseThisDm(poll, recipient):
+                # Sent just as the poll closed. The sweep may already have read its
+                # refs, so close this DM here instead of storing it.
+                close_now = self._permfa_poll_closed_embed(guild, poll, recipient)
+            case Inactive():
                 # The poll this DM belongs to was replaced before it went out
                 close_now = self._permfa_poll_inactive_embed(guild)
+            case _:
+                return
 
-        if message and close_now:
+        if message:
             with contextlib.suppress(discord.HTTPException):
                 await message.edit(embed=close_now, view=None)
 
@@ -762,51 +620,30 @@ class AdminPermFAPollMixIn(AdminMixIn):
         stopped.
         """
         guild = self.bot.get_guild(guild_id)
-        lock = self._permfa_poll_lock(guild_id, tier_id)
+        start = await self.store.permfa_polls.begin_sweep(guild_id, tier_id, _now())
+        if start is None:
+            return None
+        if isinstance(start, StillOpen):
+            return start.seconds_left
+        poll = start.poll
 
-        async with lock:
-            poll = await self._get_permfa_poll(guild_id, tier_id)
-            if not poll or poll.dms_cleaned:
-                return None
-            now = _now()
-            if poll.is_open(now):
-                return poll.expires_at - now
-            if poll.closed_at is None:
-                # Natural expiry. Closed at the deadline, not when we noticed.
-                poll.closed_at = poll.expires_at
-                await self._save_permfa_poll(guild_id, poll)
-            refs = {uid: list(r.messages) for uid, r in poll.recipients.items() if r.messages}
+        log.info(f"Closing PermFA poll for {poll.tier_name}. Editing DMs for {len(start.refs)} player(s).", guild=guild)
 
-        log.info(f"Closing PermFA poll for {poll.tier_name}. Editing DMs for {len(refs)} player(s).", guild=guild)
-
-        # Discord I/O happens outside the lock, so clicks and the DM queue are
-        # never stuck behind a long sweep.
-        for uid, messages in refs.items():
+        # No transaction is open while Discord is edited, so clicks and the DM queue
+        # never wait behind a long sweep.
+        for uid, refs in start.refs.items():
             embed = self._permfa_poll_closed_embed(guild, poll, poll.recipients[uid])
-            for channel_id, message_id in messages:
+            for ref in refs:
                 try:
-                    await self.bot.get_partial_messageable(channel_id).get_partial_message(message_id).edit(embed=embed, view=None)
+                    await self.bot.get_partial_messageable(ref.channel_id).get_partial_message(ref.message_id).edit(embed=embed, view=None)
                 except discord.HTTPException as exc:
                     # Any failure is final for this message. Retrying forever
                     # would leave the tier unable to start a new poll.
-                    log.debug(f"Unable to close PermFA poll DM {message_id} for {uid}: {exc}", guild=guild)
+                    log.debug(f"Unable to close PermFA poll DM {ref.message_id} for {uid}: {exc}", guild=guild)
+                await self.store.permfa_polls.forget_dm(poll.poll_id, uid, ref)
                 await asyncio.sleep(SWEEP_EDIT_DELAY)
 
-            async with lock:
-                current = await self._get_permfa_poll(guild_id, tier_id)
-                if not current or current.poll_id != poll.poll_id:
-                    return None
-                recipient = current.recipients.get(uid)
-                if recipient:
-                    recipient.messages = [m for m in recipient.messages if m not in messages]
-                    await self._save_permfa_poll(guild_id, current)
-
-        async with lock:
-            current = await self._get_permfa_poll(guild_id, tier_id)
-            if current and current.poll_id == poll.poll_id:
-                current.dms_cleaned = True
-                await self._save_permfa_poll(guild_id, current)
-
+        await self.store.permfa_polls.finish_sweep(poll.poll_id)
         return None
 
     # Embeds
@@ -840,22 +677,22 @@ class AdminPermFAPollMixIn(AdminMixIn):
         embed.add_field(
             name="How to respond",
             value=(
-                f"Press **Yes** or **No** below. You can change your answer until <t:{poll.expires_at}:F> "
-                f"(<t:{poll.expires_at}:R>). After that the poll closes."
+                f"Press **Yes** or **No** below. You can change your answer until {format_dt(poll.expires_at, 'F')} "
+                f"({format_dt(poll.expires_at, 'R')}). After that the poll closes."
             ),
             inline=False,
         )
         if recipient.response:
-            answered = f" (<t:{recipient.responded_at}:R>)" if recipient.responded_at else ""
+            answered = f" ({format_dt(recipient.responded_at, 'R')})" if recipient.responded_at else ""
             embed.add_field(name=CURRENT_ANSWER_FIELD, value=f"**{recipient.response.capitalize()}**{answered}", inline=False)
         self._decorate_permfa_poll_embed(embed, guild)
         return embed
 
     def _permfa_poll_closed_embed(self, guild: discord.Guild | None, poll: PermFAPoll, recipient: PollRecipient) -> discord.Embed:
-        answer = {PollResponse.YES: "**Yes**", PollResponse.NO: "**No**"}.get(recipient.response or "", "*No response*")
+        answer = f"**{recipient.response.capitalize()}**" if recipient.response else "*No response*"
         embed = OrangeEmbed(
             title=f"Free Agent Conversion - {poll.tier_name} (Closed)",
-            description=f"This poll closed <t:{poll.closed_time()}:F>.\n\nYour final answer: {answer}",
+            description=f"This poll closed {format_dt(poll.closed_time(), 'F')}.\n\nYour final answer: {answer}",
         )
         self._decorate_permfa_poll_embed(embed, guild)
         return embed
@@ -880,7 +717,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
         """Render a poll's answers. Yes is ordered by answer time: first come, first served."""
         now = _now()
         items = list(poll.recipients.items())
-        by_time = lambda item: item[1].responded_at or 0  # noqa: E731
+        by_time = lambda item: item[1].responded_at or poll.created_at  # noqa: E731
 
         yes = sorted([i for i in items if i[1].response == PollResponse.YES], key=by_time)
         no = sorted([i for i in items if i[1].response == PollResponse.NO], key=by_time)
@@ -898,11 +735,11 @@ class AdminPermFAPollMixIn(AdminMixIn):
         sections: list[tuple[str, list[str]]] = [
             (
                 f"\N{WHITE HEAVY CHECK MARK} Yes - first come, first served ({len(yes)})",
-                [f"{n}. {line(uid, r, f'<t:{r.responded_at}:R>' if r.responded_at else None)}" for n, (uid, r) in enumerate(yes, 1)],
+                [f"{n}. {line(uid, r, format_dt(r.responded_at, 'R') if r.responded_at else None)}" for n, (uid, r) in enumerate(yes, 1)],
             ),
             (
                 f"\N{CROSS MARK} No ({len(no)})",
-                [line(uid, r, f"<t:{r.responded_at}:R>" if r.responded_at else None) for uid, r in no],
+                [line(uid, r, format_dt(r.responded_at, "R") if r.responded_at else None) for uid, r in no],
             ),
             (f"\N{HOURGLASS WITH FLOWING SAND} No Response ({len(waiting)})", [line(uid, r) for uid, r in waiting]),
             (
@@ -912,16 +749,16 @@ class AdminPermFAPollMixIn(AdminMixIn):
         ]
 
         if poll.is_open(now):
-            status = f"**Open** - closes <t:{poll.expires_at}:F> (<t:{poll.expires_at}:R>)"
+            status = f"**Open** - closes {format_dt(poll.expires_at, 'F')} ({format_dt(poll.expires_at, 'R')})"
         else:
             by = f" by <@{poll.closed_by}>" if poll.closed_by else " (expired)"
-            status = f"**Closed** <t:{poll.closed_time()}:F>{by}"
+            status = f"**Closed** {format_dt(poll.closed_time(), 'F')}{by}"
 
-        desc = f"{status}\nStarted by <@{poll.created_by}> on <t:{poll.created_at}:F>"
+        desc = f"{status}\nStarted by <@{poll.created_by}> on {format_dt(poll.created_at, 'F')}"
         if poll.season:
             desc += f"\nSeason {poll.season}"
         if poll.last_remind_at:
-            desc += f"\nReminder sent <t:{poll.last_remind_at}:R>"
+            desc += f"\nReminder sent {format_dt(poll.last_remind_at, 'R')}"
 
         title = f"PermFA Conversion Poll - {poll.tier_name}"
         embeds: list[discord.Embed] = [BlueEmbed(title=title, description=desc)]
@@ -956,10 +793,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
             chunks.append(current)
         return chunks
 
-    # Config
-
-    def _permfa_poll_lock(self, guild_id: int, tier_id: int) -> asyncio.Lock:
-        return self._permfa_poll_locks.setdefault((guild_id, tier_id), asyncio.Lock())
+    # Policy
 
     @staticmethod
     def _permfa_poll_blocked_reason(poll: PermFAPoll | None) -> str | None:
@@ -968,29 +802,9 @@ class AdminPermFAPollMixIn(AdminMixIn):
             return None
         if poll.is_open(_now()):
             return (
-                f"A PermFA conversion poll for **{poll.tier_name}** is already open until <t:{poll.expires_at}:F>. "
+                f"A PermFA conversion poll for **{poll.tier_name}** is already open until {format_dt(poll.expires_at, 'F')}. "
                 "Use `/admin permfa close` to end it first."
             )
         if not poll.dms_cleaned:
             return f"The previous **{poll.tier_name}** poll is still closing. Try again in a few minutes."
         return None
-
-    async def _get_permfa_poll(self, guild_id: int, tier_id: int) -> PermFAPoll | None:
-        data = await self.config.custom(POLL_CONFIG_GROUP, str(guild_id), str(tier_id)).all()
-        return PermFAPoll.from_dict(data)
-
-    async def _get_permfa_polls(self, guild_id: int) -> list[PermFAPoll]:
-        data = await self.config.custom(POLL_CONFIG_GROUP, str(guild_id)).all()
-        polls = [PermFAPoll.from_dict(raw) for raw in data.values()]
-        return [p for p in polls if p]
-
-    async def _find_permfa_poll(self, guild_id: int, tier_name: str) -> PermFAPoll | None:
-        """Look a poll up by tier name from Config alone, without the API."""
-        for poll in await self._get_permfa_polls(guild_id):
-            if poll.tier_name.lower() == tier_name.lower():
-                return poll
-        return None
-
-    async def _save_permfa_poll(self, guild_id: int, poll: PermFAPoll) -> None:
-        # Always the whole record, so a new poll fully replaces the old one
-        await self.config.custom(POLL_CONFIG_GROUP, str(guild_id), str(poll.tier_id)).set(poll.to_dict())

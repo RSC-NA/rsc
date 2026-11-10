@@ -197,7 +197,8 @@ class PermFAPolls:
 
         `blocked` is the feature's policy (is the old poll still open or still being swept).
         It runs under the tier's row lock, so two admins confirming at once cannot both pass.
-        When no old row exists the unique (guild, tier) key arbitrates the same race.
+        When no old row exists the unique (guild, tier) key arbitrates the same race, and the
+        loser runs again so `blocked` judges the winner's poll.
         `blocked` must be synchronous: a coroutine function or an awaitable result raises TypeError.
         """
         require_sync(blocked, "permfa start's blocked check")
@@ -232,7 +233,7 @@ class PermFAPolls:
                         [{"p": poll.poll_id, "u": uid, "name": r.name, "mmr": r.mmr} for uid, r in poll.recipients.items()],
                     )
         except IntegrityError:
-            return Blocked("Another admin just started a poll for this tier. Check `/admin permfa responses`.")
+            return await self.start(poll, blocked)
         return poll
 
     async def answer(self, guild_id: int, poll_id: int, user_id: int, response: PollResponse, now: datetime) -> AnswerResult:

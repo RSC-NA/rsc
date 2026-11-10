@@ -349,6 +349,7 @@ Changed during implementation:
 - `SettingsStore.get` narrows with a check that raises `TypeError`, because production runs `python -O`, which strips `assert`.
 - The importer keeps one ledger entry per stored key and exits 1 if a key is unaccounted. Its upserts skip rows that already match, so a second `--apply` changes no rows and bumps no versions. It reports every repair as an anomaly and prints no values.
 - `STATE_KEYS` lists the PermFAPoll and LLMUsage keys, and `tests/test_settings_map_coverage.py` checks that all 89 registered keys map exactly once.
+- `PermFAPolls.start` no longer answers a unique-key conflict with its own text. The loser runs again, so the feature's `blocked` check judges the winner's poll and staff see the same "already open" message as before.
 - `LLMSettings.blacklist` is an ordered `IdList`, not a `frozenset`, because `/llm blacklist show` and `/llm settings` list channels in the order staff added them. `add` appends only if the channel is absent. `IdSet` had no other user and is gone.
 
 ## Tradeoffs accepted

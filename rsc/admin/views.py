@@ -8,6 +8,7 @@ import discord
 
 from rsc.const import DEFAULT_MODMAIL_BOT_ID, DEFAULT_TIMEOUT, RSC_COG_NAME
 from rsc.db import AdminSettings
+from rsc.db.state.permfa import PollResponse
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     GreenEmbed,
@@ -616,7 +617,7 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
 
     async def _respond(self, interaction: discord.Interaction["Red"]):
         # Runtime import: `rsc.admin.permfa_poll` imports this module
-        from rsc.admin.permfa_poll import PREVIEW_POLL_ID, PollResponse  # noqa: PLC0415
+        from rsc.admin.permfa_poll import PREVIEW_POLL_ID  # noqa: PLC0415
 
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
@@ -638,7 +639,6 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
 
             result = await cog.permfa_poll_click(
                 guild,
-                tier_id=self.tier_id,
                 poll_id=self.poll_id,
                 user_id=interaction.user.id,
                 response=response,
