@@ -840,6 +840,7 @@ class TestPollCommand:
         mixins = [_poll_mixin(store, guild, [_league_player(1, "Alpha")], [_member(1)]) for _ in range(2)]
         interactions = [_command_interaction(guild) for _ in range(2)]
         interactions[1].id = POLL_ID + 1
+        confirm.before_result = asyncio.Barrier(2).wait
 
         await asyncio.gather(
             *(

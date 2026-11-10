@@ -4,7 +4,8 @@ Each test that asks for ``database_url`` gets a fresh, empty database, and each 
 asks for ``migrated_url`` (or ``store``) gets a fresh database at ``alembic upgrade head``.
 The server comes from ``TEST_DATABASE_URL`` when it is set (CI runs a service container).
 Otherwise each pytest worker starts a throwaway cluster with the local ``initdb`` and
-``pg_ctl``, and tests that need it are skipped when no PostgreSQL install is found.
+``pg_ctl``, listening on a Unix socket in its own temp directory. Tests that need it are
+skipped when no PostgreSQL install is found.
 
 Migrations run once per pytest worker, into a template database, in a subprocess the way
 ``/dev update`` runs them. Each test then clones the template with ``CREATE DATABASE ..
@@ -14,7 +15,6 @@ TEMPLATE``, which copies files instead of replaying the migrations.
 import asyncio
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import tempfile
@@ -39,12 +39,6 @@ def _find_pg_bin() -> Path | None:
         return Path(found).parent
     candidates = sorted(Path("/usr/lib/postgresql").glob("*/bin/pg_ctl"), key=lambda p: int(p.parts[-3]))
     return candidates[-1].parent if candidates else None
-
-
-def _free_port() -> int:
-    with socket.socket() as s:
-        s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
 
 
 def run_sync(coro: Coroutine[Any, Any, T]) -> T:
@@ -92,22 +86,24 @@ def postgres_server() -> Iterator[URL]:
     if pg_bin is None:
         pytest.skip("PostgreSQL not found. Install it or set TEST_DATABASE_URL.")
 
-    with tempfile.TemporaryDirectory(prefix="rsc-pg-") as tmp:
-        data, port = Path(tmp) / "data", _free_port()
+    # A short directory, because a Unix socket path is limited to about 107 bytes.
+    with tempfile.TemporaryDirectory(prefix="rsc-pg-", dir="/tmp") as tmp:
+        data = Path(tmp) / "data"
         subprocess.run(
             [pg_bin / "initdb", "-D", data, "-U", "postgres", "--auth=trust", "-E", "UTF8", "--no-sync"],
             check=True,
             capture_output=True,
         )
-        # No Unix socket: temp paths can exceed its 107-byte limit.
-        options = f"-p {port} -k '' -c listen_addresses=127.0.0.1 -c fsync=off -c full_page_writes=off"
+        # A socket in the worker's own directory and no TCP port. Workers that each picked
+        # a free port could pick the same one, and the loser's cluster failed to start.
+        options = f"-k {tmp} -c listen_addresses='' -c fsync=off -c full_page_writes=off"
         subprocess.run(
             [pg_bin / "pg_ctl", "-D", data, "-l", Path(tmp) / "log", "-o", options, "-w", "start"],
             check=True,
             capture_output=True,
         )
         try:
-            yield URL.create("postgresql+asyncpg", username="postgres", host="127.0.0.1", port=port, database="postgres")
+            yield URL.create("postgresql+asyncpg", username="postgres", database="postgres", query={"host": tmp})
         finally:
             subprocess.run([pg_bin / "pg_ctl", "-D", data, "-m", "immediate", "stop"], check=False, capture_output=True)
 

@@ -112,9 +112,9 @@ class TestAvailability:
 # --- /freeagent checkin ---
 
 
-async def _check_in(mixin, guild, user_id: int, confirm: bool = True) -> MagicMock:
+async def _check_in(mixin, guild, user_id: int, confirm: bool = True, while_prompting=None) -> MagicMock:
     interaction = _interaction(guild, user_id)
-    view = MagicMock(prompt=AsyncMock(), result=confirm)
+    view = MagicMock(prompt=AsyncMock(side_effect=while_prompting), result=confirm)
     player = MagicMock(status=Status.FREE_AGENT)
     player.tier.name = "Premier"
     mixin.is_match_day = AsyncMock(return_value=True)
@@ -156,8 +156,12 @@ class TestCheckIn:
     async def test_two_racing_confirms_store_one_check_in(self, store, mock_guild):
         """AUDIT H-17. Both pass the already-checked-in test before either stores."""
         mixin = _mixin(store, mock_guild)
+        both_prompted = asyncio.Barrier(2)
 
-        first, second = await asyncio.gather(_check_in(mixin, mock_guild, 1), _check_in(mixin, mock_guild, 1))
+        first, second = await asyncio.gather(
+            _check_in(mixin, mock_guild, 1, while_prompting=both_prompted.wait),
+            _check_in(mixin, mock_guild, 1, while_prompting=both_prompted.wait),
+        )
 
         assert first.response.send_message.await_count == second.response.send_message.await_count == 0
         assert [c.player for c in await store.checkins.in_guild(mock_guild.id)] == [1]
