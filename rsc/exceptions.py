@@ -6,7 +6,7 @@ from rscapi.exceptions import ApiException
 from rscapi.models.error import Error
 from rscapi.models.error_code_enum import ErrorCodeEnum
 
-log = logging.getLogger("red.rsc.exceptions")
+log = logging.getLogger("rsc.exceptions")
 
 
 class RscException(Exception):  # noqa: N818

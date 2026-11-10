@@ -6,7 +6,7 @@ from pathlib import Path
 
 import aiofiles
 
-log = logging.getLogger("red.rsc.llm.loaders.ruleloader")
+log = logging.getLogger("rsc.llm.loaders.ruleloader")
 
 RULE_LINE_RE = re.compile(r"^(?:#{1,10}\s+)?(?:[-*+]\s+)?\**(?P<number>\d+(?:\.\d+)*)(?:\.)?\**\s*(?P<text>.*)$")
 GLOSSARY_ENTRY_RE = re.compile(r'(?P<terms>(?:"[^"]+"(?:,\s*)?)+)\s*-\s*(?P<definition>.+)')

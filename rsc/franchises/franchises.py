@@ -4,7 +4,7 @@ from urllib.parse import urljoin
 
 import discord
 from pydantic import ValidationError
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import FranchisesApi
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_agm_request import FranchiseAGMRequest
@@ -21,7 +21,7 @@ from rsc.embeds import BlueEmbed
 from rsc.exceptions import NotFoundError, RscException
 from rsc.utils.cache import merge_name_cache
 
-log = logging.getLogger("red.rsc.franchises")
+log = logging.getLogger("rsc.franchises")
 
 
 class FranchiseMixIn(RSCMixIn):

@@ -11,7 +11,7 @@ from rsc.abc import RSCMixIn
 from rsc.const import DEFAULT_TIMEOUT, RSC_COG_NAME
 from rsc.embeds import ErrorEmbed
 
-log = logging.getLogger("red.rsc.views")
+log = logging.getLogger("rsc.views")
 
 
 async def ready_cog(interaction: discord.Interaction, guild: discord.Guild) -> RSCMixIn | None:

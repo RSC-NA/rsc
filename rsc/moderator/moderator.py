@@ -1,13 +1,13 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.enums import ModActionType
 from rsc.utils import utils
 
-log = logging.getLogger("red.rsc.moderator")
+log = logging.getLogger("rsc.moderator")
 
 
 class ModeratorMixIn(RSCMixIn):

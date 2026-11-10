@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from rscapi.models.league_event_detail import LeagueEventDetail
     from rscapi.models.league_event_list import LeagueEventList
 
-log = logging.getLogger("red.rsc.events.models")
+log = logging.getLogger("rsc.events.models")
 
 # Base tick of the poll loop. Per guild intervals are enforced on top of this.
 EVENT_LOOP_TICK = 30

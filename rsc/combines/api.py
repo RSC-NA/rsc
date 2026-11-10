@@ -7,7 +7,7 @@ import discord
 from rsc.combines import models
 from rsc.lobbies.api import get_json, json_object
 
-log = logging.getLogger("red.rsc.combines.api")
+log = logging.getLogger("rsc.combines.api")
 
 # Every call raises rsc.exceptions.SiteUnavailable when the combines site can't answer
 

@@ -6,7 +6,7 @@ import discord
 from discord import AppCommandOptionType
 from discord.app_commands import Transformer, TransformerError
 
-log = logging.getLogger("red.rsc.transformers")
+log = logging.getLogger("rsc.transformers")
 
 _ID_REGEX = re.compile(r"([0-9]{15,20})$")
 

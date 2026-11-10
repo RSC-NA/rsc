@@ -10,7 +10,7 @@ from sentry_sdk.scrubber import DEFAULT_DENYLIST, EventScrubber
 from rsc.core import RSC
 
 logging.basicConfig()
-log = logging.getLogger("red.rsc.__init__")
+log = logging.getLogger("rsc.__init__")
 
 # Local variable names that hold API keys in this cog (the RSC, OpenAI and
 # ballchasing keys). Sentry's default denylist misses them, and stack frame

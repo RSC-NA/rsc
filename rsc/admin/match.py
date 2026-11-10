@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import discord
 from pydantic import ValidationError
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_team import MatchTeam
 
@@ -44,7 +44,7 @@ from rsc.views import ConfirmLayoutView
 if TYPE_CHECKING:
     from rsc.admin.models import CreateMatchData
 
-logger = logging.getLogger("red.rsc.admin.match")
+logger = logging.getLogger("rsc.admin.match")
 log = GuildLogAdapter(logger)
 
 PLAYOFF_MATCH_TYPES = (MatchType.POSTSEASON, MatchType.FINALS)

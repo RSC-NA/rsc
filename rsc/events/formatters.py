@@ -26,7 +26,7 @@ from rsc.embeds import BetterEmbed, BlueEmbed, EmbedLimits, GreenEmbed, OrangeEm
 from rsc.enums import EventAction, EventCategory, EventSeverity
 from rsc.events.models import LeagueEventData
 
-log = logging.getLogger("red.rsc.events.formatters")
+log = logging.getLogger("rsc.events.formatters")
 
 MAX_PAYLOAD_CHARS = 3000
 # Entries rendered individually before the rest collapse into a count. The API caps a

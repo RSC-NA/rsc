@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from rsc.admin.admin import AdminMixIn
     from rsc.admin.permfa_poll import AdminPermFAPollMixIn
 
-log = logging.getLogger("red.rsc.admin.views")
+log = logging.getLogger("rsc.admin.views")
 
 
 class CreateState(IntEnum):

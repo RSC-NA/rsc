@@ -361,7 +361,7 @@ class TestMemberRemoveListener:
         reads = mixin.store.settings.get = MagicMock(wraps=mixin.store.settings.get)
         with (
             patch("rsc.transactions.transactions.asyncio.sleep", new_callable=AsyncMock),
-            caplog.at_level("ERROR", logger="red.rsc.transactions"),
+            caplog.at_level("ERROR", logger="rsc.transactions"),
         ):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
@@ -396,7 +396,7 @@ class TestMemberRemoveListener:
     async def test_player_lookup_failure_is_not_treated_as_non_player(self, mixin, mock_guild, mock_member, caplog):
         mixin.players.side_effect = api_error(502)
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_not_awaited()
@@ -406,7 +406,7 @@ class TestMemberRemoveListener:
     async def test_player_lookup_key_error_is_reported(self, mixin, mock_guild, mock_member, caplog):
         mixin.players.side_effect = KeyError(mock_guild.id)
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_not_awaited()
@@ -417,7 +417,7 @@ class TestMemberRemoveListener:
         """Listeners dispatch before on_ready finishes populating these caches."""
         mixin._league = {}
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.players.assert_not_awaited()
@@ -450,7 +450,7 @@ class TestMemberRemoveListener:
             403, "Cannot admin override transaction for league executor is not an admin in", code=ErrorCodeEnum.ADMIN_OVERRIDE_FORBIDDEN
         )
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_awaited_once()
@@ -498,7 +498,7 @@ class TestMemberRemoveListener:
         mixin.players.side_effect = RuntimeError("something completely unexpected")
         mixin._report_retire_failure = AsyncMock(side_effect=RuntimeError("and the report failed too"))
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         assert "leave handler crashed" in caplog.text

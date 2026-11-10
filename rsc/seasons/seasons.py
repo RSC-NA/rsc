@@ -14,7 +14,7 @@ from rsc.abc import RSCMixIn
 from rsc.exceptions import LeagueNotConfigured, RscException
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
-log = logging.getLogger("red.rsc.seasons")
+log = logging.getLogger("rsc.seasons")
 
 
 class SeasonsMixIn(RSCMixIn):

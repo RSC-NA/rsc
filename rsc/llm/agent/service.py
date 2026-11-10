@@ -23,7 +23,7 @@ from rsc.utils.utils import rsc_name_from_member
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-logger = logging.getLogger("red.rsc.llm.agent.service")
+logger = logging.getLogger("rsc.llm.agent.service")
 log = GuildLogAdapter(logger)
 
 

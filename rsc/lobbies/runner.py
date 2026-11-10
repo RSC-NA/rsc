@@ -35,7 +35,7 @@ if TYPE_CHECKING:
 
     from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.lobbies.runner")
+log = logging.getLogger("rsc.lobbies.runner")
 
 # Discord allows 50 channels per category. Leave headroom before overflowing.
 CATEGORY_CHANNEL_LIMIT = 40

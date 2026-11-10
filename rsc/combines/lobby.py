@@ -19,7 +19,7 @@ from rsc.utils.dm import DMOutcome
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.combines.lobby")
+log = logging.getLogger("rsc.combines.lobby")
 
 # Every player named on the card is pinged; nothing else is
 LOBBY_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)

@@ -16,7 +16,7 @@ from rsc.enums import Status
 from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
 
-logger = logging.getLogger("red.rsc.transactions.roles")
+logger = logging.getLogger("rsc.transactions.roles")
 log = GuildLogAdapter(logger)
 
 # Roles each move finds by name. Checked before the API call, so a missing role stops

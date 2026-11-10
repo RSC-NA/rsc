@@ -11,7 +11,7 @@ from rsc.exceptions import RscException
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.checks")
+log = logging.getLogger("rsc.checks")
 
 
 def bot_owner_required():

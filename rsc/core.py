@@ -70,7 +70,7 @@ from rsc.utils.trophy import TrophyMixIn
 from rsc.views import LeagueSelectView, RSCSetupModal
 from rsc.welcome import WelcomeMixIn
 
-logger = logging.getLogger("red.rsc.core")
+logger = logging.getLogger("rsc.core")
 log = GuildLogAdapter(logger)
 
 LIVE_EMOJI_PATH = Path(__file__).parent / "resources" / "emoji" / "live.gif"
@@ -655,7 +655,7 @@ class RSC(
     )
     @bot_owner_required()
     async def _rsc_dev_loglevel(self, interaction: discord.Interaction, level: LogLevel):
-        logging.getLogger("red.rsc").setLevel(level)
+        logging.getLogger("rsc").setLevel(level)
         logging.getLogger("ballchasing").setLevel(level)
         await interaction.response.send_message(f"Logging level is now **{level}**", ephemeral=True)
 

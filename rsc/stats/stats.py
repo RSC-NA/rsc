@@ -1,7 +1,7 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.player_season_stats import PlayerSeasonStats
 from rscapi.models.playoff_format_enum import PlayoffFormatEnum
 from rscapi.models.team_season_stats import TeamSeasonStats
@@ -17,7 +17,7 @@ from rsc.tiers import TierMixIn
 from rsc.utils.utils import tier_color_by_name
 from rsc.utils.website import standings_page_url, website_url
 
-log = logging.getLogger("red.rsc.stats")
+log = logging.getLogger("rsc.stats")
 
 
 class StatsMixIn(RSCMixIn):

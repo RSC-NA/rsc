@@ -10,7 +10,7 @@ from enum import StrEnum
 
 import discord
 
-logger = logging.getLogger("red.rsc.utils.dm")
+logger = logging.getLogger("rsc.utils.dm")
 
 DEFAULT_RATE = 1.5  # base seconds between DMs
 MAX_RETRIES = 5  # max retry attempts on rate limit

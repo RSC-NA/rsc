@@ -4,8 +4,8 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, cast
 
 import discord
-from redbot.core import app_commands
-from redbot.core.app_commands import Transform
+from discord import app_commands
+from discord.app_commands import Transform
 
 from rsc.abc import RSCMixIn
 from rsc.admin.modals import BulkRetireModal, LeagueDatesModal
@@ -30,7 +30,7 @@ from rsc.transformers import DateTransformer
 if TYPE_CHECKING:
     from rsc.transactions import TransactionMixIn
 
-logger = logging.getLogger("red.rsc.admin")
+logger = logging.getLogger("rsc.admin")
 log = GuildLogAdapter(logger)
 
 # Ceiling on individual member fetches after chunking. Chunking should resolve

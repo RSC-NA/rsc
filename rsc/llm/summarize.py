@@ -20,7 +20,7 @@ from rsc.logs import GuildLogAdapter
 if TYPE_CHECKING:
     from openai.types.chat import ChatCompletionContentPartParam, ChatCompletionMessageParam
 
-logger = logging.getLogger("red.rsc.llm.summarize")
+logger = logging.getLogger("rsc.llm.summarize")
 log = GuildLogAdapter(logger)
 
 # Discord's message limit, minus room for the ellipsis.

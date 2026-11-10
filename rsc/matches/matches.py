@@ -4,7 +4,7 @@ from datetime import datetime
 from collections.abc import AsyncIterator
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import MatchesApi, TeamsApi
 from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.match import Match
@@ -38,7 +38,7 @@ from rscapi.models.paginated_match_list_list import PaginatedMatchListList
 from rscapi.models.match_format_enum import MatchFormatEnum
 from rscapi.models.match_type_enum import MatchTypeEnum
 
-logger = logging.getLogger("red.rsc.matches")
+logger = logging.getLogger("rsc.matches")
 log = GuildLogAdapter(logger)
 
 

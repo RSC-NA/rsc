@@ -516,11 +516,11 @@ class TestTeardown:
         rig.category.voice_channels[0].delete.side_effect = discord.Forbidden(MagicMock(status=403), "Missing Permissions")
 
         await rig.runner.handle_event(_request(_event()))
-        with caplog.at_level(logging.ERROR, logger="red.rsc.lobbies.runner"):
+        with caplog.at_level(logging.ERROR, logger="rsc.lobbies.runner"):
             await asyncio.wait(rig.runner.background_tasks)
             await asyncio.sleep(0)
 
-        (record,) = [r for r in caplog.records if r.name == "red.rsc.lobbies.runner"]
+        (record,) = [r for r in caplog.records if r.name == "rsc.lobbies.runner"]
         assert "101" in record.getMessage()
         assert isinstance(record.exc_info[1], discord.Forbidden)
 

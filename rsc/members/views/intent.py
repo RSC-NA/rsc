@@ -6,7 +6,7 @@ from discord.ui import ActionRow, Container, Separator, TextDisplay
 from rsc.const import DEFAULT_TIMEOUT
 from rsc.views import AuthorOnlyLayoutView
 
-log = logging.getLogger("red.rsc.members.views.intent")
+log = logging.getLogger("rsc.members.views.intent")
 
 
 class IntentState(IntEnum):

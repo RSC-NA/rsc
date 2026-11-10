@@ -41,7 +41,7 @@ from rsc.llm.config import (
     TOOL_TIMEOUT,
 )
 
-logger = logging.getLogger("red.rsc.llm.agent")
+logger = logging.getLogger("rsc.llm.agent")
 log = GuildLogAdapter(logger)
 
 

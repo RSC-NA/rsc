@@ -66,7 +66,7 @@ from rsc.utils.images import signup_banner_file
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 from rsc.views import ResultView
 
-logger = logging.getLogger("red.rsc.members")
+logger = logging.getLogger("rsc.members")
 log = GuildLogAdapter(logger)
 
 # Seconds an elevated role lookup stays cached before being refetched

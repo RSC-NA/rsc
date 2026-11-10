@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc import const
 from rsc.admin import AdminMixIn
@@ -35,7 +35,7 @@ if TYPE_CHECKING:
     from rscapi.models.member import Member as RSCMember
     from rscapi.models.tier import Tier
 
-logger = logging.getLogger("red.rsc.admin.sync")
+logger = logging.getLogger("rsc.admin.sync")
 log = GuildLogAdapter(logger)
 
 

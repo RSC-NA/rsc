@@ -11,9 +11,9 @@ from datetime import date, datetime, timedelta
 
 from openai.types.responses import ResponseUsage
 
-log = logging.getLogger("red.rsc.llm.budget")
+log = logging.getLogger("rsc.llm.budget")
 # Separate logger so spend can be routed to its own sink or grepped on its own.
-usage_log = logging.getLogger("red.rsc.llm.usage")
+usage_log = logging.getLogger("rsc.llm.usage")
 
 # How long a day's usage rows are kept. Only today's rows feed the caps.
 USAGE_RETENTION = timedelta(days=90)

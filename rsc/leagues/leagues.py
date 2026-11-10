@@ -4,7 +4,7 @@ from datetime import datetime
 
 from aiohttp import web
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import LeaguePlayersApi, LeaguesApi
 from rscapi.models.league import League
 from rscapi.models.league_player import LeaguePlayer
@@ -22,7 +22,7 @@ from rsc.utils import utils
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 from rsc.utils.pagify import Pagify
 
-log = logging.getLogger("red.rsc.leagues")
+log = logging.getLogger("rsc.leagues")
 
 
 class LeagueMixIn(RSCMixIn):

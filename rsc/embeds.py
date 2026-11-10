@@ -4,7 +4,7 @@ import discord
 
 from rsc.exceptions import ApiError, RscException
 
-log = logging.getLogger("red.rsc.embeds")
+log = logging.getLogger("rsc.embeds")
 
 
 class EmbedLimits:

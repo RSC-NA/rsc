@@ -13,7 +13,7 @@ import aiohttp
 import ballchasing
 import discord
 from ballchasing.exceptions import BackoffLimitExceeded, BallchasingFault, DuplicateReplay, MissingAPIKey, UserFault
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_results import MatchResults
 from rscapi.models.match_team import MatchTeam
@@ -41,7 +41,7 @@ from rsc.utils import utils
 from rsc.utils.champions_banner import ChampionsBanner, champions_banner_bytes
 from rsc.utils.website import match_page_url, website_url
 
-logger = logging.getLogger("red.rsc.ballchasing")
+logger = logging.getLogger("rsc.ballchasing")
 log = GuildLogAdapter(logger)
 
 # Seconds /reportmatch waits for the match before opening the modal. Leaves room in the 3 second ack window.

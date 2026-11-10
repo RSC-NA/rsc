@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import discord
 from pydantic import ValidationError
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import TeamsApi
 from rscapi.models.high_level_match import HighLevelMatch
 from rscapi.models.league_player import LeaguePlayer
@@ -37,7 +37,7 @@ from rsc.utils.cache import merge_name_cache
 from rsc.utils.website import franchise_page_url, player_page_url, rsc_id_number, team_page_url, website_url
 from rsc.views import ResultView
 
-logger = logging.getLogger("red.rsc.teams")
+logger = logging.getLogger("rsc.teams")
 log = GuildLogAdapter(logger)
 
 

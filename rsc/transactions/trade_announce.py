@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
     from rsc.events.models import LeagueEventData
 
-logger = logging.getLogger("red.rsc.transactions.trade_announce")
+logger = logging.getLogger("rsc.transactions.trade_announce")
 log = GuildLogAdapter(logger)
 
 #: Beyond this age an event is still reconciled but no longer announced. After

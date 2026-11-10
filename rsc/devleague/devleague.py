@@ -1,7 +1,7 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.devleague import api
@@ -10,7 +10,7 @@ from rsc.embeds import BlueEmbed, ErrorEmbed, OrangeEmbed, SuccessEmbed
 from rsc.exceptions import SiteUnavailable
 from rsc.utils import utils
 
-log = logging.getLogger("red.rsc.devleague")
+log = logging.getLogger("rsc.devleague")
 
 
 BUFMAX = 1984

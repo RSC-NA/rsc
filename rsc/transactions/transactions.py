@@ -68,7 +68,7 @@ from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 if TYPE_CHECKING:
     from pathlib import Path
 
-logger = logging.getLogger("red.rsc.transactions")
+logger = logging.getLogger("rsc.transactions")
 log = GuildLogAdapter(logger)
 
 PICK_TRADE_REGEX = re.compile(

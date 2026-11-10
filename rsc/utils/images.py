@@ -11,7 +11,7 @@ from pathlib import Path
 import discord
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
 
-log = logging.getLogger("red.rsc.utils.images")
+log = logging.getLogger("rsc.utils.images")
 
 ROOT_PATH = Path(__file__).parent.parent
 RSC_FONT = ROOT_PATH / "resources/fonts/Apotek_Black.otf"

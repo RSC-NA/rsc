@@ -9,7 +9,7 @@ import discord
 from discord import ui
 from discord.ui import TextInput
 
-log = logging.getLogger("red.rsc.transactions.views")
+log = logging.getLogger("rsc.transactions.views")
 
 
 class TradeAnnouncementModal(discord.ui.Modal, title="Trade Announcement"):

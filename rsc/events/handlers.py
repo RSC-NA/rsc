@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
     from rsc.events.models import LeagueEventData
 
-log = logging.getLogger("red.rsc.events.handlers")
+log = logging.getLogger("rsc.events.handlers")
 
 EventHandler = Callable[["RSCMixIn", discord.Guild, "LeagueEventData"], Awaitable[None]]
 

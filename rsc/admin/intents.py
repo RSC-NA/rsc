@@ -2,7 +2,7 @@ import logging
 from datetime import UTC, datetime
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.season import Season
 
 from rsc.admin import AdminMixIn
@@ -23,7 +23,7 @@ from rsc.embeds import (
 from rsc.exceptions import ConflictError, LeagueNotConfigured, RscException, SignupsClosedError
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.admin.intents")
+logger = logging.getLogger("rsc.admin.intents")
 log = GuildLogAdapter(logger)
 
 

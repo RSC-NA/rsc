@@ -8,7 +8,7 @@ from rscapi.models.match import Match
 from rsc.ballchasing.views import match_label
 from rsc.enums import MatchFormat
 
-log = logging.getLogger("red.rsc.ballchasing.modals")
+log = logging.getLogger("rsc.ballchasing.modals")
 
 # Discord's limits for a modal title and a label
 TITLE_MAX = 45

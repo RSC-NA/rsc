@@ -7,7 +7,7 @@ from pathlib import Path
 import discord
 from discord.app_commands import Transform
 from PIL import Image
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.league_player import LeaguePlayer
@@ -31,7 +31,7 @@ from rsc.utils import filters
 from rsc.utils.pagify import Pagify
 from rsc.utils.views.bulk_role import BulkRoleConfirmView
 
-logger = logging.getLogger("red.rsc.utils")
+logger = logging.getLogger("rsc.utils")
 log = GuildLogAdapter(logger)
 
 FRANCHISE_ROLE_REGEX = re.compile(r"^\w[\w\s\x27]+?\s\(.+?\)$")

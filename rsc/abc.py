@@ -74,7 +74,7 @@ if TYPE_CHECKING:
     from rsc.utils.dm import DMHelper
 
 
-logger = logging.getLogger("red.rsc.abc")
+logger = logging.getLogger("rsc.abc")
 
 
 class RSCMixIn(ABC):

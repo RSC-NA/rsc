@@ -8,7 +8,7 @@ from rscapi.models import Match
 from rsc.enums import MatchType, PostSeasonType
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.ballchasing.groups")
+logger = logging.getLogger("rsc.ballchasing.groups")
 log = GuildLogAdapter(logger)
 
 # (parent group id, casefolded group name) -> group id

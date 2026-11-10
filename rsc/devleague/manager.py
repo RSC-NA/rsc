@@ -1,14 +1,14 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.db import DevLeagueSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, GreenEmbed, OrangeEmbed
 from rsc.lobbies.commands import ended_lines, teardown_command
 
-log = logging.getLogger("red.rsc.devleague.manager")
+log = logging.getLogger("rsc.devleague.manager")
 
 
 class DevLeagueManagerMixIn(RSCMixIn):

@@ -5,15 +5,15 @@ from itertools import islice
 
 import discord
 from discord.utils import MISSING
-from redbot.core import app_commands
-from redbot.core.app_commands import Transform
+from discord import app_commands
+from discord.app_commands import Transform
 
 from rsc.admin import AdminMixIn
 from rsc.embeds import BlueEmbed, ErrorEmbed
 from rsc.logs import GuildLogAdapter
 from rsc.transformers import DateTransformer
 
-logger = logging.getLogger("red.rsc.admin.audit")
+logger = logging.getLogger("rsc.admin.audit")
 log = GuildLogAdapter(logger)
 
 

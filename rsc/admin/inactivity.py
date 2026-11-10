@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.activity_check import ActivityCheck
 
 from rsc.admin import AdminMixIn
@@ -26,7 +26,7 @@ from rsc.utils import utils
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
 
-logger = logging.getLogger("red.rsc.admin.inactivity")
+logger = logging.getLogger("rsc.admin.inactivity")
 log = GuildLogAdapter(logger)
 
 

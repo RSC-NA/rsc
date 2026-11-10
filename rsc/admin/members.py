@@ -2,8 +2,8 @@ import logging
 from datetime import datetime
 
 import discord
-from redbot.core import app_commands
-from redbot.core.app_commands import Transform
+from discord import app_commands
+from discord.app_commands import Transform
 from rscapi.models.league_player import LeaguePlayer
 from rscapi.models.name_change_history import NameChangeHistory
 
@@ -29,7 +29,7 @@ from rsc.transformers import DateTransformer
 from rsc.utils import utils
 from rsc.utils.pagify import Pagify
 
-logger = logging.getLogger("red.rsc.admin.members")
+logger = logging.getLogger("rsc.admin.members")
 log = GuildLogAdapter(logger)
 
 # Cache misses are confirmed over HTTP one at a time. The cap keeps a badly stale

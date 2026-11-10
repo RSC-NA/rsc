@@ -1,7 +1,7 @@
 import logging
 from datetime import datetime
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import NumbersApi
 from rscapi.models.paginated_player_mmr_list import PaginatedPlayerMMRList
 from rscapi.models.player_mmr import PlayerMMR
@@ -12,7 +12,7 @@ from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, GreenEmbed, YellowEmbe
 from rsc.exceptions import RscException
 from rsc.pagination import iter_pages
 
-log = logging.getLogger("red.rsc.transactions")
+log = logging.getLogger("rsc.transactions")
 
 
 class NumberMixIn(RSCMixIn):

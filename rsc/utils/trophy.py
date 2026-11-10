@@ -1,6 +1,6 @@
 import logging
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc import const
@@ -10,7 +10,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
 from rsc.utils.views.mass_trophy import MassTrophyModal
 
-logger = logging.getLogger("red.rsc.trophy")
+logger = logging.getLogger("rsc.trophy")
 log = GuildLogAdapter(logger)
 
 # How often to refresh the progress embed during a mass assignment

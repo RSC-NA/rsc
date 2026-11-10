@@ -26,7 +26,7 @@ from pathlib import Path
 
 from rsc.llm.loaders.ruleloader import RuleDocumentLoader, RuleNode
 
-log = logging.getLogger("red.rsc.llm.rulebook")
+log = logging.getLogger("rsc.llm.rulebook")
 
 RULES_PATH = Path(__file__).parent.parent / "resources" / "rules"
 

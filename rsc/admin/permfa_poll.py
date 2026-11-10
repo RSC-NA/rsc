@@ -8,7 +8,7 @@ from functools import partial
 
 import discord
 from discord.utils import format_dt
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.admin.views import DMConfirmView, build_permfa_poll_view
@@ -42,7 +42,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.tiers import TierMixIn
 from rsc.utils.dm import DMOutcome
 
-logger = logging.getLogger("red.rsc.admin.permfa_poll")
+logger = logging.getLogger("rsc.admin.permfa_poll")
 log = GuildLogAdapter(logger)
 
 POLL_DURATION = timedelta(hours=72)

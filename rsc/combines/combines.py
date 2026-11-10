@@ -2,7 +2,7 @@ import logging
 from functools import wraps
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.combines import api, models
@@ -12,7 +12,7 @@ from rsc.embeds import BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.exceptions import SiteUnavailable
 from rsc.tiers import TierMixIn
 
-log = logging.getLogger("red.rsc.combines")
+log = logging.getLogger("rsc.combines")
 
 SITE_UNAVAILABLE = "Couldn't reach the combines website. Try again in a moment."
 

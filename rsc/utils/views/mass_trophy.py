@@ -4,7 +4,7 @@ import discord
 
 from rsc import const
 
-log = logging.getLogger("red.rsc.utils.views")
+log = logging.getLogger("rsc.utils.views")
 
 TROPHY_OPTIONS = [
     discord.SelectOption(label=f"Trophy {const.TROPHY_EMOJI}", value=const.TROPHY_EMOJI, description="Add a championship trophy"),

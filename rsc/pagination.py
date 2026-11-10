@@ -11,7 +11,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Protocol, TypeVar
 
-log = logging.getLogger("red.rsc.pagination")
+log = logging.getLogger("rsc.pagination")
 
 # Mirrors `RSCLimitPagination` in the API (default_limit / max_limit).
 API_DEFAULT_PAGE_SIZE = 100

@@ -2,7 +2,7 @@ import logging
 import math
 from enum import IntEnum, StrEnum
 
-log = logging.getLogger("red.rsc.enums")
+log = logging.getLogger("rsc.enums")
 
 
 class ActivityCheckStatus(IntEnum):

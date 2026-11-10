@@ -412,7 +412,7 @@ class TestStartingANight:
         assert fake.guild._state.http.bulk_channel_update.await_count == (0 if system == "combines" else 1)
 
     async def test_pressing_again_while_games_start_makes_nothing_twice(self, store, dm_helper, system, caplog):
-        caplog.set_level(logging.INFO, logger="red.rsc.lobbies.runner")
+        caplog.set_level(logging.INFO, logger="rsc.lobbies.runner")
         fake = FakeDiscord()
         runner, category = await self._setup(fake, store, dm_helper, system)
         release = asyncio.Event()

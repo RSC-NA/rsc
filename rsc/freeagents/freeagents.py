@@ -3,7 +3,7 @@ from datetime import datetime, time
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.league_player import LeaguePlayer
 
 from rsc.abc import RSCMixIn
@@ -14,7 +14,7 @@ from rsc.freeagents.views import CheckInView, CheckOutView
 from rsc.tiers import TierMixIn
 from rsc.utils import utils
 
-log = logging.getLogger("red.rsc.freeagents")
+log = logging.getLogger("rsc.freeagents")
 
 # Noon - Eastern (-5) - Not DST aware
 # Have to use UTC for loop. TZ aware object causes issues with clock drift calculations

@@ -10,7 +10,7 @@ from rsc.embeds import BlueEmbed, ErrorEmbed
 
 from .utils import command_callback, subcommands
 
-LOGGER_NAME = "red.rsc.test_developer"
+LOGGER_NAME = "rsc.test_developer"
 
 
 @pytest.fixture

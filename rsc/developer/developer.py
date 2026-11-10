@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import aiofiles
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from redbot.logging import RotatingFileHandler
 
 from rsc.abc import RSCMixIn
@@ -15,7 +15,7 @@ from rsc.developer.recorder import ExceptionRecorder
 from rsc.embeds import BlueEmbed, ErrorEmbed
 from rsc.logsetup import SharedOutputFilter
 
-log = logging.getLogger("red.rsc.developer")
+log = logging.getLogger("rsc.developer")
 
 BUFMAX = 1984
 MESSAGE_MAX = 2000

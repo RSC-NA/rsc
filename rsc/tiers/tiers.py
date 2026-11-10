@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import discord
 from pydantic import ValidationError
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import TiersApi
 from rscapi.models.player_season_stats_in_depth import PlayerSeasonStatsInDepth
 from rscapi.models.season import Season
@@ -19,7 +19,7 @@ from rsc.exceptions import RscException
 from rsc.tiers.views import TierRow, TiersCard
 from rsc.utils.cache import merge_name_cache
 
-log = logging.getLogger("red.rsc.tiers")
+log = logging.getLogger("rsc.tiers")
 
 
 def _league_schedule(season: Season) -> tuple[tuple[str, ...], str | None] | None:

@@ -13,7 +13,7 @@ from rsc.exceptions import SiteUnavailable
 from rsc.lobbies.channels import Side
 from rsc.lobbies.runner import LobbyLeague, Overwrites
 
-log = logging.getLogger("red.rsc.combines.runner")
+log = logging.getLogger("rsc.combines.runner")
 
 ANNOUNCE_CHANNEL = "combines-announcements"
 

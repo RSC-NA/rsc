@@ -1,7 +1,7 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.admin.modals import AgmMessageModal
@@ -15,7 +15,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.transactions.roles import update_league_player_discord
 from rsc.utils import utils
 
-logger = logging.getLogger("red.rsc.admin.agm")
+logger = logging.getLogger("rsc.admin.agm")
 log = GuildLogAdapter(logger)
 
 

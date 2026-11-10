@@ -3,7 +3,7 @@ from datetime import datetime, time
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.admin.models import DepartedReport
@@ -24,7 +24,7 @@ from rsc.llm.agent.budget import USAGE_RETENTION, usage_day
 from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
 
-logger = logging.getLogger("red.rsc.admin.retire")
+logger = logging.getLogger("rsc.admin.retire")
 log = GuildLogAdapter(logger)
 
 

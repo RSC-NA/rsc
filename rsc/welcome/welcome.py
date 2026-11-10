@@ -7,7 +7,7 @@ from rsc.abc import RSCMixIn
 from rsc.db import WelcomeSettings
 from rsc.embeds import BlueEmbed, SuccessEmbed
 
-log = logging.getLogger("red.rsc.welcome")
+log = logging.getLogger("rsc.welcome")
 
 
 class WelcomeMixIn(RSCMixIn):

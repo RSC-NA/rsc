@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import IntegrationsApi
 
 from rsc.abc import RSCMixIn
@@ -44,7 +44,7 @@ from rsc.exceptions import RscException
 from rsc.logs import GuildLogAdapter
 from rsc.settings import RSCSettingsMixIn
 
-logger = logging.getLogger("red.rsc.events")
+logger = logging.getLogger("rsc.events")
 log = GuildLogAdapter(logger)
 
 MIN_INTERVAL = 30

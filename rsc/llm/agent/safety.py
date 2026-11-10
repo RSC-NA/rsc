@@ -48,7 +48,7 @@ MASS_MENTION_RE = re.compile(r"@(everyone|here)\b")
 # belongs in prose, so matching them does not risk eating real answers.
 TOOL_CALL_LEAK_RE = re.compile(r"\bto=(?:functions|multi_tool_use)\.[\w.]+|<\|[a-z_]+\|>")
 
-log = logging.getLogger("red.rsc.llm.agent.safety")
+log = logging.getLogger("rsc.llm.agent.safety")
 
 REDACTED = "[redacted]"
 ZERO_WIDTH_SPACE = "\u200b"

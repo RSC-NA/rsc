@@ -27,7 +27,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.utils.pagify import Pagify
 from rsc.utils.utils import rsc_name_from_member
 
-logger = logging.getLogger("red.rsc.llm")
+logger = logging.getLogger("rsc.llm")
 log = GuildLogAdapter(logger)
 
 

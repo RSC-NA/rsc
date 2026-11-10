@@ -378,7 +378,7 @@ class TestResolveMissingMembers:
         guild.fetch_member = AsyncMock(return_value=MagicMock(spec=discord.Member))
         cog = _stub_cog([_mock_intent(i) for i in range(1, MEMBER_FETCH_LIMIT + 1)])
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.admin.intents"):
+        with caplog.at_level(logging.WARNING, logger="rsc.admin.intents"):
             await resolve_missing_members(cog, guild, 100)
 
         assert "fetch limit" not in caplog.text
@@ -388,7 +388,7 @@ class TestResolveMissingMembers:
         guild.fetch_member = AsyncMock(return_value=MagicMock(spec=discord.Member))
         cog = _stub_cog([_mock_intent(i) for i in range(1, MEMBER_FETCH_LIMIT + 4)])
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.admin.intents"):
+        with caplog.at_level(logging.WARNING, logger="rsc.admin.intents"):
             await resolve_missing_members(cog, guild, 100)
 
         assert "fetch limit" in caplog.text

@@ -3,7 +3,7 @@ from collections.abc import AsyncIterator
 from datetime import datetime, timedelta
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import TrackerIDInput, TrackerLinksApi
 from rscapi.models.paginated_tracker_link_list import PaginatedTrackerLinkList
 from rscapi.models.tracker_create_input import TrackerCreateInput
@@ -26,7 +26,7 @@ from rsc.trackers.views import tracker_accounts_card
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 from rsc.views import LinkButton
 
-log = logging.getLogger("red.rsc.trackers")
+log = logging.getLogger("rsc.trackers")
 
 # Elevated roles permitted to manage RSC tracker links
 TRACKER_POSITIONS = (
