@@ -158,7 +158,7 @@ Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, 
 
 ## Configuration
 
-Per-guild settings are stored in PostgreSQL as the `AdminSettings` document ([docs.py](../../rsc/db/settings/docs.py)). The two "last run" triples are still in Red `Config` under the custom group `"Admin"`, keyed by guild ID ([admin.py](../../rsc/admin/admin.py)). The Red key is the name the settings importer reads from Red's data.
+Per-guild settings are stored in PostgreSQL as the `AdminSettings` document ([docs.py](../../rsc/db/settings/docs.py)). The Red key is the name the settings importer reads from Red's data.
 
 | Field | Red key | Default | Set by |
 |---|---|---|---|
@@ -167,11 +167,11 @@ Per-guild settings are stored in PostgreSQL as the `AdminSettings` document ([do
 | `intent_channel` | `IntentChannel` | `None` | `/admin intents missingchannel` |
 | `intent_missing_role` | `IntentMissingRole` | `None` | `/admin intents missingrole` |
 | `intent_missing_msg` | `IntentMissingMsg` | `None` | `/admin intents missingmsg` |
-| | `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` | `None` | Written by `/admin intents dm` when confirmed. Used for the "already sent this season" warning. |
 | `activity_check_missing_role` | `ActivityCheckMissingRole` | `None` | `/admin inactivecheck role` |
 | `activity_check_msg_id` | `ActivityCheckMsgId` | `None` | Set by `/admin inactivecheck start`, cleared by `stop`. Its presence means "an activity check is running". |
-| | `ActivityCheckDmLastSeason`, `ActivityCheckDmLastRun`, `ActivityCheckDmLastExecutor` | `None` | Written by `/admin inactivecheck dm` when confirmed. |
 | `retire_audit_enabled` | `RetireAuditEnabled` | `True` | `/admin retire audit` (toggle) |
+
+The last run of `/admin intents dm` and of `/admin inactivecheck dm` is state, one row per (guild, kind) in the `dm_runs` table through `store.dm_runs` ([dm_runs.py](../../rsc/db/state/dm_runs.py)). It replaces the Red keys `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` and the three `ActivityCheckDmLast*` keys. A confirm records the season, the time and the admin before any DM is queued, and the confirm prompt reads it for the "already sent this season" warning. The record only succeeds if the last run is still the one the admin was warned about. If another admin confirmed in between, nothing is queued and the reply names who just queued them.
 
 PermFA polls are stored in a second custom group, `"PermFAPoll"`, keyed by (guild ID, tier ID). Each tier keeps one record, with `PollId`, `TierId`, `TierName`, `Season`, `CreatedAt`, `ExpiresAt`, `CreatedBy`, `ClosedAt`, `ClosedBy`, `LastRemindAt`, `DmsCleaned` and `Recipients`. Each recipient has a name, MMR, delivery state, answer, answer time, and the DM message IDs kept until the poll is cleaned up. These records are written by the `/admin permfa` commands and by the DM buttons.
 

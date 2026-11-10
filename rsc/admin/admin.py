@@ -394,30 +394,6 @@ class AdminMixIn(RSCMixIn):
         log.debug(f"Intent Missing Role: {role}")
         return role
 
-    async def _set_intent_dm_last_run(self, guild: discord.Guild, season: int, timestamp: int, executor: int):
-        await self.config.custom("Admin", str(guild.id)).IntentDmLastSeason.set(season)
-        await self.config.custom("Admin", str(guild.id)).IntentDmLastRun.set(timestamp)
-        await self.config.custom("Admin", str(guild.id)).IntentDmLastExecutor.set(executor)
-
-    async def _get_intent_dm_last_run(self, guild: discord.Guild) -> tuple[int | None, int | None, int | None]:
-        """Season, unix timestamp, and executor of the last `/admin intents dm` run."""
-        conf = self.config.custom("Admin", str(guild.id))
-        return await conf.IntentDmLastSeason(), await conf.IntentDmLastRun(), await conf.IntentDmLastExecutor()
-
-    async def _set_activity_check_dm_last_run(self, guild: discord.Guild, season: int, timestamp: int, executor: int):
-        await self.config.custom("Admin", str(guild.id)).ActivityCheckDmLastSeason.set(season)
-        await self.config.custom("Admin", str(guild.id)).ActivityCheckDmLastRun.set(timestamp)
-        await self.config.custom("Admin", str(guild.id)).ActivityCheckDmLastExecutor.set(executor)
-
-    async def _get_activity_check_dm_last_run(self, guild: discord.Guild) -> tuple[int | None, int | None, int | None]:
-        """Season, unix timestamp, and executor of the last `/admin inactivecheck dm` run."""
-        conf = self.config.custom("Admin", str(guild.id))
-        return (
-            await conf.ActivityCheckDmLastSeason(),
-            await conf.ActivityCheckDmLastRun(),
-            await conf.ActivityCheckDmLastExecutor(),
-        )
-
     async def _ensure_chunked(self, guild: discord.Guild) -> bool:
         """Populate the member cache, returning whether it can be trusted.
 

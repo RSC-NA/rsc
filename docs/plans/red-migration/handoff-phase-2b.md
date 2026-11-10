@@ -2,7 +2,7 @@
 
 Phase 2b ports the remaining Red Config calls onto `self.store` and then deletes Red Config from the code. The goal and the decided rules are in the brief that started this work. In short: use each repository's atomic operation, delete the in-memory mirrors and the read-modify-write helpers, keep Discord I/O outside every transaction, keep member-visible behaviour the same, and add one commit per state area with every gate green and the bot still loadable on Red. Read [plan.md](plan.md), [data-layer.md](data-layer.md) and [validation.md](validation.md) first.
 
-Development paused on 2026-11-04 at a clean boundary. No work in progress is uncommitted.
+Development paused on 2026-11-04 at a clean boundary and resumed on 2026-11-10, after trunk was merged in at `cf6b812` (the lobby queue, `ae8ce58`). This page is kept current at every commit.
 
 ## Commits so far
 
@@ -17,36 +17,19 @@ Development paused on 2026-11-04 at a clean boundary. No work in progress is unc
 | c94d4e6 | LLM usage and LLMBlacklist | 27 |
 | 8798fe1 | Trades and Substitutes | 21 |
 | c628939 | Events cursor | 14 |
+| (the commit after cf6b812) | DM runs | 6 |
 
-The test count went from 2479 at the start to 2499 at c628939.
+The test count went from 2479 at the start to 2499 at c628939. The trunk merge at cf6b812 brought it to 2533, and DM runs to 2537.
 
-## Area in progress: DM runs (nothing edited yet)
+## Done: DM runs
 
-DM runs means the Admin `IntentDmLast*` and `ActivityCheckDmLast*` triples, onto `store.dm_runs` ([dm_runs.py](../../../rsc/db/state/dm_runs.py)). The code was read, but nothing was changed.
+The four `_get/_set_*_dm_last_run` accessors are gone. `/admin intents dm` and `/admin inactivecheck dm` read `store.dm_runs.last` for the warning and render the time with `discord.utils.format_dt(run_at, "F")`, the same `<t:{int}:F>` text. After the confirm they call `store.dm_runs.claim(seen=last, ...)`. On `Superseded` they replace the prompt with a red error, "<@{executor}> just queued these DMs. Run the command again to see the warning and resend.", and queue nothing. That is the intended race fix. The uncontended path is unchanged for staff. The `register_custom` defaults in `rsc/admin/admin.py` stay until the final commit.
 
-Call sites:
-
-- `rsc/admin/admin.py:397-419` holds the four accessors `_set_intent_dm_last_run`, `_get_intent_dm_last_run`, `_set_activity_check_dm_last_run` and `_get_activity_check_dm_last_run`. Delete them.
-- `rsc/admin/intents.py:523` reads the last run for the warning, and `:546` claims the run after the confirm.
-- `rsc/admin/inactivity.py:644` reads, and `:667` claims.
-
-The planned port:
-
-1. Read with `last = await self.store.dm_runs.last(guild.id, DmRunKind.INTENT)` (or `ACTIVITY_CHECK`). Warn when `last and last.season == season.number`. Render the time with `discord.utils.format_dt(last.run_at, "F")`, which produces the same `<t:{int}:F>` text as today.
-2. After the confirm, call `self.store.dm_runs.claim(guild.id, kind, seen=last, season=season.number, executor_id=interaction.user.id, now=datetime.now(UTC))` and match on `Claimed` or `Superseded` (both in `rsc.db.state.dm_runs`). On `Superseded(current)`, call `interaction.edit_original_response(embed=ErrorEmbed(...), view=None)` and queue nothing. The data-layer.md example text is "<@{current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
-3. Behaviour note for the report. In the uncontended path staff see exactly what they see today. Only the losing admin of two concurrent confirms sees the new error, where today both would DM everyone. That is the race fix the brief decided, not an extra change, but name it in the final report.
-4. Keep the `register_custom` defaults in `rsc/admin/admin.py:49-59` until the final commit (see "Why registrations stay" below).
-
-Tests to change:
-
-- `tests/test_inactive_check_dm.py:70` `_mock_cog` stubs `_get_activity_check_dm_last_run`, and lines 185, 216 and 217 assert on `_set_activity_check_dm_last_run`. Move the tests that run `dm_cmd` past the last-run read onto the real `store` fixture. Seed `AdminSettings(activity_check_msg_id=MSG_ID)` with `await store.settings.update(...)` in an async fixture. Tests that never reach the read (`fetch_missing`, the short-circuit tests, the embed tests) can keep `MemoryStore`.
-- Replace `test_decline_queues_nothing`'s `assert_not_awaited` with `dm_runs.last(...) is None`. In `test_duplicate_run_warning`, seed a run with `run_at=datetime.fromtimestamp(1700000000, UTC)`, executor 999, and keep the `<t:1700000000:F>` assertion. In `test_run_claimed_before_queueing`, give `enqueue` a side effect that reads `dm_runs.last` so the test proves the claim lands before the first DM.
-- Add a supersede test. Make `confirm_view.wait`'s side effect claim a run as another admin, then assert that nothing was enqueued and the final embed names that admin.
-- `tests/test_intent_dm.py` has no test for the intent DM command's run tracking. Add an equivalent pair, or note the gap.
+Tests. `tests/test_inactive_check_dm.py` gained an `admin_store` fixture (the real store with `activity_check_msg_id` seeded). Every test that reaches the last-run read now uses it. The short-circuit, fetch and embed tests keep `MemoryStore`. `test_decline_queues_nothing` asserts `dm_runs.last(...) is None` instead of a mocked setter. `test_duplicate_run_warning` seeds a real run and also checks `by <@999>`. `test_run_claimed_before_queueing` reads `dm_runs.last` inside `enqueue`, so it proves the claim lands before the first DM. Added `test_no_warning_for_a_previous_season` and `test_concurrent_confirm_loses_and_queues_nothing`. `tests/test_intent_dm.py` gained `TestDmRunTracking` with the intent command's warning test and its concurrent-confirm test.
 
 ## Remaining areas, in order
 
-1. DM runs (above).
+1. DM runs. Done, see above.
 2. PermFA. `rsc/admin/permfa_poll.py:979, 983, 996` are the Config reads and writes. `_permfa_poll_locks` and the per-(guild, tier) lock helper go. Use `store.permfa_polls` (`start`, `answer`, `record_delivery`, `mark_reminded`, `close`, `begin_sweep`, `forget_dm`, `finish_sweep`). The sweep edits DMs between `begin_sweep` and `finish_sweep` with no transaction open, as data-layer.md describes. Timestamps become aware datetimes. Every embed that showed `<t:{int}:F>` must render the same text through `discord.utils.format_dt` or `int(dt.timestamp())`. `tests/test_permfa_poll.py:8,40` imports Red `Config` and has a custom-group fake. Move it to the real store. `rsc/core.py` setup calls `setup_permfa_poll_timers` and `cog_unload` calls `cancel_permfa_poll_timers`, so check both. Also check where the feature defines its own `PollResponse` and `PollDelivery` enums. data-layer.md says the features import them from `rsc.db.state.permfa`.
 3. Lobbies. `rsc/combines/runner.py:30` and `rsc/devleague/runner.py:28` return a Red `Group`. `rsc/lobbies/runner.py:20`, `rsc/combines/lobby.py:14`, `rsc/combines/runner.py:6` and `rsc/devleague/runner.py:6` import `redbot.core.config.Group`. Port onto `store.lobby_book(LobbyKind.COMBINE or DEV_LEAGUE, CardType)` with `save`, `record_dm`, `finish`, `get` and `open_ids`. The card is sent before `save`. A DM is recorded after it is sent. Teardown edits Discord after `finish` returns. `tests/test_lobby_lifecycle.py:20-22,50` uses Red's private `_drivers`, `data_manager` and `config` modules, and `tests/test_lobby_card.py:201` has a value-lock fake. Replace both with the real store.
 4. Final commit. Generate the frozen Red schema snapshot first, then delete Config. See the next section.
@@ -76,7 +59,7 @@ Tests to change:
 - `usage_day` now returns a `date`.
 - The events cursor. A guild with no `event_cursors` row has never bootstrapped, which replaces the old "ConfirmedId is 0 and no timestamp" test, and `_parse_dt` is deleted. The backlog skip keeps the previous `confirmed_created_at` when the newest event has none, as the old code did. `/rsc events status` shows 0, "Never", 0 and 0 for a guild with no row, as before.
 - Two tests seed rows with raw SQL through `store._db`, following the precedent in `tests/test_db_settings_evolution.py`. They are the LLM budget tests in `tests/test_llm_budget.py`, which need counts up to 9999.
-- The `docs/configuration.md` Red keys table still names `FreeAgents.CheckIns` and others. It was not edited because that file carries the user's own uncommitted change.
+- The `docs/configuration.md` state table now says where each key lives. It names the PermFA and lobby Red groups until those ports land.
 
 ## Replaced tests so far
 
@@ -108,7 +91,7 @@ All gates passed at c628939 with 2499 tests. The Config count is 14.
 - The shell aliases `rm`, `cp` and `mv` to their `-i` forms, which hang forever on a prompt. Always write `\rm -f`, `\cp -f` and `\mv -f`.
 - Run `unset VIRTUAL_ENV` before `uv`.
 - Type-check with `uv run ty check`, never mypy. Do not use `typing.cast`.
-- Never stage `docs/configuration.md` (the user's uncommitted change) or `docs/plans/red-migration/decisions.tsv` (the orchestrator's). Stage files by name.
+- Never stage `docs/plans/red-migration/decisions.tsv` (the orchestrator's). Stage files by name. The user committed their `docs/configuration.md` edit in `2e84968`, so that file is updated with each port now.
 - Database tests start a throwaway PostgreSQL cluster per pytest worker with the local `initdb`. A system PostgreSQL 17 also runs on this machine. It is not a test cluster, so leave it alone.
 - ty flags `mock.await_args.kwargs` when the mock is typed as `AsyncMock`. Narrow `await_args` with `assert ... is not None` first.
 - `IdList` and `StrSet` take a list when you call `Settings.replace`, because `replace` revalidates.

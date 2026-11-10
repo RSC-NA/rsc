@@ -1,6 +1,6 @@
 # Configuration
 
-Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature, except `LLMBlacklist` and the bot's bookkeeping keys, which are still in Red's `Config` until the migration moves them. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
+Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature. The bot's own bookkeeping is in PostgreSQL tables, except the PermFA polls and the lobby cards, which are still in Red's `Config` until the migration moves them. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
 
 Each table lists the settings an admin sets. Keys the bot writes for its own bookkeeping (cursors, usage counters, open lobbies) are listed at the end. The module pages have the full detail.
 
@@ -152,16 +152,17 @@ The Dev League API URL is fixed in code (`https://devleague.rscna.com`).
 
 Don't edit these by hand; they're listed so you know what a backup contains.
 
-| Group | Keys | What |
+| Stored in | Red key it replaces | What |
 |---|---|---|
-| `Admin` | `IntentDmLast*`, `ActivityCheckDmLast*`, `ActivityCheckMsgId` | Last mass-DM runs; the running activity check |
-| `PermFAPoll` (guild, tier) | one record per tier | Open and past PermFA polls and their recipients |
-| `Transactions` | `Substitutes`, `AnnouncedTrades` | Active sub contracts; trades already announced |
-| `FreeAgents` | `CheckIns` | Match-night availability board |
-| `Events` | `ConfirmedId`, `ConfirmedCreatedAt`, `SeenIds`, `TotalProcessed` | The poller's cursor. `/rsc events cursor` moves it |
-| `Combines`, `DevLeague` | `LobbyMessages` | Open lobbies' cards and DM message IDs |
-| `DevLeague` | `DevLeagueRoleUsers` | Members who opted in or out of the interest role |
-| `LLMUsage` (guild, user) | `day`, `count`, `tokens` | Daily question and token counts per member; user `0` is the server total |
+| `dm_runs` table | `Admin.IntentDmLast*`, `Admin.ActivityCheckDmLast*` | Last mass-DM run of each kind. A second admin confirming at the same moment is told who just queued them |
+| `admin` settings document, `activity_check_msg_id` | `Admin.ActivityCheckMsgId` | The running activity check |
+| Red group `PermFAPoll` (guild, tier) | one record per tier | Open and past PermFA polls and their recipients |
+| `substitutes`, `announced_trades` tables | `Transactions.Substitutes`, `Transactions.AnnouncedTrades` | Active sub contracts; trades already announced |
+| `fa_checkins` table | `FreeAgents.CheckIns` | Match-night availability board |
+| `event_cursors` table | `Events.ConfirmedId`, `ConfirmedCreatedAt`, `SeenIds`, `TotalProcessed` | The poller's cursor. `/rsc events cursor` moves it |
+| Red groups `Combines`, `DevLeague` | `LobbyMessages` | Open lobbies' cards and DM message IDs |
+| `devleague_role_users` table | `DevLeague.DevLeagueRoleUsers` | Members the bot recorded for the Dev League interest role |
+| `llm_usage` table, one row per (guild, member, day) | `LLMUsage.day`, `count`, `tokens` | Daily question and token counts per member; member `0` is the server total |
 
 ## Development and test settings
 

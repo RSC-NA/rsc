@@ -1,5 +1,6 @@
 import asyncio
 import logging
+from datetime import UTC, datetime
 from functools import partial
 from unittest.mock import AsyncMock, MagicMock, create_autospec
 
@@ -11,8 +12,10 @@ from rsc.admin.admin import MEMBER_FETCH_LIMIT, AdminMixIn
 from rsc.admin.intents import AdminIntentsMixIn
 from rsc.admin.views import INTENT_DM_TEMPLATE, IntentDMButton, build_intent_dm_view, modmail_reference
 from rsc.core import RSC
+from rsc.db import Store
+from rsc.db.state.dm_runs import DmRunKind
 
-from .utils import api_error, custom_ids
+from .utils import api_error, command_callback, custom_ids
 
 # Called unbound with a stub `self`; the mixin needs a full cog to instantiate.
 resolve_missing_members = AdminIntentsMixIn._resolve_missing_members
@@ -629,3 +632,67 @@ class TestCallbackDeclare:
         assert "upstream exploded" not in (embed.description or "")
         assert embed.description is not None
         assert str(MODMAIL_ID) in embed.description
+
+
+class TestDmRunTracking:
+    """`/admin intents dm` warns about a repeat run and never lets two confirms both DMs everyone."""
+
+    @staticmethod
+    def _cog(store: Store, members):
+        cog = _autospec_cog()
+        cog.store = store
+        cog._signup_season_or_error.return_value = _mock_season()
+        cog._resolve_missing_members.return_value = (members, [], [])
+        cog._format_truncated_list = AdminMixIn._format_truncated_list
+        cog._build_intent_dm_embed.return_value = MagicMock(spec=discord.Embed)
+        cog._dm_helper = MagicMock()
+        cog._dm_helper.enqueue = AsyncMock()
+        return cog
+
+    @staticmethod
+    def _interaction():
+        interaction = _mock_interaction(MagicMock())
+        interaction.guild = MagicMock(spec=discord.Guild)
+        interaction.guild.id = GUILD_ID
+        return interaction
+
+    @pytest.fixture
+    def confirm_view(self, monkeypatch):
+        view = MagicMock()
+        view.result = True
+        view.prompt = AsyncMock()
+        view.wait = AsyncMock()
+        view.factory = MagicMock(return_value=view)
+        monkeypatch.setattr("rsc.admin.intents.DMConfirmView", view.factory)
+        return view
+
+    @staticmethod
+    async def _claim(store: Store, executor_id: int, at: datetime) -> None:
+        await store.dm_runs.claim(GUILD_ID, DmRunKind.INTENT, seen=None, season=SEASON, executor_id=executor_id, now=at)
+
+    async def test_repeat_run_warns_and_records_the_new_run(self, store, confirm_view):
+        await self._claim(store, 999, datetime.fromtimestamp(1700000000, UTC))
+        cog = self._cog(store, [MagicMock(spec=discord.Member, mention="<@1>")])
+
+        await command_callback(AdminIntentsMixIn._intents_dm_cmd)(cog, self._interaction())
+
+        prompt = confirm_view.factory.call_args.args[1].description
+        assert "Intent DMs were already sent for this season on <t:1700000000:F> by <@999>." in prompt
+        assert cog._dm_helper.enqueue.await_count == 1
+        run = await store.dm_runs.last(GUILD_ID, DmRunKind.INTENT)
+        assert run is not None and run.executor_id == 555
+
+    async def test_concurrent_confirm_loses_and_queues_nothing(self, store, confirm_view):
+        cog = self._cog(store, [MagicMock(spec=discord.Member, mention="<@1>")])
+        interaction = self._interaction()
+
+        async def other_admin_confirms():
+            await self._claim(store, 777, datetime.now(UTC))
+
+        confirm_view.wait.side_effect = other_admin_confirms
+
+        await command_callback(AdminIntentsMixIn._intents_dm_cmd)(cog, interaction)
+
+        cog._dm_helper.enqueue.assert_not_awaited()
+        description = _final_embed(interaction).description
+        assert description is not None and description.startswith("<@777> just queued these DMs.")

@@ -10,6 +10,7 @@ from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
 from rsc.const import MODAL_TIMEOUT
 from rsc.db import AdminSettings
+from rsc.db.state.dm_runs import DmRunKind, Superseded
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -520,11 +521,12 @@ class AdminIntentsMixIn(AdminMixIn):
             f"Skipped (left the server): **{len(left_guild)}**\n"
             f"Skipped (lookup failed): **{len(lookup_failed)}**"
         )
-        last_season, last_run, last_executor = await self._get_intent_dm_last_run(guild)
-        if last_season == season.number and last_run:
+        last = await self.store.dm_runs.last(guild.id, DmRunKind.INTENT)
+        if last and last.season == season.number:
             # <t:...:F> renders in each admin's own timezone
-            by = f" by <@{last_executor}>" if last_executor else ""
-            desc += f"\n\n\N{WARNING SIGN} Intent DMs were already sent for this season on <t:{last_run}:F>{by}."
+            by = f" by <@{last.executor_id}>" if last.executor_id else ""
+            when = discord.utils.format_dt(last.run_at, "F")
+            desc += f"\n\n\N{WARNING SIGN} Intent DMs were already sent for this season on {when}{by}."
 
         confirm_embed = BlueEmbed(title="Confirm Intent DMs", description=desc)
         # Show who, not just how many. Truncates to the embed field limit.
@@ -541,9 +543,25 @@ class AdminIntentsMixIn(AdminMixIn):
         if not confirm_view.result:
             return
 
-        # Claim the run before queueing so a second admin confirming concurrently
-        # sees the warning rather than double DMing everyone.
-        await self._set_intent_dm_last_run(guild, season.number, int(datetime.now(UTC).timestamp()), interaction.user.id)
+        # Claim the run before queueing. If another admin claimed since this one saw the
+        # warning, the claim loses and nothing is queued twice.
+        claim = await self.store.dm_runs.claim(
+            guild.id,
+            DmRunKind.INTENT,
+            seen=last,
+            season=season.number,
+            executor_id=interaction.user.id,
+            now=datetime.now(UTC),
+        )
+        if isinstance(claim, Superseded):
+            return await interaction.edit_original_response(
+                embed=ErrorEmbed(
+                    description=(
+                        f"<@{claim.current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
+                    )
+                ),
+                view=None,
+            )
         log.info(f"{interaction.user} queued intent DMs for {len(to_dm)} player(s) in S{season.number}", guild=guild)
 
         dm_embed = await self._build_intent_dm_embed(guild, season, custom_message=message)
