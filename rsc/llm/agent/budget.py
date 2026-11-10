@@ -7,13 +7,16 @@ every mention with no ceiling, no rate limit, and no record of what it cost.
 import logging
 import time
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from openai.types.responses import ResponseUsage
 
 log = logging.getLogger("red.rsc.llm.budget")
 # Separate logger so spend can be routed to its own sink or grepped on its own.
 usage_log = logging.getLogger("red.rsc.llm.usage")
+
+# How long a day's usage rows are kept. Only today's rows feed the caps.
+USAGE_RETENTION = timedelta(days=90)
 
 
 @dataclass(slots=True)

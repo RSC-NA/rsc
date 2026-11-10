@@ -77,7 +77,7 @@ Everything is per guild. There are no environment variables.
 | `public_ask` | `LLMPublicAsk` | `True` | No command. Only changeable in the database or code. |
 | `blacklist` | `LLMBlacklist` | empty | `/llm blacklist add` / `rm`. Channel IDs in the order they were added. |
 
-**Usage.** State, not settings. The `llm_usage` table, through `store.llm_usage` ([llm_usage.py](../../rsc/db/state/llm_usage.py)), holds one row per (guild, user, day), where the day is the calendar date in the guild timezone and user id `0` is the server-wide total. Each row has `count` and `tokens`. A question is added to `count` when it is admitted, before it is answered. A new day starts a new row, and the importer reads Red's `LLMUsage` group into it.
+**Usage.** State, not settings. The `llm_usage` table, through `store.llm_usage` ([llm_usage.py](../../rsc/db/state/llm_usage.py)), holds one row per (guild, user, day), where the day is the calendar date in the guild timezone and user id `0` is the server-wide total. Each row has `count` and `tokens`. A question is added to `count` when it is admitted, before it is answered. A new day starts a new row, and the importer reads Red's `LLMUsage` group into it. Rows older than 90 days (`USAGE_RETENTION` in [budget.py](../../rsc/llm/agent/budget.py)) are deleted once a day by the [admin](admin.md) module's `retire_audit_loop`.
 
 **Code constants** in [config.py](../../rsc/llm/config.py). Changing these needs a code change:
 

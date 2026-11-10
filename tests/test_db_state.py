@@ -76,9 +76,11 @@ async def test_substitutes_due_remove_and_in_guild(store: Store):
 async def test_llm_usage_prune_drops_only_old_days(store: Store):
     for day in (date(2026, 8, 1), date(2026, 11, 3), date(2026, 11, 4)):
         await store.llm_usage.reserve(G, 5, day, guild_cap=None, user_cap=None)
-    assert await store.llm_usage.prune(date(2026, 11, 3)) == 2  # the user row and the guild bucket
+    await store.llm_usage.reserve(G + 1, 5, date(2026, 8, 1), guild_cap=None, user_cap=None)
+    assert await store.llm_usage.prune(G, date(2026, 11, 3)) == 2  # the user row and the guild bucket
     assert (await store.llm_usage.today(G, GUILD_BUCKET, date(2026, 8, 1))).count == 0
     assert (await store.llm_usage.today(G, 5, date(2026, 11, 3))).count == 1
+    assert (await store.llm_usage.today(G + 1, 5, date(2026, 8, 1))).count == 1
 
 
 async def test_llm_usage_refuses_the_guild_bucket_as_a_user(store: Store):

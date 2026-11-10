@@ -121,7 +121,7 @@ Some features add their own role checks (for example, the ballchasing manager ro
 | Loop | Schedule (UTC) | Module |
 |---|---|---|
 | `sync_discord_roles` | daily 07:00, RSC 3v3 guild only (hard-coded ID) | [admin](modules/admin.md) |
-| `retire_audit_loop` | daily 09:00 | [admin](modules/admin.md) |
+| `retire_audit_loop` (also prunes old AI usage rows) | daily 09:00 | [admin](modules/admin.md) |
 | `expire_sub_contract_loop` | daily 17:00 | [transactions](modules/transactions.md) |
 | `expire_free_agent_checkins_loop` | daily 17:00 | [freeagents](modules/freeagents.md) |
 | `rsc_events_loop` | every 30 s | [events](modules/events.md) |

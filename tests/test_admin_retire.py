@@ -5,7 +5,9 @@ bulk retire, so a false "they left the server" is a player wrongly removed from
 the league. Every case below exists to prove a specific way that cannot happen.
 """
 
+from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import discord
 import pytest
@@ -16,7 +18,8 @@ from rsc.admin.retire import (
     AUDIT_MEMBER_FETCH_LIMIT,
     AdminRetireMixIn,
 )
-from rsc.db import AdminSettings
+from rsc.db import AdminSettings, Store
+from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.enums import Status
 
 from .utils import command_callback
@@ -250,10 +253,62 @@ class TestAuditLoop:
         second.name = "Other"
         mixin.bot.guilds = [guild, second]
         mixin.run_retire_audit = AsyncMock(side_effect=[RuntimeError("boom"), None])
+        mixin.prune_llm_usage = AsyncMock()
 
         await AdminRetireMixIn.retire_audit_loop.coro(mixin)
 
         assert mixin.run_retire_audit.await_count == 2
+
+
+class TestUsagePruning:
+    """The loop also deletes AI usage rows older than 90 days, per guild."""
+
+    USER = 55
+    OTHER_GUILD = 999
+
+    @pytest.fixture
+    async def days(self, mixin, guild, store: Store) -> dict[str, date]:
+        """Both guilds hold a usage row from 91 days ago, 89 days ago and today."""
+        today = datetime.now(UTC).date()
+        days = {"old": today - timedelta(days=91), "recent": today - timedelta(days=89), "today": today}
+        for guild_id in (guild.id, self.OTHER_GUILD):
+            for day in days.values():
+                await store.llm_usage.reserve(guild_id, self.USER, day, guild_cap=None, user_cap=None)
+        mixin.store = store
+        mixin.bot.guilds = [guild, MagicMock(spec=discord.Guild, id=self.OTHER_GUILD)]
+        mixin.timezone = AsyncMock(return_value=ZoneInfo("UTC"))
+        mixin.run_retire_audit = AsyncMock()
+        return days
+
+    async def kept(self, store: Store, guild_id: int, days: dict[str, date]) -> set[str]:
+        """The names of the days that still have both the member's row and the guild bucket."""
+        return {
+            name
+            for name, day in days.items()
+            if (await store.llm_usage.today(guild_id, self.USER, day)).count
+            and (await store.llm_usage.today(guild_id, GUILD_BUCKET, day)).count
+        }
+
+    async def test_old_rows_go_and_recent_rows_stay(self, mixin, guild, store, days):
+        await AdminRetireMixIn.retire_audit_loop.coro(mixin)
+
+        assert await self.kept(store, guild.id, days) == {"recent", "today"}
+        assert await self.kept(store, self.OTHER_GUILD, days) == {"recent", "today"}
+
+    async def test_a_failed_audit_does_not_stop_the_pruning(self, mixin, guild, store, days):
+        mixin.run_retire_audit.side_effect = RuntimeError("api down")
+
+        await AdminRetireMixIn.retire_audit_loop.coro(mixin)
+
+        assert await self.kept(store, guild.id, days) == {"recent", "today"}
+
+    async def test_one_guild_failing_to_prune_does_not_stop_the_others(self, mixin, guild, store, days):
+        mixin.timezone.side_effect = [RuntimeError("no timezone"), ZoneInfo("UTC")]
+
+        await AdminRetireMixIn.retire_audit_loop.coro(mixin)
+
+        assert await self.kept(store, guild.id, days) == {"old", "recent", "today"}
+        assert await self.kept(store, self.OTHER_GUILD, days) == {"recent", "today"}
 
 
 def _interaction(guild):

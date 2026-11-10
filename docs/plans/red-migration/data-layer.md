@@ -364,7 +364,7 @@ Changed during implementation:
 - We accept deleting about 110 pass-through accessors and the 26 test files that patch them by name. Tests move to the real-database fixture. This is churn, bought to avoid keeping a shallow pass-through layer that would stay a second way to do the same thing.
 - We accept that PermFA recipients and DM refs are child rows, so reads load a poll in three queries (poll, recipients, refs). Polls have at most about 34 recipients. The cost is small and the structure removes the whole-record rewrite.
 - We accept no cache on state. Each read costs a round trip (2 to 3 ms measured). That is fine because no state read is on a per-message or per-keystroke path. If one becomes hot, its repository gets a read-through inside itself, not a mirror beside it.
-- We accept that `llm_usage` keeps one row per user per day instead of overwriting. Growth is users times active days, tiny at 132 rows today. A `prune` method exists for a daily loop.
+- We accept that `llm_usage` keeps one row per user per day instead of overwriting. Growth is users times active days, tiny at 132 rows today. Since Phase 2c the retire-audit loop calls `prune` for each guild once a day and keeps 90 days.
 - We accept that `PermFAPoll`'s unix-second integers become aware datetimes, so the embeds that interpolate `<t:{expires_at}:F>` change to `format_dt(...)` or `int(dt.timestamp())`. This is a visible diff at about ten sites and not a behaviour change.
 - We accept that secrets stay plain text in the database, as in Red's JSON. `SecretStr` only stops accidental logging.
 - We accept that `Substitute.date` and `CheckIn.date` become one instant (`timestamptz`), where Red stored a string carrying the guild's offset. Calendar-day comparisons use the guild zone, as the loops already do.
@@ -393,7 +393,7 @@ Changed during implementation:
 - Should secrets be encrypted at rest now (`pgcrypto` or an app key), or stay plain as in Red?
 - Is `llm_usage` history worth keeping beyond the 90-day prune, for cost reporting?
 - The ruff `banned-api` glob syntax for `sqlalchemy.*` is unverified. Is `import-linter` already acceptable as the fallback?
-- Which loop calls `llm_usage.prune`? The retire-audit loop (daily 09:00) is the cheapest host.
+- Answered in Phase 2c. The retire-audit loop (daily 09:00) calls `llm_usage.prune` for each guild.
 - Will `asyncpg` ever sit behind PgBouncer? Nothing here uses `LISTEN`, but prepared statements would need `statement_cache_size=0`.
 
 ## Next implementation step

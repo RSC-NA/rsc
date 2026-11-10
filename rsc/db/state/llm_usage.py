@@ -86,8 +86,8 @@ class LlmUsage:
             for uid in (GUILD_BUCKET, user_id):
                 await tx.execute(_ADD, {"g": guild_id, "u": uid, "d": day, "c": count, "t": tokens})
 
-    async def prune(self, before: date) -> int:
-        """Delete rows older than `before` in every guild. Returns how many."""
+    async def prune(self, guild_id: int, before: date) -> int:
+        """Delete the guild's rows older than `before`, a day in that guild's timezone. Returns how many."""
         async with self._db.begin() as tx:
-            result = await tx.execute(text("DELETE FROM llm_usage WHERE day < :d"), {"d": before})
+            result = await tx.execute(text("DELETE FROM llm_usage WHERE guild_id = :g AND day < :d"), {"g": guild_id, "d": before})
         return result.rowcount
