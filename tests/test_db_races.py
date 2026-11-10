@@ -1,12 +1,13 @@
 """The race fixes, exercised for real: concurrent tasks on separate connections."""
 
 import asyncio
+from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 
 from rsc.db import LLMSettings, Store
 from rsc.db.state.checkins import CheckIn
 from rsc.db.state.dm_runs import Claimed, DmRunKind, Superseded
-from rsc.db.state.llm_usage import GUILD_BUCKET
+from rsc.db.state.llm_usage import GUILD_BUCKET, Cap
 from rsc.db.state.lobbies import LobbyDm, LobbyKind, LobbyRecord, LobbyTeam
 from pydantic import BaseModel
 
@@ -35,11 +36,44 @@ async def test_role_users_concurrent_marks_keep_every_entry(store: Store):
 
 async def test_llm_counters_do_not_lose_increments(store: Store):
     day = date(2026, 11, 4)
-    await asyncio.gather(*(store.llm_usage.record(G, 5 + i % 3, day, tokens=10) for i in range(60)))
+
+    async def question(user: int) -> None:
+        await store.llm_usage.reserve(G, user, day, guild_cap=None, user_cap=None)
+        await store.llm_usage.add_tokens(G, user, day, 10)
+
+    await asyncio.gather(*(question(5 + i % 3) for i in range(60)))
     guild = await store.llm_usage.today(G, GUILD_BUCKET, day)
     assert (guild.count, guild.tokens) == (60, 600)
     per_user = [await store.llm_usage.today(G, u, day) for u in (5, 6, 7)]
-    assert sum(u.count for u in per_user) == 60
+    assert [(u.count, u.tokens) for u in per_user] == [(20, 200)] * 3
+
+
+async def test_llm_guild_cap_admits_exactly_the_cap(store: Store):
+    day = date(2026, 11, 4)
+    refusals = await asyncio.gather(*(store.llm_usage.reserve(G, 5 + i, day, guild_cap=7, user_cap=None) for i in range(25)))
+    assert Counter(refusals) == {None: 7, Cap.GUILD: 18}
+    assert (await store.llm_usage.today(G, GUILD_BUCKET, day)).count == 7
+
+
+async def test_llm_user_cap_admits_exactly_the_cap_and_refusals_leave_the_guild_count(store: Store):
+    day = date(2026, 11, 4)
+    for other in (6, 7, 8):
+        await store.llm_usage.reserve(G, other, day, guild_cap=None, user_cap=None)
+    refusals = await asyncio.gather(*(store.llm_usage.reserve(G, 5, day, guild_cap=None, user_cap=4) for _ in range(25)))
+    assert Counter(refusals) == {None: 4, Cap.USER: 21}
+    assert (await store.llm_usage.today(G, 5, day)).count == 4
+    assert (await store.llm_usage.today(G, GUILD_BUCKET, day)).count == 3 + 4
+
+
+async def test_llm_released_reservation_frees_its_slot(store: Store):
+    day = date(2026, 11, 4)
+    assert await store.llm_usage.reserve(G, 5, day, guild_cap=1, user_cap=1) is None
+    assert await store.llm_usage.reserve(G, 5, day, guild_cap=None, user_cap=1) is Cap.USER
+    assert await store.llm_usage.reserve(G, 6, day, guild_cap=1, user_cap=None) is Cap.GUILD
+    await store.llm_usage.release(G, 5, day)
+    assert await store.llm_usage.reserve(G, 6, day, guild_cap=1, user_cap=1) is None
+    assert (await store.llm_usage.today(G, 5, day)).count == 0
+    assert (await store.llm_usage.today(G, GUILD_BUCKET, day)).count == 1
 
 
 async def test_trade_announced_exactly_once_and_bounded(store: Store):

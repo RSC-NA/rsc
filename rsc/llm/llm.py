@@ -18,7 +18,8 @@ from rsc.llm.agent.service import (
     build_agent_context,
     check_budget,
     is_budget_exempt,
-    record_usage,
+    record_tokens,
+    release_usage,
     usage_today,
 )
 from rsc.llm.summarize import summarize_ticket_messages
@@ -847,10 +848,15 @@ class LLMMixIn(RSCMixIn):
             result = await run_agent(ctx, question)
         except AgentError:
             # The question never completed, so it should not burn the asker's
-            # cooldown.
+            # cooldown or count toward the daily caps.
             if not exempt:
                 self._llm_cooldown.clear(guild.id, member.id)
+            try:
+                await release_usage(self, guild, member.id, now=now)
+            except Exception as exc:
+                # The asker is still owed the agent's own message.
+                log.exception("Could not release a reserved AI question.", guild=guild, exc_info=exc)
             raise
 
-        await record_usage(self, guild, member.id, tokens=ctx.usage.total, now=now)
+        await record_tokens(self, guild, member.id, tokens=ctx.usage.total, now=now)
         return result.answer

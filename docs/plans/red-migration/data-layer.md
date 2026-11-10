@@ -24,7 +24,8 @@ await store.settings.update(LLMSettings, guild.id, lambda s: s.replace(blacklist
 # State. Each method is one short transaction. IDs are int, instants are aware datetimes.
 added = await store.checkins.add(guild.id, CheckIn(player=u.id, tier="Elite", date=datetime.now(tz)))
 won   = await store.trades.claim(guild.id, transaction_id)
-await store.llm_usage.record(guild.id, user.id, day, tokens=ctx.usage.total)
+await store.llm_usage.reserve(guild.id, user.id, day, guild_cap=400, user_cap=15)   # None, or the Cap that refused
+await store.llm_usage.add_tokens(guild.id, user.id, day, ctx.usage.total)
 ```
 
 Five real call sites, before and after, from different dominant patterns of the grounding. Line numbers are the `migrate-off-red` worktree at `967c01b`.
@@ -135,6 +136,8 @@ else:
 # after
 await cog.store.llm_usage.record(guild.id, user_id, usage_day(now), tokens=tokens)
 ```
+
+Phase 2c replaced `record` with `reserve` before the agent runs and `add_tokens` after it.
 
 **7. Check-then-claim (AUDIT-adjacent). `admin/intents.py:522-545`.** The warning read stays. The claim becomes compare-and-set on what the admin saw.
 
@@ -249,7 +252,8 @@ State tables have no cache at all. Each read is one indexed query on a table of 
 |---|---|---|
 | **H-17** `CheckIns` duplicate and `list.remove` crash | Primary key `(guild_id, player_id)`. `add` is `INSERT .. ON CONFLICT DO NOTHING` and returns whether this call won. Expiry is `DELETE .. RETURNING`, no per-row remove. | Tested, 20 concurrent adds, one winner |
 | **H-7** `DevLeagueRoleUsers` dropped entries | Primary key `(guild_id, user_id)`, `mark` is an idempotent insert. The other half of H-7 (signup never records the grant) is a behaviour fix in the ported callers, which already call `mark`. | Tested, 50 concurrent marks all present |
-| `LLMUsage` lost increments | One `INSERT .. ON CONFLICT DO UPDATE SET count = count + 1` for the guild bucket and the user row, listed bucket-first so locks are taken in one order. A new day inserts a new row, so the rollover reset disappears. | Tested, 60 concurrent records, exact totals |
+| `LLMUsage` lost increments | `INSERT .. ON CONFLICT DO UPDATE SET count = count + 1` for the guild bucket and then the user row, so locks are taken in one order. A new day inserts a new row, so the rollover reset disappears. | Tested, 60 concurrent questions, exact totals |
+| `LLMUsage` cap overshoot (Phase 2c) | `reserve` adds `WHERE count < :cap` to each upsert, so the row lock and the cap test are one statement. A user-cap refusal rolls the transaction back, so the bucket's increment goes with it. `release` gives the question back on `AgentError`. | Tested, 25 concurrent reservations against a cap of 7, exactly 7 admitted |
 | `Substitutes` lost update | Surrogate `id`. `add` is an insert, `remove(id)` is an idempotent delete. Natural unique key also rejects a double-submitted sub. | Sketch, not yet tested |
 | `AnnouncedTrades` dedup | `claim` is `INSERT .. ON CONFLICT DO NOTHING` plus an in-transaction prune to the newest 200. Exactly one caller wins an id, even across processes. | Tested, 10 concurrent claims, one winner; prune keeps newest |
 | Intent and activity "claim the run" | `dm_runs.run_no` compare-and-set. The admin's claim succeeds only if the last run is still the one they saw. The loser is told who ran it and when. A deliberate repeat is still allowed, it just cannot be blind. | Tested, 3 racing claims, one wins |
@@ -259,7 +263,7 @@ State tables have no cache at all. Each read is one indexed query on a table of 
 | Staff RMW (`LLMBlacklist`, `Thread.Groups`, `WelcomeRoles`) | `settings.update` under the row lock. | Tested |
 | `_get_welcome_roles` rewriting on read | Removed. Reads never write. Stale role ids are filtered at read time. Pruning, if wanted, is an explicit `update`. | By construction |
 
-Not fixed, on purpose. The LLM daily cap can still be overshot by concurrent questions, because `check_budget` runs before the agent call and `record_usage` after it (grounding, LLMUsage item 3). That is a soft cap, not a lost update, and a reserve-then-settle API would change failure semantics. See the open questions.
+The LLM daily cap overshoot was left out of the storage port and fixed in Phase 2c. Before that, `check_budget` read the count before the agent call and `record_usage` added to it afterwards, so concurrent questions could all pass (grounding, LLMUsage item 3). `check_budget` now reserves the question as its last step.
 
 **Discord I/O stays outside the transaction.** Two places held a lock across it.
 
@@ -341,7 +345,7 @@ Taken from candidate 1:
 - `tests/test_store_boundaries.py` fails the build when code outside `rsc/db/`, `scripts/` and `tests/` imports `sqlalchemy`, `asyncpg` or `rsc.db.tables`. It replaces the ruff `banned-api` idea in the Shape section, and answers the open question about it.
 - Bot sessions set `lock_timeout` to 2 s and `statement_timeout` to 10 s. Migrations set `lock_timeout` to 5 s.
 
-Not taken. Candidate 1 reserved an LLM question before the agent runs and released it on failure, which closes the cap overshoot. That changes what members see when the agent fails, so it is a follow-up and not part of the storage migration.
+Taken later, in Phase 2c. Candidate 1 reserved an LLM question before the agent runs and released it on failure, which closes the cap overshoot. The operator accepted the one change members can see: an answer that crashes outside the `AgentError` path still costs one question.
 
 Changed during implementation:
 
@@ -376,12 +380,12 @@ Changed during implementation:
 - **Keep the accessors and re-implement them over the store.** Least test churn. It keeps a shallow pass-through layer, so a caller can reach a setting two ways, and an agent copying the nearest example may take the old one.
 - **Mirror state in memory (keep `_check_ins`).** Fast reads. It is split ownership: two writers' view of one set. Deleted.
 - **Advisory locks or `SERIALIZABLE` for the claims.** Works but hides the invariant in a lock protocol. A primary key or a compare-and-set column states it in the schema, where the next reader sees it.
-- **Reserve-then-settle for the LLM caps.** Closes the overshoot. Left out as scope, see open questions.
+- **Reserve-then-settle for the LLM caps.** Closes the overshoot. Left out of the storage port and added in Phase 2c.
 
 ## Open questions and risks
 
 - Is a poll-based 5 s sweep acceptable for foreign writes, or does an operator expect `psql` edits to land instantly? If instant, should the `NOTIFY` push be added on top of the sweep?
-- Should the LLM caps use reserve-then-settle (increment before the agent call, release on `AgentError`)? It closes the guild-cap overshoot but counts a question that crashes mid-flight.
+- Answered in Phase 2c. The LLM caps use reserve-then-settle (increment before the agent call, release on `AgentError`). It closes the cap overshoot and counts a question that crashes mid-flight.
 - Should the importer refuse a database that already holds non-imported rows, or is the dry-run default enough protection against re-importing over live data?
 - Does production hold the invariants the new constraints assume? Examples are one check-in per player, `response` and `responded_at` both set or both null in every recipient, and `mmr` fitting an `int`. The importer lists violations, but the first production dry run is the real test, and a violation may mean loosening a constraint.
 - `ck_permfa_recipients_answered` and the one-live-poll-per-tier key encode today's behaviour. Is that the intended product rule, or should a tier be allowed several open polls?

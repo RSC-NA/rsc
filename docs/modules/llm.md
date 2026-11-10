@@ -77,7 +77,7 @@ Everything is per guild. There are no environment variables.
 | `public_ask` | `LLMPublicAsk` | `True` | No command. Only changeable in the database or code. |
 | `blacklist` | `LLMBlacklist` | empty | `/llm blacklist add` / `rm`. Channel IDs in the order they were added. |
 
-**Usage.** State, not settings. The `llm_usage` table, through `store.llm_usage` ([llm_usage.py](../../rsc/db/state/llm_usage.py)), holds one row per (guild, user, day), where the day is the calendar date in the guild timezone and user id `0` is the server-wide total. Each row has `count` and `tokens`. A new day starts a new row, and the importer reads Red's `LLMUsage` group into it.
+**Usage.** State, not settings. The `llm_usage` table, through `store.llm_usage` ([llm_usage.py](../../rsc/db/state/llm_usage.py)), holds one row per (guild, user, day), where the day is the calendar date in the guild timezone and user id `0` is the server-wide total. Each row has `count` and `tokens`. A question is added to `count` when it is admitted, before it is answered. A new day starts a new row, and the importer reads Red's `LLMUsage` group into it.
 
 **Code constants** in [config.py](../../rsc/llm/config.py). Changing these needs a code change:
 
@@ -112,7 +112,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 - [rulebook.py](../../rsc/llm/rulebook.py): the in-memory rulebook index and BM25 search.
 - [loaders/ruleloader.py](../../rsc/llm/loaders/ruleloader.py): `RuleDocumentLoader`, the Markdown parser for rule files and glossaries.
 - [agent/](../../rsc/llm/agent/): the tool-calling agent.
-  - [service.py](../../rsc/llm/agent/service.py): glue between the cog and the agent. Spend checks (`check_budget`, `record_usage`, `usage_today`), identity lookup, and `build_agent_context`.
+  - [service.py](../../rsc/llm/agent/service.py): glue between the cog and the agent. Spend checks (`check_budget`, `release_usage`, `record_tokens`, `usage_today`), identity lookup, and `build_agent_context`.
   - [loop.py](../../rsc/llm/agent/loop.py): `run_agent`, the iteration loop, tool dispatch and the forced final answer.
   - [registry.py](../../rsc/llm/agent/registry.py): the `@tool` decorator, the `TOOLS` registry and argument cleanup.
   - [prompts.py](../../rsc/llm/agent/prompts.py): the cached system prefix and the per-question user block.
@@ -126,8 +126,8 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 
 ### Question flow
 
-1. `answer_with_agent()` makes sure an OpenAI key is set, then runs `check_budget()`. Members with Manage Server pass at once. Everyone else is checked in this order: cooldown, server cap, then user cap. Elevated members skip the user cap. A refusal raises `BudgetError`, carrying the reason and the retry time.
-2. The cooldown starts *before* the model is called, so one user cannot queue several questions behind a slow one. If the agent fails with `AgentError`, the cooldown is cleared.
+1. `answer_with_agent()` makes sure an OpenAI key is set, then runs `check_budget()`. Members with Manage Server pass at once. Everyone else is checked in this order: cooldown, server cap, then user cap. Elevated members skip the user cap. The cap check is also the reservation. One transaction adds the question to the server's `llm_usage` row and then to the user's row, each only while that row is below its cap. Questions asked at the same moment therefore cannot pass a cap together. If the user cap refuses, the transaction rolls back and the server count stays as it was. Members with Manage Server are counted with no cap. A refusal reserves nothing and raises `BudgetError`, carrying the reason and the retry time.
+2. The cooldown starts *before* the model is called, so one user cannot queue several questions behind a slow one. If the agent fails with `AgentError`, the cooldown is cleared and `release_usage()` gives the reserved question back.
 3. `build_agent_context()` makes sure the rulebooks are loaded, looks up the asker in the RSC API (`players(discord_id=...)`) to get name, team, franchise, tier and status, creates an `AsyncOpenAI` client from the guild's key and organization, and resolves the current season id and number.
 4. `run_agent()` runs the loop on the OpenAI **Responses API** with `store=False`, `prompt_cache_key=rsc-agent-v{PROMPT_VERSION}-{guild_id}`, parallel tool calls, and `max_tool_calls=8`:
    - The **system prefix** holds the persona and hard limits, a one-line description of each of the three rulebooks, the table of contents of every book, and the glossary from `RSC Rules.md`. It is kept byte-identical between requests so OpenAI's prompt cache hits.
@@ -135,7 +135,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
    - On each iteration the model either answers or asks for tool calls. Tool calls run concurrently, each with a 20 second timeout. A tool failure (RSC API error, timeout, bad arguments) goes back to the model as an `ERROR: ...` string, not to the user.
    - When the iteration cap (4) or the 60k token ceiling is hit, one more call is made with `tool_choice="none"` and a developer message telling the model to answer from what it already has.
    - The whole run is capped at 60 seconds. A rate-limit error is retried once after 2 seconds. Nothing else is retried.
-5. `record_usage()` adds one question and the tokens used to both the user's and the server's `llm_usage` rows in one statement, so answers that finish together lose no count.
+5. `record_tokens()` adds the tokens used to both the user's and the server's `llm_usage` rows. The question itself was counted in step 1.
 6. The answer leaves the loop through `sanitize_response()`, then goes to Discord with `AllowedMentions.none()`.
 
 ### Tools
@@ -238,6 +238,7 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 - Mentioning the bot inside a reply to another message is ignored on purpose. Users have to start a new message.
 - The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on reload. The daily counts are in the `llm_usage` table and survive a reload.
 - Daily caps count questions, not tokens. Tokens are recorded but never enforced, apart from the 60k ceiling per question.
+- A question counts from the moment it is admitted, so `/llm usage` includes questions that are still being answered. Only an `AgentError` gives the question back. An answer that fails any other way, such as a crash or a bot restart mid-answer, still costs the asker one question, and its tokens are not recorded.
 - `get_team_roster` is marked cacheable, so roster answers can be up to 5 minutes old. The registry comment says data that moves intraday should not be cached.
 - `get_player_stats` and `get_transactions` with a player filter only work for players who are still in the Discord server, because the underlying calls are keyed by Discord member.
 - The cached system prefix includes the rulebook table of contents. Editing a rule file changes the prefix, which costs prompt-cache misses until the cache warms again. It does not break anything.
