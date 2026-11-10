@@ -10,7 +10,7 @@ Only the bot owner can run these. Without them, nothing league-related works in 
 
 | Setting | Key | Command |
 |---|---|---|
-| API URL, e.g. `https://api.rscna.com/api/v1` | `ApiUrl` | `/rsc url` |
+| API URL, e.g. `https://www.rscna.com/api/v1` | `ApiUrl` | `/rsc url` |
 | API key | `ApiKey` | `/rsc key` |
 | Both at once, in a form | | `/rsc setup` |
 | Which RSC league this server is | `League` | `/rsc league` (pick from a list) |
