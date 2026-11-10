@@ -47,7 +47,7 @@ Tracker links must be `rocketleague.tracker.network/rocket-league/profile/<platf
 | `/signupstatus` | Anyone | Your sign-up or intent status for next season (private). |
 | `/playerinfo player` | Anyone | Private player card with Team, Franchise and Trackers buttons. |
 | `/waivers tier` | Anyone | Public list of players on waivers in `tier`, with end dates. |
-| `/staff` | Anyone | Not implemented. Replies with a "not implemented" message. |
+| `/staff` | Anyone | Not implemented. Replies with a "not implemented" message. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 
 **`/intent`**
 

@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phase 2c finished the same day. Phase 3 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -37,7 +37,8 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 2a. Wire `Store` into the cog, port the 58 settings keys | Done, 13 commits from `4f17fee` to `360be79` |
 | 2b. Port the 31 state keys, delete Red Config | Done. Free agent check-ins, Dev League role users (plus the AUDIT H-7 grant fix), LLM usage and the blacklist, trades and substitutes, the events cursor, DM runs, PermFA, lobbies, then the frozen Red schema (`scripts/red_schema.py`) and the deletion of Config. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 2c. LLM cap reservation, importer guard, usage pruning | Done, 3 commits. `check_budget` reserves the question and an `AgentError` releases it. `import_red_settings.py --apply` refuses a database that holds data unless `--force` is passed. The retire-audit loop prunes `llm_usage` rows older than 90 days |
-| 3. Replace the Red runner | Not started |
+| 3a. Replace the Red runner | Done. `RSCBot` (`rsc/bot.py`), the entry point (`rsc/__main__.py`), `BotSettings` (`rsc/config.py`), `RSCTree` (`rsc/tree.py`), logging (`rsc/logsetup.py`), `/dev sync` (`rsc/dev.py`), the codemod (`tools/codemod_red_runner.py`). Red, `pip`, `trio`, the `info.json` files and the requirements exports are gone |
+| 3b. The bot-owned API service | Not started |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |
 | 6. Cutover guide | Not started |
@@ -51,18 +52,19 @@ Run these from the worktree root.
 ```
 unset VIRTUAL_ENV
 uv sync --locked --all-groups
-uv run python scripts/red_remaining.py          # what is left of Red; --gate exits 1 until it is all gone
+uv run python scripts/red_remaining.py --gate   # exits 0 since Phase 3a. Nothing of Red is left in the code
+uv run python -m rsc --check                    # loads every command with no Discord login and no database
 uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. The redbot imports left are the runner-level ones Phase 3 removes: `Red`, `commands`, `app_commands` (with `Transform`) and `RotatingFileHandler`.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2663 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook.
 
 ## What comes next, in order
 
 1. **Phase 2b.** Done. The importer and `tests/test_settings_map_coverage.py` read the Red schema from `scripts/red_schema.py`. **Phase 2c** is done too.
-2. **Run a live check on Red before Phase 3.** Start the dev bot on Red with `DATABASE_URL` pointing at a database loaded from the dev instance with `scripts/import_red_settings.py --apply`. Then check that the settings commands read and write the database. **Ask the operator first.** They often run the dev bot under the VS Code debugger (`redbot rsc --dev --debug`), and two processes on one token answer every command twice. Check `pgrep -af redbot` and `ss -ltnp | grep 8008`.
-3. **Phase 3: replace the runner.** The plan is in [plan.md](plan.md). Each item below is a behaviour Red gives today that changes silently without a replacement. The evidence is in [validation.md](validation.md) under "Red behaviours the issue misses".
+2. **Run a live check on the staging token.** This is the one Phase 3a check that is still open, because it needs a token. Put `DISCORD_TOKEN`, `DATABASE_URL` and `OWNER_IDS` in `.env` (see `.env.example`), load a database from the dev instance with `scripts/import_red_settings.py --apply`, start `uv run python -m rsc --sync`, and check that commands answer, that `/userinfo` shows presence, that a mention gets an LLM answer, and that `/dev sync` replies. **Ask the operator first.** They often run the dev bot under the VS Code debugger, and two processes on one token answer every command twice. Check `pgrep -af 'redbot|python -m rsc'` and `ss -ltnp | grep 8008`. The branch can no longer run on Red, so the dev bot's old `redbot rsc` launch config only works from `master`.
+3. **Phase 3a is done. Phase 3b is the API service** (plan.md step 7). The list below is what Phase 3a replaced, kept as a record. plan.md Phase 3 ends with what it settled for the later phases. The evidence is in [validation.md](validation.md) under "Red behaviours the issue misses".
    - `allowed_mentions=AllowedMentions(everyone=False, roles=False)` on the bot. 13 send sites pass partial `AllowedMentions` objects that would otherwise allow `@everyone`, for example `rsc/admin/agm.py:173`. Test the merged payload of both a `users=True` and a `roles=True` send.
    - `commands.AutoShardedBot`, not `Bot`, because `shard_count` is `None` on `Bot` and `/serverinfo` crashes (`rsc/utils/utils.py:983`).
    - Intents: `members`, `message_content`, `presences` and `voice_states`. `/userinfo` and `/serverinfo` read presence and voice.
@@ -111,7 +113,8 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 - **`unset VIRTUAL_ENV`** before `uv` in the worktree. The main checkout's venv is exported in the shell.
 - **Tests and Postgres.** The apt Postgres on the dev box needs a password, so tests don't use it. `tests/postgres.py` starts a throwaway cluster per worker with `/usr/lib/postgresql/17/bin/pg_ctl`, listening only on a Unix socket in a short `/tmp/rsc-pg-*` folder, or uses `TEST_DATABASE_URL` when set, as CI does. TCP ports were dropped because two workers could pick the same one.
 - **Lint scope.** Ruff (`force-exclude`) and ty skip `docs/`, where the evidence and codemod scripts live.
-- **Commits.** The `uv-export` pre-commit hook rewrites `requirements*.txt` whenever the lock changes. Re-stage and commit again.
+- **Commits.** The `uv-audit` pre-commit hook runs whenever `uv.lock` or `pyproject.toml` is staged, and needs network access.
+- **Gates.** Don't pipe `uv run ty check` into `tail` inside an `&&` chain. The pipe hides its exit code, and a failed check then looks like a pass.
 - **Type checking.** Use `uv run ty check`, never mypy. Never use `typing.cast`.
 - **Writing.** No long dashes and no mid-sentence colons in docs and replies.
 

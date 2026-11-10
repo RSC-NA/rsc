@@ -1,12 +1,12 @@
 # Architecture
 
-How the bot is put together: one Red cog, composed from feature mixins, talking to the RSC website API.
+How the bot is put together. One discord.py bot, `RSCBot`, loads one cog that is composed from feature mixins and talks to the RSC website API.
 
 ```
                  Discord gateway / interactions
                               │
                 ┌─────────────▼──────────────┐
-                │      Red-DiscordBot 3.5     │  owner, prefix, Config storage, slash sync
+                │   RSCBot (discord.py 2.7)   │  owners, Store, command tree, logging, /dev
                 │  ┌───────────────────────┐  │
                 │  │   RSC cog (core.py)   │  │  ~35 mixins in one class
                 │  │                       │  │
@@ -22,9 +22,45 @@ How the bot is put together: one Red cog, composed from feature mixins, talking 
    (per-guild URL+key)  (replays, groups)    (rules assistant)   lobby API (per guild)
 ```
 
+## The bot
+
+`python -m rsc` runs [rsc/\_\_main\_\_.py](../rsc/__main__.py), the entry point. It reads the process settings (`BotSettings` in [rsc/config.py](../rsc/config.py)), configures logging ([rsc/logsetup.py](../rsc/logsetup.py)), turns Sentry on if a DSN is set ([rsc/sentry.py](../rsc/sentry.py)), installs uvloop, and runs `RSCBot` until SIGTERM or SIGINT.
+
+`RSCBot` in [rsc/bot.py](../rsc/bot.py) is a `commands.AutoShardedBot`. It decides the things every feature relies on:
+
+- **Mentions.** The bot-wide `AllowedMentions(everyone=False, roles=False)`. A send that passes its own `AllowedMentions` is merged with it, so a message that only allows user mentions still cannot ping `@everyone` or a role. A send that needs role pings says `roles=True` itself.
+- **Intents.** The defaults plus the privileged `members`, `presences` and `message_content`. `/userinfo` and `/serverinfo` read presences and voice states.
+- **Owners.** `is_owner()` answers from `OWNER_IDS` alone. Discord is never asked, so members of the application's team are not owners.
+- **No prefix commands.** `on_message` does nothing, so no message is parsed as a command. Cog listeners still receive every message, which is how the rules assistant answers mentions.
+- **The store.** The bot builds the `Store`, connects it before any command loads, and closes it after the cog has unloaded.
+- **The command tree.** `RSCTree` in [rsc/tree.py](../rsc/tree.py) admits only the commands in `SYNCED_COMMANDS`, ignores interactions from bots, and replies to failed commands (below).
+
+The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/dev` commands and loads first. [rsc/cog.py](../rsc/cog.py) adds the `RSC` cog. If the cog fails to load, the error is logged and the bot stays up with only `/dev`, so the owner can still act from Discord. If the database cannot be reached, startup stops.
+
+### Slash command sync
+
+The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, and `/dev sync` (bot owner only) does it from Discord and replies with the list. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
+
+### Command errors
+
+`reply_to_error()` in [rsc/tree.py](../rsc/tree.py) handles every error a slash command raises. It checks the error types in this order:
+
+| Error | Reply |
+|---|---|
+| `CommandNotFound` | "Command not found." |
+| `CommandInvokeError` (the command crashed) | ``Error in command 'name'.`` Bot owners also see "Check your console or logs for details." |
+| `TransformerError` | The error text, such as "Failed to convert x to Member" |
+| `BotMissingPermissions` | `I require the "Manage Roles" permission to execute that command.` |
+| `NoPrivateMessage` | "That command is not available in DMs." |
+| `CommandOnCooldown` | "This command is on cooldown. Try again" with a relative time. The reply deletes itself when the cooldown ends |
+| Any other `CheckFailure`, including `MissingPermissions` | "You are not permitted to use this command." |
+| Anything else | No reply |
+
+The reply is an ephemeral response if the command has not answered yet, an ephemeral followup if it has, and a plain channel message once the interaction token has expired. A crash, a transformer that raised, and an unknown error are logged at ERROR with the traceback. Sentry and `/logs traceback` read those records, so an error handler that does not log them hides the error from both.
+
 ## The cog
 
-The whole bot is one Red cog, `RSC`, defined in [rsc/core.py](../rsc/core.py) and loaded by `setup()` in [rsc/\_\_init\_\_.py](../rsc/__init__.py).
+Every feature lives in one cog, `RSC`, defined in [rsc/core.py](../rsc/core.py) and added to the bot by `setup()` in [rsc/cog.py](../rsc/cog.py). The extension is a separate small module because discord.py runs an extension's module a second time when it loads it, and running `rsc/core.py` twice would register every subcommand twice.
 
 `RSC` has no feature code of its own beyond settings and `/help`. It inherits from about 35 mixins, one or more per feature package (`AdminSyncMixIn`, `TransactionMixIn`, `CombineMixIn`, …), plus `commands.Cog`. Because discord.py's `CogMeta` and `ABCMeta` are different metaclasses, the class uses `CompositeMetaClass` from [rsc/abc.py](../rsc/abc.py), which combines them.
 
@@ -34,7 +70,7 @@ The whole bot is one Red cog, `RSC`, defined in [rsc/core.py](../rsc/core.py) an
 
 [rsc/abc.py](../rsc/abc.py) defines `RSCMixIn`, the abstract base every mixin inherits. It declares:
 
-- The shared state attributes (`bot`, `config`, `_league`, `_api_conf`, `_api_clients`, caches, `_dm_helper`, the two lobby runners).
+- The shared state attributes (`bot`, `store`, `_league`, `_api_conf`, `_api_clients`, caches, `_dm_helper`, the two lobby runners).
 - `api_client(guild)`, the one way to get an API client (below).
 - An abstract method for every function one mixin calls on another, for example `franchises()`, `league_player()`, `current_season()`, `_get_combines_category()`. The concrete implementation lives in the owning mixin.
 
@@ -43,14 +79,15 @@ When mixin A needs something from mixin B, add an abstract declaration to `RSCMi
 ## Lifecycle
 
 ```
-RSC.__init__           build the Store from DATABASE_URL, register Config defaults,
-                       start DMHelper, build lobby runners
+RSCBot.setup_hook()    connect the Store (fills the settings cache), load rsc.dev,
+   │                   then rsc.cog. With --sync, register the commands with Discord
+RSC.__init__           take the bot's Store, start DMHelper, build lobby runners
    │
-cog_load()             open the Store (fills the settings cache), subscribe the
-   │                   API, league and ballchasing rebuilds to settings changes
+cog_load()             subscribe the API, league and ballchasing rebuilds to
+   │                   settings changes
    ├──────────┐
 on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load AND every on_ready/reconnect)
-                    ├─ start_webapp()               bind localhost:8008 once
+                    ├─ start_webapp()               bind WEB_HOST:WEB_PORT once
                     ├─ add_dynamic_items(...)       persistent buttons
                     ├─ prepare_application_emojis() upload the "live" emoji if missing
                     ├─ load_rulebooks()             parse rule Markdown for the LLM
@@ -60,7 +97,9 @@ on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load
                          └─ TaskGroup: FA cache, PermFA timers, ballchasing,
                                        tiers, franchises, teams, seasons, activity check
 cog_unload()           cancel loops and timers, remove dynamic items, drop DM queue,
-                       close ballchasing + API sessions, stop the web server, close the Store
+                       close ballchasing + API sessions, stop the web server
+RSCBot.close()         unload the extensions (which runs cog_unload), close the
+                       gateway, then close the Store
 ```
 
 Things worth knowing:
@@ -68,16 +107,17 @@ Things worth knowing:
 - `setup()` is **idempotent** and runs more than once: on cog load, and again on every `on_ready`, which fires after gateway reconnects. Everything it does must tolerate a second run. `start_webapp()` returns early if the server is already up; `prepare_api()` keeps the existing client if the URL and key haven't changed.
 - Guilds are prepared concurrently with `asyncio.gather(..., return_exceptions=True)`, so one broken guild (bad key, API down) doesn't leave the others without caches. Failures are logged with the guild name.
 - A guild with no API URL/key skips every API-backed cache. A guild with an API but no league skips the league caches and logs a warning.
-- `cog_unload()` **must** cancel every `tasks.loop`. `tasks.Loop` gives each cog instance its own copy, so a reloaded cog would otherwise start a second poller. If you add a loop, add its `.cancel()` there.
-- The DM queue is discarded on unload, not drained, so a reload never blocks behind a large batch of DMs.
+- `cog_unload()` **must** cancel every `tasks.loop`. `tasks.Loop` gives each cog instance its own copy, so a cog loaded a second time would otherwise start a second poller. If you add a loop, add its `.cancel()` there.
+- The DM queue is discarded on unload, not drained, so shutdown never blocks behind a large batch of DMs.
+- SIGTERM and SIGINT both end in `RSCBot.close()`. Without those handlers a `systemctl stop` would kill the process before `cog_unload()` ran.
 
 ## Configuration storage
 
-Settings live in PostgreSQL, one document per (guild, feature) in [rsc/db/settings/docs.py](../rsc/db/settings/docs.py). `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`.
+Settings live in PostgreSQL, one document per (guild, feature) in [rsc/db/settings/docs.py](../rsc/db/settings/docs.py). `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The bot owns the store and the cog holds a reference to it, so the bot will not start without `DATABASE_URL`.
 
 Runtime state (check-ins, substitutes, the Dev League role grants, the last mass-DM runs, PermFA polls, LLM usage counters, announced trades, the events cursor and open lobbies) lives in ordinary tables, each behind a repository on the store (`self.store.checkins`, `self.store.permfa_polls`, `self.store.lobby_book(...)` and so on, in [rsc/db/state/](../rsc/db/state/)). Each repository method is one short transaction, so no caller holds one across a Discord call. [Configuration](configuration.md) lists every setting and table.
 
-The cog no longer uses Red's `Config`. Production's Red data is imported once at cutover with `scripts/import_red_settings.py`, which reads it against `scripts/red_schema.py`, a frozen copy of the keys the cog used to register.
+The bot ran as a Red-DiscordBot cog until the migration in [plans/red-migration/](plans/red-migration/plan.md). Production's Red data is imported once at cutover with `scripts/import_red_settings.py`, which reads it against `scripts/red_schema.py`, a frozen copy of the keys the cog used to register.
 
 ## Talking to the RSC API
 
@@ -112,7 +152,7 @@ Three layers, from coarse to strict:
 
 1. **`default_permissions`** on a command or group controls who *sees* it in Discord. Server admins can override this per server in Discord's Integrations settings, so it is not security.
 2. **`elevated_role_required(*positions)`** in [rsc/checks.py](../rsc/checks.py) allows members with Manage Server, or members the RSC API says hold one of the given staff positions in this league. API failures deny access.
-3. **`bot_owner_required()`** restricts to Red's bot owners. Used for settings that could break the bot or leak data, such as API credentials and the event cursor.
+3. **`bot_owner_required()`** restricts to the bot owners named in `OWNER_IDS`. Used for settings that could break the bot or leak data, such as API credentials and the event cursor.
 
 Some features add their own role checks (for example, the ballchasing manager role, GM/AGM checks in transactions). The module pages list who can run each command.
 
@@ -126,11 +166,11 @@ Some features add their own role checks (for example, the ballchasing manager ro
 | `expire_free_agent_checkins_loop` | daily 17:00 | [freeagents](modules/freeagents.md) |
 | `rsc_events_loop` | every 30 s | [events](modules/events.md) |
 
-Other timers: PermFA polls arm one-shot close timers from Config at startup, and the DM queue checks scheduled DMs every 30 seconds.
+Other timers: PermFA polls arm one-shot close timers from the database at startup, and the DM queue checks scheduled DMs every 30 seconds.
 
 ## Web server
 
-`start_webapp()` runs an aiohttp server bound to **`localhost:8008`**. It only listens on loopback, so whatever posts to it must run on the same host or come through a local reverse proxy.
+`start_webapp()` runs an aiohttp server bound to `WEB_HOST` and `WEB_PORT`, which default to **`localhost:8008`**. By default it only listens on loopback, so whatever posts to it must run on the same host or come through a local reverse proxy. The routes have no authentication, so do not bind a public address.
 
 | Route | Handler |
 |---|---|
@@ -140,7 +180,7 @@ Other timers: PermFA polls arm one-shot close timers from Config at startup, and
 | `POST /devleague_event` | Dev League lobby runner: tear down |
 | `POST /league_player_update` | Placeholder, always `501`. League player changes arrive through the events poller instead |
 
-If the port is taken, the bot logs `Unable to bind web app to localhost:8008` and carries on without the webhooks. See [lobbies](modules/lobbies.md), [combines](modules/combines.md) and [devleague](modules/devleague.md).
+If the port is taken, the bot logs `Unable to bind web app to <host>:<port>` and carries on without the webhooks. See [lobbies](modules/lobbies.md), [combines](modules/combines.md) and [devleague](modules/devleague.md).
 
 ## Direct messages
 
@@ -166,12 +206,22 @@ Buttons that must keep working after a restart (Intent to Play DMs, activity che
 
 ## Logging
 
-Loggers are named `red.rsc.<module>` and wrapped in `GuildLogAdapter` ([rsc/logs.py](../rsc/logs.py)), which prefixes `[Guild Name]` and `[Match id]` when you pass `guild=` or `match=`. `/rsc loglevel` changes the level of `red.rsc` and `ballchasing` at runtime. Logs go wherever Red sends them; see [Operations](operations.md#logs).
+Loggers are named `rsc.<module>` and wrapped in `GuildLogAdapter` ([rsc/logs.py](../rsc/logs.py)), which prefixes `[Guild Name]` and `[Match id]` when you pass `guild=` or `match=`.
+
+Only the entry point configures logging, through `configure_logging()` in [rsc/logsetup.py](../rsc/logsetup.py). Nothing calls `logging.basicConfig()` at import. Records go to stdout and to a rotating `rsc.log` in `LOG_DIR`. The root logger sits at `LOG_LEVEL`, the `discord` logger at INFO, and `/rsc loglevel` changes `rsc` and `ballchasing` at runtime.
+
+The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBUG and also write to a second rotating file, `llm-debug.log`. Their DEBUG records hold whole questions and API request payloads, so a filter keeps them out of stdout, `rsc.log` and `/logs traceback`, and Sentry ignores everything below INFO. Their INFO and higher records reach the shared outputs like any other logger's. Both files are created readable by the bot's user only. See [Operations](operations.md#logs).
 
 ## Code map
 
 | Path | Contents |
 |---|---|
+| [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`, signal handling |
+| [rsc/bot.py](../rsc/bot.py) | `RSCBot`: intents, mentions, owners, the store, extension loading |
+| [rsc/tree.py](../rsc/tree.py) | `RSCTree`: the command allowlist, error replies, the check that ignores bots |
+| [rsc/config.py](../rsc/config.py) | `BotSettings`: the process settings from the environment and `.env` |
+| [rsc/logsetup.py](../rsc/logsetup.py), [rsc/sentry.py](../rsc/sentry.py) | Logging setup and Sentry setup |
+| [rsc/dev.py](../rsc/dev.py), [rsc/cog.py](../rsc/cog.py) | The two extensions: the owner's `/dev` commands, and the one that adds the `RSC` cog |
 | [rsc/core.py](../rsc/core.py) | The `RSC` cog: mixin list, lifecycle, web server, `/rsc` settings, `/help`, `/whatami` |
 | [rsc/abc.py](../rsc/abc.py) | `RSCMixIn` contract, `CompositeMetaClass`, `api_client()` |
 | [rsc/settings.py](../rsc/settings.py) | Holder for the `/rsc` group |

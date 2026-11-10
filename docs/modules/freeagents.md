@@ -9,7 +9,7 @@ This module helps GMs find free agents. It lists a tier's free agents and perman
 1. **Free agents, on a match day:** run `/freeagent checkin` and confirm. You stay on the board for that day. If you can no longer play, run `/freeagent checkout`.
 2. **GMs looking for a sub:** run `/freeagent availability <tier>` to see who has checked in. To see every free agent in a tier regardless of check-in, run `/freeagents <tier>`, which also shows MMR and permanent free agents.
 3. **Transaction committee:** once a sub is processed with `/transactions sub` ([transactions](./transactions.md)), the subbed-in player is hidden from the availability list automatically.
-4. **Admins:** clear the board for one tier with `/clearavailability <tier>`, or for all tiers with `/clearallavailability`. Normally this is not needed, because check-ins expire on their own the next day.
+4. Check-ins expire on their own the next day. The two commands that clear the board by hand, `/clearavailability` and `/clearallavailability`, exist in code but are not registered with Discord.
 
 ## Commands
 
@@ -31,8 +31,8 @@ This module helps GMs find free agents. It lists a tier's free agents and perman
 
 | Command | Who can run it | What it does |
 | --- | --- | --- |
-| `/clearavailability <tier>` | Manage Server | Removes every check-in for the tier. |
-| `/clearallavailability` | Manage Server | Removes every check-in for all tiers. |
+| `/clearavailability <tier>` | Manage Server | Removes every check-in for the tier. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
+| `/clearallavailability` | Manage Server | Removes every check-in for all tiers. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 
 ## Configuration
 

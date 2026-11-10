@@ -43,7 +43,7 @@ The bot does not create or close tickets. It only moves channels that already ex
 | `/resolve` | Manage Messages | Post a public `resolved` message. Only works in a group category. |
 | `/feet` | Manage Server | In-joke command. Posts a fixed message with all mentions disabled, so nobody is pinged. |
 
-**`/mod`** (default permissions: **Kick Members, Ban Members, Manage Roles**)
+**`/mod`** (default permissions: **Kick Members, Ban Members, Manage Roles**). The group is not registered with Discord, so none of it can be run. See [command sync](../architecture.md#slash-command-sync).
 
 | Command | Who can run it | What it does |
 |---|---|---|

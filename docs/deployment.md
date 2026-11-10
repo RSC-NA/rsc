@@ -1,5 +1,7 @@
 # Deployment
 
+> **This page still describes the Red-DiscordBot deployment that production runs today.** The code on the `migrate-off-red` branch no longer runs on Red. It starts with `python -m rsc` and reads the settings in [Configuration: process settings](configuration.md#process-settings). This page gets rewritten with the new systemd unit and the cutover guide, tracked in [plans/red-migration/plan.md](plans/red-migration/plan.md). Until then, follow it only for the bot that is still on Red.
+
 How the production bot is installed and updated. Today it runs on a VPS from a uv-managed virtual environment under systemd; a move to Docker is planned (see [Future: Docker](#future-docker)).
 
 ## What production consists of
@@ -81,7 +83,7 @@ A host without uv can install the same pinned set into any Python 3.11 virtual e
 <venv>/bin/python -m pip install --no-deps -r requirements.txt
 ```
 
-[requirements.txt](../requirements.txt) is exported from `uv.lock` with every package pinned, so pip has nothing to resolve. `--no-deps` is required: `pyproject.toml` overrides some of Red's exact pins (aiohttp and others, for security fixes), and without it pip refuses Red's metadata. Afterwards `pip check` lists those Red pins as mismatches. That is expected.
+`requirements.txt` (on `master` only, removed with Red on the migration branch) is exported from `uv.lock` with every package pinned, so pip has nothing to resolve. `--no-deps` is required: `pyproject.toml` overrides some of Red's exact pins (aiohttp and others, for security fixes), and without it pip refuses Red's metadata. Afterwards `pip check` lists those Red pins as mismatches. That is expected.
 
 ## Updating
 

@@ -1,8 +1,27 @@
 # Configuration
 
-Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature. The bot's own bookkeeping is in PostgreSQL tables. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
+Everything the bot needs set up, in one place. The process reads a handful of values from its environment at startup, listed under [Process settings](#process-settings). Everything else is **per server** (guild). Those settings are stored in PostgreSQL as one settings document per feature, and each server's secrets are set with commands. The bot's own bookkeeping is in PostgreSQL tables. Both survive restarts and updates.
 
 Each table lists the settings an admin sets. Keys the bot writes for its own bookkeeping (cursors, usage counters, open lobbies) are listed at the end. The module pages have the full detail.
+
+## Process settings
+
+The bot reads these once at startup, from the environment or from a git-ignored `.env` file in the folder it starts in. The environment wins when both set a value. [.env.example](../.env.example) is a template. They are parsed by `BotSettings` in [rsc/config.py](../rsc/config.py).
+
+| Variable | Required | Default | What |
+|---|---|---|---|
+| `DISCORD_TOKEN` | Yes | | The bot token |
+| `DATABASE_URL` | Yes | | PostgreSQL URL, such as `postgresql://rsc:<password>@127.0.0.1:5432/rsc` |
+| `OWNER_IDS` | Yes | | Discord user IDs of the bot owners, separated by commas or spaces. Only these users pass the bot owner checks. Members of the application's team are not owners unless listed |
+| `LOG_DIR` | No | `logs` | Folder for the log files, created if missing. See [Operations: logs](operations.md#logs) |
+| `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
+| `WEB_HOST` | No | `localhost` | Address the webhook listener binds |
+| `WEB_PORT` | No | `8008` | Port the webhook listener binds |
+| `SENTRY_DSN` | No | | Turns on error reporting. See [External services: Sentry](external-services.md#sentry) |
+| `SENTRY_ENVIRONMENT` | No | `production` | Environment name on Sentry events |
+| `SENTRY_RELEASE` | No | | Release name on Sentry events |
+
+A missing or invalid value stops startup with one line that names the variable, and exit code 2. An empty value counts as missing. The token and the database URL are never written to a log.
 
 ## 1. Connect the server to the RSC API
 
@@ -166,4 +185,4 @@ Don't edit these by hand; they're listed so you know what a backup contains.
 
 ## Development and test settings
 
-Tests and scripts read a `.env` file instead. See [Development: .env](development.md#env).
+Tests and scripts read their own variables from the same `.env` file. See [Development: .env](development.md#env).

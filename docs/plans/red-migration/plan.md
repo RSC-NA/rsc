@@ -12,12 +12,13 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 1. Database scaffold | Done. `rsc/db/`, baseline migration, importer. Design in [data-layer.md](data-layer.md) |
 | 2. Port Config to the database | Done. 2a ported the 58 settings keys, 2b the 31 state keys and deleted Red `Config`. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 2c. LLM cap reservation, importer guard, usage pruning | Done. `LlmUsage.reserve`, `--apply --force`, and `prune_llm_usage` in the retire-audit loop |
-| 3. Replace the Red runner | Not started |
+| 3a. Replace the Red runner | Done. `RSCBot`, `python -m rsc`, `BotSettings`, `RSCTree`, logging, the codemod, the command allowlist and `/dev sync`. Red is removed and `scripts/red_remaining.py --gate` exits 0 |
+| 3b. The bot-owned API service | Not started. Step 7 below |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |
 | 6. Cutover guide | Not started |
 
-The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red. The migration is done when `scripts/red_remaining.py --gate` exits 0.
+The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red in the code, and `--gate` has exited 0 since Phase 3a. The migration is done when production has been cut over with the guide from Phase 6.
 
 ## Decisions
 
@@ -69,6 +70,16 @@ Check: a test admits exactly the cap under concurrent questions. A second `--app
 8. Remove `red-discordbot`, `pip`, `trio`, the `info.json` files, the requirements exports and their hooks. Turn `uv audit` back on. Update the CI runtime job.
 
 Check: `scripts/red_remaining.py --gate` exits 0. A test sends with `AllowedMentions(users=True)` and asserts the merged payload has no `everyone` or `roles`. The dev bot starts under `python -m rsc` on the staging token and answers commands.
+
+Phase 3a did steps 1 to 6 and 8, and the first two checks pass. The staging run is still to do, because it needs a token and the operator. Step 7 is Phase 3b.
+
+What Phase 3a settled, for the phases after it:
+
+- The cog loads through the small extension `rsc/cog.py`. discord.py runs an extension's module again when it loads it, and running `rsc/core.py` twice registers every subcommand twice and fails. So `reload_extension` on the cog is not an option, and `/dev update` stays restart-based.
+- If the cog fails to load, the bot logs the error and stays up with only `/dev`, as Red did. Phase 4's boot counter must treat a start without the `RSC` cog as a failed start. `python -m rsc --check` is the preflight for it. It needs no network and no environment, and exits 1 with the reason.
+- A missing or invalid process setting exits with code 2. The systemd unit can list it in `RestartPreventExitStatus`, because a restart cannot fix it.
+- `alembic` reads `DATABASE_URL` from the environment only, not from `.env`. `/dev update` has to pass the bot's value to the subprocess.
+- `orjson`, `zstandard` and `brotli` came with Red and are gone. discord.py now uses the standard `json` module and zlib gateway compression, and aiohttp no longer accepts Brotli. Nothing a member sees changes. Adding `discord.py[speed]` would bring the faster paths back.
 
 ## Phase 4. Self-update from Discord
 

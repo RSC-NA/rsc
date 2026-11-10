@@ -24,7 +24,7 @@ It is off by default and is set up by the bot operator.
 
 ## Commands
 
-All are under `/rsc events`. The `/rsc` group has `default_permissions` of Manage Server; some subcommands also require the bot owner (Red's owner list).
+All are under `/rsc events`. The `/rsc` group has `default_permissions` of Manage Server; some subcommands also require the bot owner (`OWNER_IDS`).
 
 | Command | Who can run it | What it does |
 |---|---|---|

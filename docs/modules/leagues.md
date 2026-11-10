@@ -14,7 +14,7 @@ General league information commands: the list of RSC leagues, the current season
 | Command | Who can run it | What it does |
 |---|---|---|
 | `/leagues` | Anyone | Public list of RSC leagues and their game modes. |
-| `/leagueinfo` | Anyone | Not implemented. Replies with a "not implemented" message. |
+| `/leagueinfo` | Anyone | Not implemented. Replies with a "not implemented" message. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 | `/drafteligible tier [season] [limit]` | Anyone | Private list of draft eligible players in `tier`. `limit` is 1 to 100 (default 50). |
 | `/season` | Anyone | Public "The current season is S<number>". |
 | `/dates` | Anyone | Public embed with the dates text set by `/admin dates`, or "No league dates have been posted." |

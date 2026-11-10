@@ -1,6 +1,6 @@
 # RSC Bot
 
-RSCBot is a discored Cog written in Python that can be installed and used with the [Red Discord Bot](https://docs.discord.red/en/stable/index.html).
+RSCBot is a Discord bot written in Python on [discord.py](https://discordpy.readthedocs.io/). It keeps its settings in PostgreSQL and talks to the RSC website's API.
 
 This was designed for use within [RSC (Rocket Soccar Confederation)](https://www.rocketsoccarconfederation.com/), a Rocket League Amateur League that has leagues operating in NA, EU, and SSA.
 
@@ -15,24 +15,20 @@ The full documentation lives in [docs/](docs/README.md): development setup, arch
 
 ## Installation
 
-Follow the Red Discord Bot installation guide for [Windows](https://docs.discord.red/en/stable/install_windows.html) or [Linux/Mac](https://docs.discord.red/en/stable/install_linux_mac.html). You'll need to also [create a Discord bot account](https://discordpy.readthedocs.io/en/latest/discord.html) to get a token for use during the bot setup. After you have the bot setup, running, and invited to one of your Discord servers, you can begin installing and loading the cogs to the bot using the following commands in Discord (where `<p>` represents the prefix you selected your bot to use).
-
-The cog's Python dependencies are not installed by Red's Downloader. Production builds Red's virtual environment from this repo with `uv sync --locked --no-dev` (see [Deployment](docs/deployment.md)). Without uv, install them into the bot's virtual environment first, and again whenever `requirements.txt` changes:
+You need Python 3.11, [uv](https://docs.astral.sh/uv/), a PostgreSQL 17 database and a [Discord bot account](https://discordpy.readthedocs.io/en/latest/discord.html) with the Presence, Server Members and Message Content intents turned on.
 
 ```sh
-<bot venv>/bin/python -m pip install --no-deps -r requirements.txt
+git clone https://github.com/RSC-NA/rsc.git
+cd rsc
+uv sync --locked
+cp .env.example .env            # then set DISCORD_TOKEN, DATABASE_URL and OWNER_IDS
+uv run alembic upgrade head     # create the database schema (needs DATABASE_URL exported in the shell)
+uv run python -m rsc --sync     # register the slash commands once, and run the bot
 ```
 
-`--no-deps` is required. The file already pins every package, and it overrides some of Red's exact pins that pip would otherwise refuse. See [Deployment](docs/deployment.md).
+Start it with `uv run python -m rsc` from then on. [Development](docs/development.md) has the full walk-through and [Configuration](docs/configuration.md) lists every setting.
 
-Then install the cog itself:
-
-```
-<p>load downloader
-<p>repo add RSCBot https://github.com/RSC-NA/rsc.git [branch]
-<p>cog install RSCBot rsc
-<p>load rsc
-```
+The production bot still runs on Red-DiscordBot until the cutover described in [docs/plans/red-migration/](docs/plans/red-migration/plan.md), and [Deployment](docs/deployment.md) still describes that setup.
 
 ## Configuration
 

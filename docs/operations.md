@@ -4,41 +4,46 @@ Running the bot day to day: where to look when something breaks, and how to fix 
 
 ## Logs
 
-Red writes rotating logs to its data directory, under the instance's core data:
+The bot writes every record to stdout and to rotating files in `LOG_DIR` (default `logs/` in the folder the bot starts in):
 
 ```
-~/.local/share/Red-DiscordBot/data/<instance>/core/logs/
-    latest.log       current run
-    previous.log     the run before
-    red-part*.log    rotated parts
+logs/
+    rsc.log            current log
+    rsc.log.1 … .10    older parts, newest first. Each part is up to 5 MB
+    llm-debug.log      everything the rules assistant logs, DEBUG included
+    llm-debug.log.1 … .5   older parts. Each part is up to 10 MB
 ```
 
-Every cog line comes from a logger named `red.rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep red.rsc.transactions` narrows things quickly.
+`rsc.log` keeps up to 55 MB, several times what the Red deployment kept (1 MB in each of 9 parts, about a month). Both files are created readable only by the user the bot runs as, because they hold member messages. A restart does not start a new file.
 
-Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `red.rsc` and `ballchasing`, and resets on restart. Starting Red with `--debug` sets DEBUG from the start.
+Every line from the bot comes from a logger named `rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep rsc.transactions` narrows things quickly. Under Red these loggers were named `red.rsc.<module>`, so saved searches need the prefix dropped.
 
-At **DEBUG**, the [LLM assistant](modules/llm.md) logs each full OpenAI request, including the user's question, tool call arguments and tool results. That's the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `red.rsc.llm.usage`), but it means DEBUG logs contain member messages: treat them as sensitive and don't leave DEBUG on longer than needed.
+`LOG_LEVEL` sets the level at startup (default `INFO`). Change it at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors.
+
+The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, whatever the level elsewhere. That file has each full OpenAI request, including the member's question, tool call arguments and tool results. It is the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `rsc.llm.usage`). Those DEBUG records never reach stdout, `rsc.log` or Sentry, so the file is the one place that holds them. Treat it as sensitive and keep it on the host.
 
 ## Health checks
 
 | Check | How |
 |---|---|
-| Is the cog loaded? | `[p]cogs`, or run `/whatami` |
+| Is the cog loaded? | Run `/whatami`. If the cog failed to load, the log has `The RSC cog failed to load` and only `/dev` answers |
 | Is a guild configured? | `/rsc settings` in that guild: API key, URL, league, ModMail bot, time zone |
 | Did startup finish? | Log line `Finished preparing caches.` after each load or reconnect |
 | Did a guild fail setup? | Log lines `Setup Error`, `Unhandled error preparing guild`, or `has no league configured`, prefixed with the guild name |
-| Is the webhook server up? | `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update` on the host should print `501` |
+| Is the webhook server up? | `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update` on the host should print `501`. Use `WEB_HOST` and `WEB_PORT` if they are set |
 | Is the events feed flowing? | See the [events](modules/events.md) page for its status command |
 
 ## Common problems
 
 ### Slash commands are missing or out of date
 
-The commands weren't synced after a change. Run `[p]slash sync`. If a whole group is missing, check it's enabled with `[p]slash list` and `[p]slash enablecog RSC`. Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
+The commands weren't synced after a change. Run `/dev sync` (bot owner only), which replies with the commands Discord now lists. If `/dev` itself is missing, start the bot once with `python -m rsc --sync`. A command that still doesn't appear may be one the bot keeps out of Discord on purpose, listed in `UNPUBLISHED_COMMANDS` in [rsc/tree.py](../rsc/tree.py). Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
+
+A member who runs a command Discord still lists but the bot no longer has is told "Command not found." Sync to clear it.
 
 ### Every command in one server says the API isn't configured
 
-That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately; the league caches fill on the next reload.
+That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately; the league caches fill on the next restart or reconnect.
 
 ### Startup logs `401` / `403` from the RSC API
 
@@ -46,7 +51,7 @@ The guild's API key is wrong, expired or lacks permission for that league. Get a
 
 ### Startup logs `502` / `504` / timeouts
 
-The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, `[p]reload rsc` rebuilds them. API calls themselves retry server errors a few times before failing.
+The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, restart the bot to rebuild them. API calls themselves retry server errors a few times before failing.
 
 ### A transaction says "Missing Roles"
 
@@ -54,7 +59,7 @@ The move needs a role that doesn't exist in this server, such as `Subbed Out` or
 
 ### `Unable to bind web app to localhost:8008`
 
-Something else holds the port, most often a previous bot process that didn't exit. The bot keeps running without the Combines and Dev League webhooks. Find the process with `ss -ltnp 'sport = :8008'`, stop it, then `[p]reload rsc`.
+Something else holds the port, most often a previous bot process that didn't exit. The bot keeps running without the Combines and Dev League webhooks. Find the process with `ss -ltnp 'sport = :8008'`, stop it, then restart the bot.
 
 ### Combines or Dev League lobby channels didn't appear
 
@@ -72,9 +77,9 @@ All DMs go through one queue at about one every 1.5 seconds, so a large mass DM 
 
 Persistent buttons (Intent to Play, activity check, PermFA poll, player card) keep working across restarts. Ordinary buttons time out with their view; ask the member to run the command again.
 
-### A reload lost a DM batch
+### A restart lost a DM batch
 
-Expected: unloading discards the queue rather than draining it, so a reload doesn't stall for minutes. Avoid reloading during a large DM batch, or re-run the command that sent it.
+Expected. Shutdown discards the queue rather than draining it, so stopping the bot doesn't stall for minutes. Avoid restarting during a large DM batch, or re-run the command that sent it.
 
 ## Routine tasks
 
@@ -89,5 +94,4 @@ Expected: unloading discards the queue rather than draining it, so a reload does
 
 ## Getting the bot's attention in an emergency
 
-- `[p]unload rsc` stops every RSC feature at once (loops, webhooks, DMs) while leaving Red online.
-- `[p]shutdown` stops the bot entirely. If it runs under a supervisor configured to restart it, stop the service instead.
+- Stop the service. SIGTERM closes the bot cleanly. The task loops, the webhook listener and the DM queue stop, and then the database pool closes. There is no command that unloads the features and leaves the bot online.

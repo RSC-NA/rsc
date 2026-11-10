@@ -4,8 +4,8 @@ How to get a working copy running, how to test it, and the conventions the codeb
 
 ## Prerequisites
 
-- Python 3.11, the newest version Red-DiscordBot 3.5.24 supports (`Requires-Python <3.12`). [.python-version](../.python-version) pins `3.11.15`, which uv downloads if it isn't installed, so development, CI and production run the same interpreter. `pyproject.toml` allows `>=3.11,<3.12`.
-- [uv](https://docs.astral.sh/uv/). Every command below goes through it. Production installs with plain pip instead, see [Deployment](deployment.md).
+- Python 3.11. [.python-version](../.python-version) pins `3.11.15`, which uv downloads if it isn't installed, so development, CI and production run the same interpreter. `pyproject.toml` allows `>=3.11,<3.12`.
+- [uv](https://docs.astral.sh/uv/). Every command below goes through it, and production builds its environment with it too.
 - A Discord application and bot token for a **test** bot, plus a test server you control. Never develop against the production bot.
 - An RSC API key for the staging API (`https://staging-api.rscna.com/api/v1`), if you want the bot to do anything league-related.
 
@@ -15,7 +15,7 @@ How to get a working copy running, how to test it, and the conventions the codeb
 git clone git@github.com:RSC-NA/rsc.git
 cd rsc
 uv sync                    # creates .venv with runtime + dev dependencies
-uv run pre-commit install  # ruff, ty, codespell, and uv lock/export hooks
+uv run pre-commit install  # ruff, ty, codespell, and the uv lock, audit and sync hooks
 ```
 
 `uv sync --group scripts` adds the extra packages the one-off utilities in [scripts/](../scripts/) need (OpenCV, matplotlib, and so on). The bot doesn't need them.
@@ -28,11 +28,9 @@ Three dependencies come from git rather than PyPI (see `[tool.uv.sources]` in [p
 | `python-ballchasing` | [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing) | ballchasing.com API client |
 | `replay-parser` | [xentrick/python-replay-parser](https://github.com/xentrick/python-replay-parser) | Reading Rocket League `.replay` headers |
 
-`[tool.ty.environment] extra-paths` points at local checkouts of `python-replay-parser` and `rsc-api-client` next to this repo, so `ty` can see their source. If you don't have them checked out there, `ty` still runs against the installed packages; adjust the paths if your layout differs.
-
 ## Run a development bot
 
-The bot is a [Red-DiscordBot](https://docs.discord.red/en/stable/) cog, so you run Red and load the cog into it. The cog keeps its settings in PostgreSQL and will not load unless Red's environment has `DATABASE_URL`.
+The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program started with `python -m rsc`. It reads its process settings from the environment or from a git-ignored `.env` file in the folder you start it from, and keeps everything else in PostgreSQL.
 
 1. Start PostgreSQL from [compose.yaml](../compose.yaml) and create the schema:
 
@@ -42,45 +40,35 @@ The bot is a [Red-DiscordBot](https://docs.discord.red/en/stable/) cog, so you r
    uv run alembic upgrade head
    ```
 
-   To start from your existing Red settings, import them with [scripts/import_red_settings.py](../scripts/import_red_settings.py), see [Scripts](scripts.md).
+   To start from settings a Red instance stored, import them with [scripts/import_red_settings.py](../scripts/import_red_settings.py), see [Scripts](scripts.md).
 
-2. Create a Red instance once. The name `rsc` matches the VS Code launch config:
+2. Copy [.env.example](../.env.example) to `.env` and fill in the three required values: `DISCORD_TOKEN` for your **test** bot, `DATABASE_URL`, and `OWNER_IDS` with your own Discord user ID. [Configuration: process settings](configuration.md#process-settings) lists every variable. The bot stops at startup with one line naming any that is missing.
 
-   ```sh
-   uv run redbot-setup
-   ```
+3. In the Discord developer portal, turn on the three privileged gateway intents for the test application: Presence, Server Members and Message Content.
 
-3. Start it from the shell that has `DATABASE_URL` set:
+4. Register the slash commands once, and leave the bot running:
 
    ```sh
-   uv run redbot rsc --dev --debug
+   uv run python -m rsc --sync
    ```
 
-   Or use the **Python: RedBot** configuration in [.vscode/launch.json](../.vscode/launch.json), which runs the same thing under the debugger. Add `DATABASE_URL` to its `env`.
+   On later starts leave `--sync` off. The bot never registers commands on a normal start. After you change a command's name, options, choices or description, run `/dev sync` in Discord (bot owner only) or start once more with `--sync`.
 
-4. In Discord, point Red at your working copy and load the cog. The path is the repo root, because the cog package is the `rsc/` folder inside it:
+5. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which is whoever `OWNER_IDS` names.
 
-   ```
-   [p]addpath /path/to/rsc
-   [p]load rsc
-   ```
+To debug in VS Code, launch the module `rsc` with the repo root as the working folder. Only one process may use a bot token at a time, so stop one copy before you start another. Two copies answer every command twice.
 
-5. Enable and sync the slash commands. Red keeps cog app commands disabled until you enable them:
+After editing code, restart the bot. Ctrl+C or SIGTERM closes it cleanly. The cog's `cog_unload()` stops the task loops, the DM queue and the web listener, and then the database pool closes. See [Architecture: lifecycle](architecture.md#lifecycle).
 
-   ```
-   [p]slash enablecog RSC
-   [p]slash sync
-   ```
+`uv run python -m rsc --check` loads every command without logging in to Discord or connecting to the database, and exits non-zero with the reason if something is wrong. CI runs it against an environment that has only the runtime dependencies. Run it after changing imports, dependencies or the command lists.
 
-   Re-sync whenever a command's name, options, choices or description change. Code changes inside a command body need only a reload.
+### Adding or removing a slash command
 
-6. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which on a dev instance is you.
-
-After editing code, `[p]reload rsc` picks it up. A reload runs `cog_unload()` then `cog_load()`, which cancels and restarts every task loop and re-registers the persistent buttons. See [Architecture: lifecycle](architecture.md#lifecycle).
+[rsc/tree.py](../rsc/tree.py) holds two sets of top-level command names. `SYNCED_COMMANDS` is what Discord is told about. `UNPUBLISHED_COMMANDS` is defined in code but kept out of Discord, so those commands are neither listed nor runnable. A new top-level command has to go in one of them, and `tests/test_command_sync.py` fails with instructions until it does. Subcommands of an existing group need nothing.
 
 ### Testing the website webhooks locally
 
-Combines and Dev League lobbies are driven by the website posting to the bot's web server on `localhost:8008`. Two scripts fake those posts with the sample payloads in [data/combines/](../data/combines/) and [data/devleague/](../data/devleague/):
+Combines and Dev League lobbies are driven by the website posting to the bot's web server, on `localhost:8008` unless `WEB_HOST` or `WEB_PORT` say otherwise. Two scripts fake those posts with the sample payloads in [data/combines/](../data/combines/) and [data/devleague/](../data/devleague/):
 
 ```sh
 uv run --group scripts scripts/combines_lobby.py start <guild_id>
@@ -101,6 +89,7 @@ uv run pytest -m integration      # live calls to the staging API
 
 - Unit tests mock Discord and the API. They need no network and have a 10 second per-test timeout.
 - Database tests (`tests/test_db_*.py`, `tests/test_migrations.py`) run against a real PostgreSQL. Each pytest worker starts a throwaway cluster with the local `initdb` and `pg_ctl`, or uses the server in `TEST_DATABASE_URL` when it is set, as CI does. Without either they are skipped. Each test gets its own database, cloned from one at `alembic upgrade head`. They have a 30 second timeout because the migrations run in a subprocess.
+- The bot tests (`tests/test_bot.py`, `tests/test_entrypoint.py`) build the real `RSCBot` with no Discord connection. [tests/discord_wire.py](../tests/discord_wire.py) feeds it raw interaction payloads and records the HTTP requests it would have sent.
 - Integration tests (the `tests/test_*_api.py` files and a few others marked `integration`) call the real staging API. They read credentials from `.env` and are excluded unless you pass `-m integration`. If staging is down or answers 5xx they are reported as skipped, not failed.
 - To test against an API change that isn't on staging yet, run the website locally and point the tests at it:
 
@@ -110,17 +99,18 @@ uv run pytest -m integration      # live calls to the staging API
 
 ### `.env`
 
-`.env` is git-ignored. Tests and most scripts load it with `python-dotenv`.
+`.env` is git-ignored. The bot reads its process settings from it, and tests and most scripts load it with `python-dotenv`.
 
 | Variable | Used by |
 |---|---|
+| `DISCORD_TOKEN`, `DATABASE_URL`, `OWNER_IDS` and the optional process settings | The bot. See [Configuration: process settings](configuration.md#process-settings) |
 | `RSC_API_KEY` | Integration tests, scripts |
 | `RSC_API_URL` | Integration tests, scripts |
 | `RSC_TEST_API_URL` | Optional. Overrides the staging URL for integration tests |
 | `OPENAI_API_KEY`, `OPENAI_API_ORG` | LLM tests that call OpenAI |
 | `BALLCHASING_KEY` | ballchasing scripts |
 
-The running bot doesn't read `.env`. In Discord, its credentials live in Red's per-guild config, set with commands.
+The bot reads only its process settings from `.env`. Each server's API and service credentials live in the database, set with commands in Discord.
 
 ## Checks
 
@@ -133,9 +123,9 @@ uv run ty check            # the type checker; mypy config in pyproject is legac
 uv run pre-commit run --all-files
 ```
 
-The uv hooks also keep `uv.lock` in sync with `pyproject.toml` and regenerate [requirements.txt](../requirements.txt) and [requirements-dev.txt](../requirements-dev.txt) from the lock. Commit those files whenever dependencies change. Production builds its venv from `uv.lock`; `requirements.txt` is for hosts that install with pip.
+The uv hooks keep `uv.lock` in sync with `pyproject.toml` and run `uv audit`, which fails the commit when a locked package has a known vulnerability. Production builds its environment from `uv.lock`.
 
-`uv audit` is not a hook, so run it by hand. Red pins aiohttp, brotli, idna, markdown, orjson and pygments with `==` at versions with known advisories. The `[tool.uv] override-dependencies` table in `pyproject.toml` raises them past those pins. When an advisory names another package Red pins, add it there. If uv then reports a conflict with one of Red's other pins, override that package to the version the error asks for. Delete the table when the bot moves off Red.
+Every package that `rsc/` imports has to be listed in `[project] dependencies`, even when another dependency would bring it in. `tests/test_dependencies.py` checks that.
 
 ## Conventions
 

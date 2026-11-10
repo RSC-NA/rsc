@@ -8,4 +8,4 @@ Member related commands
 - `/intenttoplay` - Declare your intent to play for the next RSC season
 - `/playerinfo` - Display league information about a player
 - `/playerstats` - Display RSC stats for a player **(Not Implemented)**
-- `/staff` - Display RSC Committees and Staff **(Not Implemented)**
+- `/staff` - Display RSC Committees and Staff **(Not Implemented, not registered with Discord)**

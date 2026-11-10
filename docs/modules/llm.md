@@ -222,11 +222,11 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 
 ### What gets logged
 
-- `red.rsc.llm.usage` (INFO): one line per question, `llm.usage guild=... user=... surface=mention|slash iters=... calls=... tools=... in=... cached=... out=... reasoning=... model=... elapsed=...`. It is written even when the run fails.
-- `red.rsc.llm` (DEBUG): `Original Question: ...` and `Question sent to the agent: ...` for mentions. Declined mentions are logged with their reason.
-- `red.rsc.llm.agent` (WARNING/INFO): tool API errors, timeouts and bad arguments; token-ceiling and iteration-cap cutoffs; OpenAI errors and rate-limit retries.
-- `red.rsc.llm.agent.safety` (WARNING): leaked tool-call text that was stripped.
-- With Red at DEBUG level, the live logs also carry the OpenAI client library's request logging. That includes the full request payload: the user block, tool-call `arguments` and each `function_call_output`. Grep for `Original Question`, `'arguments':` and `red.rsc.llm.usage` when working out why an answer was wrong.
+- `rsc.llm.usage` (INFO): one line per question, `llm.usage guild=... user=... surface=mention|slash iters=... calls=... tools=... in=... cached=... out=... reasoning=... model=... elapsed=...`. It is written even when the run fails.
+- `rsc.llm` (DEBUG): `Original Question: ...` and `Question sent to the agent: ...` for mentions. Declined mentions are logged with their reason.
+- `rsc.llm.agent` (WARNING/INFO): tool API errors, timeouts and bad arguments; token-ceiling and iteration-cap cutoffs; OpenAI errors and rate-limit retries.
+- `rsc.llm.agent.safety` (WARNING): leaked tool-call text that was stripped.
+- Everything above also goes to `llm-debug.log` in the log folder, together with the DEBUG records and the OpenAI client library's request logging. That includes the full request payload: the user block, tool-call `arguments` and each `function_call_output`. Those DEBUG records are written to that file only, never to stdout, `rsc.log` or Sentry. Grep it for `Original Question`, `'arguments':` and `rsc.llm.usage` when working out why an answer was wrong. See [Operations: logs](../operations.md#logs).
 
 ## Gotchas
 

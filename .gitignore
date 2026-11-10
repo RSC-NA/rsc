@@ -1,4 +1,6 @@
 .env
+# The bot's log files (LOG_DIR defaults to logs)
+logs/
 .pytest_cache/
 htmlcov/
 .mypy_cache/

@@ -51,4 +51,4 @@ None.
 - A member without permission who runs `peaks` or `gamesplayed` gets no reply at all; Discord shows "The application did not respond".
 - If the API call fails, the command posts the error and then errors out itself, so a second failure appears in the bot log.
 - `gamesplayed` with no pulls for the season sends empty columns, which Discord may reject.
-- The module logs under `red.rsc.transactions`, not `red.rsc.numbers`.
+- The module logs under `rsc.transactions`, not `rsc.numbers`.
