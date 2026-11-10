@@ -89,15 +89,21 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 - The API wrapper methods stay on the cog's mixins until after cutover. Phase 3 adds one API service owned by the bot (per-guild client, league id, error translation), so nothing ties the wrappers to the cog afterwards. Credentials come from the in-memory settings cache, so no API call queries the database.
 - Production cold start is 16 to 17 s, measured from the backup's logs over three starts. `/dev update` ships restart-only first.
 
+## Answered by the operator on 2026-11-10
+
+- Docker is installed on the VPS and on the dev box. Postgres runs as the compose service on both.
+- The service that calls the webhooks on port 8008 runs on the same host as the bot, for now. The listener stays on `localhost` at cutover. `WEB_HOST` and `WEB_PORT` stay configurable, and a bot container must publish the port to the host's loopback only. Phase 5 checks whether the webhook endpoints authenticate their caller.
+
 ## Open questions for the operator
 
-- Is Docker installed on the VPS, for the Postgres compose service?
-- What calls the webhooks on port 8008 in production, and does it run on the same host?
 - Does the LLM listener need the privileged `message_content` intent? It only reads messages that mention the bot. Keep the intent, and test on the staging bot.
 
 ## Operations notes for the cutover guide
 
 - PostgreSQL becomes a hard dependency. With the database down, settings reads keep working from memory, but lobbies cannot be posted, polls cannot record answers, and check-ins fail. The systemd unit has to start after the database, and the guide has to say how to check it before a match night.
+- The LLM loggers always write DEBUG records, full questions and API payloads included, to `llm-debug.log` (10 MB x 6 files, mode 0600). Under Red, production wrote them only when started with `--debug`. The operator has been told and can ask for a switch.
+- Red's `info.json` held the end-user data statement, and it was inaccurate. It is deleted. Phase 6 writes a correct one into the docs (validation.md, "Per-user data").
+- `/dev` is hidden from members without Administrator. The owner needs Administrator in a server, or a command permission override there, to see it.
 - Production logs show Ballchasing rejecting the saved API key for one guild at every startup. That is a production config issue, not a migration one.
 
 ## Data and evidence
