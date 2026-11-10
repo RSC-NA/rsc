@@ -152,7 +152,7 @@ class TierMixIn(RSCMixIn):
     # API
 
     async def tier_by_id(self, guild: discord.Guild, id: int) -> Tier:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             tier = await api.tiers_retrieve(id)
             return tier
@@ -164,9 +164,9 @@ class TierMixIn(RSCMixIn):
         # meant a renamed or deleted tier lingered in autocomplete until restart.
         full_refresh = name is None
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
-            tiers = await api.tiers_list(name=name, league=self._league[guild.id], _request_timeout=API_TIMEOUT)
+            tiers = await api.tiers_list(name=name, league=self.bot.api.league_id(guild.id), _request_timeout=API_TIMEOUT)
             tiers.sort(key=lambda t: t.position, reverse=True)
 
             # Populate cache
@@ -183,7 +183,7 @@ class TierMixIn(RSCMixIn):
 
     async def tier_standings(self, guild: discord.Guild, tier_id: int, season: int) -> list[TeamStandings]:
         """Fetch a list of tiers"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             standings: list[TeamStandings] = await api.tiers_standings_list(id=tier_id, season_number=season)
             standings.sort(key=lambda t: (t.rank, t.team))
@@ -191,11 +191,11 @@ class TierMixIn(RSCMixIn):
 
     async def tier_playoff_hunt(self, guild: discord.Guild, tier_id: int, season: int | None = None) -> TierPlayoffHunt:
         """The tier's playoff hunt: each playoff group's teams in standings order, with the cut line."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             return await api.tiers_playoffs_retrieve(
                 id=tier_id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 season_number=season,
                 _request_timeout=API_TIMEOUT,
             )
@@ -211,11 +211,11 @@ class TierMixIn(RSCMixIn):
         Each record carries server-computed ranks (`goals_rank`, `points_rank`,
         ...), so leaderboards need no client side sorting pass over the league.
         """
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             return await api.tiers_player_stats_list(
                 id=tier_id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 season_number=season,
                 _request_timeout=API_TIMEOUT,
             )
@@ -227,17 +227,17 @@ class TierMixIn(RSCMixIn):
         season: int | None = None,
     ) -> list[TeamSeasonStats]:
         """Season stats for every team in a tier, in a single request."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             return await api.tiers_team_stats_list(
                 id=tier_id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 season_number=season,
                 _request_timeout=API_TIMEOUT,
             )
 
     async def create_tier(self, guild: discord.Guild, name: str, color: int, position: int) -> Tier:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             try:
                 data = Tier(name=name, color=color, position=position)
@@ -248,6 +248,6 @@ class TierMixIn(RSCMixIn):
             return await api.tiers_create(data)
 
     async def delete_tier(self, guild: discord.Guild, id: int) -> None:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             return await api.tiers_destroy(id)

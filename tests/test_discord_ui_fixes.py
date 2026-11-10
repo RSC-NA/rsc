@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from rsc.bot import RSCBot
 
 from rsc.admin.views import ConfirmSyncView, CreateFranchiseView, DeleteFranchiseView
@@ -30,8 +31,7 @@ def _interaction(cog=None, *, configured=True):
     guild.name = "RSC 3v3"
 
     if cog is not None:
-        cog._api_conf = {GUILD_ID: MagicMock()} if configured else {}
-        cog._league = {GUILD_ID: 1} if configured else {}
+        cog.bot = api_bot(GUILD_ID, league=1) if configured else api_bot(GUILD_ID, url=None)
 
     client = MagicMock(spec=RSCBot)
     client.get_cog.return_value = cog

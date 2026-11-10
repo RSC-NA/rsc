@@ -290,9 +290,9 @@ class AdminIntentsMixIn(AdminMixIn):
         does. There is no point DMing players to declare intent once signups have
         closed, so a closed window aborts instead.
         """
-        # `next_signup_season` indexes `_api_conf`/`_league` directly, so an
-        # unconfigured guild raises KeyError rather than LeagueNotConfigured.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        # `next_signup_season` raises KeyError for an unconfigured guild, not
+        # LeagueNotConfigured.
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             await interaction.followup.send(
                 embed=YellowEmbed(
                     title="Not Configured",

@@ -11,6 +11,9 @@ import aiohttp
 import pytest
 import discord
 
+from pydantic import SecretStr
+
+from rsc.api import ApiService
 from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.exceptions import ServerError
@@ -167,47 +170,42 @@ def api_url():
     return STAGING_URL
 
 
-@pytest.fixture
-def api_conf(api_url, api_key, staging_reachable) -> Configuration:
-    """Return a basic API configuration dictionary."""
-    if not staging_reachable:
-        pytest.skip(f"Staging API is unreachable ({api_url})")
-    print()
-    return Configuration(host=api_url, api_key={"Api-Key": api_key}, api_key_prefix={"Api-Key": "Api-Key"})
-
-
 class MockBot(RSC):
-    def __init__(self, guild, api_conf, league_id: int = LEAGUE_ID):
+    def __init__(self, guild, api_url: str, api_key: str, league_id: int = LEAGUE_ID):
         # Skip the parent __init__ to avoid dependency issues
         self.bot = MagicMock()
 
-        # Set up mock configuration
+        # The API state is the guild's settings, read by the real service
         self.guild_id = guild.id
-        self._league = {guild.id: league_id}
-        self._api_conf = {}
-        self._api_conf[guild.id] = api_conf
+        self.store = MemoryStore(guild.id, GuildSettings(api_url=api_url, api_key=SecretStr(api_key), league=league_id))
+        self.bot.api = ApiService(self.store.settings)
 
         # Cache
         self._franchise_cache = {GUILD_ID: []}
         self._team_cache = {GUILD_ID: []}
         self._tier_cache = {GUILD_ID: []}
 
-        self.store = MemoryStore(guild.id, GuildSettings(api_url=self._api_conf[self.guild_id].host))
+
+@pytest.fixture
+def rsc_bot(mock_guild, api_url, api_key, staging_reachable) -> RSC:
+    if not staging_reachable:
+        pytest.skip(f"Staging API is unreachable ({api_url})")
+    print()
+    return MockBot(mock_guild, api_url, api_key)
 
 
 @pytest.fixture
-def rsc_bot(mock_guild, api_conf) -> RSC:
-    return MockBot(mock_guild, api_conf)
+def rsc_bot_no_key(mock_guild, staging_reachable, monkeypatch) -> RSC:
+    """A bot whose requests carry no API key.
 
-
-@pytest.fixture
-def rsc_bot_no_key(mock_guild, staging_reachable) -> RSC:
-    """Testable version of MemberMixIn with minimal dependencies."""
+    No settings give a guild that, because a guild without a key has no API at all. So the
+    key is dropped where the service configures its client.
+    """
     if not staging_reachable:
         pytest.skip(f"Staging API is unreachable ({STAGING_URL})")
-    api_conf_no_key = Configuration(host=STAGING_URL)  # Create a copy without the API key
+    monkeypatch.setattr("rsc.api.Configuration", lambda *, host, **_: Configuration(host=host))
 
-    return MockBot(mock_guild, api_conf_no_key)
+    return MockBot(mock_guild, STAGING_URL, "never sent")
 
 
 @pytest.fixture
@@ -215,9 +213,8 @@ def rsc_bot_invalid_key(mock_guild, staging_reachable) -> RSC:
     """Testable version of MemberMixIn with minimal dependencies."""
     if not staging_reachable:
         pytest.skip(f"Staging API is unreachable ({STAGING_URL})")
-    api_conf_invalid_key = Configuration(host=STAGING_URL, api_key={"Api-Key": "invalid_key"}, api_key_prefix={"Api-Key": "Api-Key"})
 
-    return MockBot(mock_guild, api_conf_invalid_key)
+    return MockBot(mock_guild, STAGING_URL, "invalid_key")
 
 
 @pytest.fixture(scope="function")

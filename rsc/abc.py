@@ -1,7 +1,6 @@
 import logging
 from abc import ABC, ABCMeta, abstractmethod
-from collections.abc import AsyncGenerator, AsyncIterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Sequence
 from datetime import datetime
 from os import PathLike
 from typing import TYPE_CHECKING
@@ -12,8 +11,6 @@ import discord
 from aiohttp.web_runner import AppRunner, TCPSite
 from discord.ext.commands import CogMeta as DPYCogMeta
 from rsc.bot import RSCBot
-from rscapi import ApiClient, Configuration as ApiConfig
-from rscapi.exceptions import ApiException
 from rscapi.models.activity_check import ActivityCheck
 from rscapi.models.deleted import Deleted
 from rscapi.models.elevated_role import ElevatedRole
@@ -63,7 +60,6 @@ from rsc.enums import (
     TransactionType,
 )
 from rsc.pagination import API_MAX_PAGE_SIZE
-from rsc.exceptions import ApiError
 
 if TYPE_CHECKING:
     from rsc.combines.models import CombinesLobby
@@ -82,12 +78,6 @@ class RSCMixIn(ABC):
 
     bot: RSCBot
     store: Store
-
-    _league: dict[int, int]
-    _api_conf: dict[int, ApiConfig]
-    # Long lived API clients. One session per guild, reused for the process
-    # lifetime so calls do not pay a TLS handshake each time.
-    _api_clients: dict[int, ApiClient]
 
     _franchise_cache: dict[int, list[str]]
     _web_runner: AppRunner | None
@@ -109,45 +99,6 @@ class RSCMixIn(ABC):
     _live_emoji: discord.Emoji | None
 
     # Core
-
-    @asynccontextmanager
-    async def api_client(self, guild: discord.Guild) -> AsyncGenerator[ApiClient]:
-        """Yield the guild's long lived API client.
-
-        Deliberately does NOT close the client on exit. `ApiClient` owns an
-        `aiohttp.ClientSession` created on first request and closed by
-        `ApiClient.close()`, so the previous `async with ApiClient(...)` pattern
-        paid a fresh TCP + TLS handshake on every single call. The session is
-        safe for concurrent use and is torn down by `close_api_clients()`.
-
-        Every `ApiException` raised inside the block leaves it as an `ApiError`,
-        so this is the one place the API's error responses are parsed.
-        """
-        # Lazily initialized: a mixin used standalone has not run RSC.__init__.
-        cache = getattr(self, "_api_clients", None)
-        if cache is None:
-            cache = self._api_clients = {}
-
-        client = cache.get(guild.id)
-        if client is None:
-            client = ApiClient(self._api_conf[guild.id])
-            cache[guild.id] = client
-        try:
-            yield client
-        except ApiException as exc:
-            raise ApiError.from_exception(exc) from exc
-
-    async def close_api_clients(self):
-        """Close every long lived API client and drop them from the cache."""
-        cache = getattr(self, "_api_clients", None)
-        if cache is None:
-            return
-        for guild_id, client in list(cache.items()):
-            del cache[guild_id]
-            try:
-                await client.close()
-            except Exception as exc:
-                logger.warning(f"Error closing API client for guild {guild_id}: {exc}")
 
     @abstractmethod
     async def timezone(self, guild: discord.Guild) -> ZoneInfo: ...

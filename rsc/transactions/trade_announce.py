@@ -479,7 +479,7 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
     # events before dispatch, so this should be unreachable from the poller -
     # but this function is a public entry point and the cost of being wrong is
     # announcing a foreign league's trade into this guild's transaction channel.
-    league = cog._league.get(guild.id)
+    league = cog.bot.api.find_league_id(guild.id)
     if league is not None and event.league is not None and event.league != league:
         log.debug("Ignoring trade event %d from league %s", event.id, event.league, guild=guild)
         return

@@ -253,7 +253,7 @@ class TestClientLifetime:
 class TestUnconfiguredGuild:
     @pytest.mark.parametrize("missing", [{"url": None}, {"key": None}])
     async def test_asking_for_a_client_raises_a_key_error_and_builds_nothing(self, built, missing):
-        """What `self._api_conf[guild.id]` raised. It is not an RscException, so no handler shows it as an API error."""
+        """What the cog's dictionary of configurations raised. It is not an RscException, so no handler shows it as an API error."""
         service = _service(**missing)
 
         with pytest.raises(KeyError) as caught:

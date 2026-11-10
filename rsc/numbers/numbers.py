@@ -247,7 +247,7 @@ class NumberMixIn(RSCMixIn):
         psyonix_season: int | None = None,
     ) -> list[PlayerMMR]:
         """Get list of trackers ready to be updated"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = NumbersApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedPlayerMMRList:

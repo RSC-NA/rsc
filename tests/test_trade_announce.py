@@ -29,7 +29,7 @@ from rsc.transactions.trade_announce import (
     process_trade_event,
 )
 
-from tests.memory_store import MemoryStore
+from tests.memory_store import MemoryStore, api_bot
 
 GUILD_ID = 1
 LEAGUE_ID = 7
@@ -584,7 +584,7 @@ class TestPickOnlyTrade:
 def make_cog(store: Store | None = None, *, channel: MagicMock | None = None) -> MagicMock:
     cog = MagicMock()
     cog.store = store or MemoryStore(GUILD_ID)
-    cog._league = {GUILD_ID: LEAGUE_ID}
+    cog.bot = api_bot(GUILD_ID, url=None, league=LEAGUE_ID)
     cog._trans_channel = AsyncMock(return_value=channel)
     cog.tiers = AsyncMock(return_value=[])
     cog.teams = AsyncMock(return_value=[])

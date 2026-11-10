@@ -2,7 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
-from tests.memory_store import MemoryStore
+from tests.memory_store import MemoryStore, api_bot
 from tests.utils import api_exception
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_gm import FranchiseGM
@@ -98,11 +98,10 @@ class TestFranchiseGmByName:
     async def test_returns_gm(self, mock_guild):
         f = _make_franchise_list(name="Eagles", gm_discord_id=123, gm_name="TestGM")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -114,11 +113,10 @@ class TestFranchiseGmByName:
 
     async def test_returns_none_when_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -132,11 +130,10 @@ class TestFranchiseGmByName:
         f1 = _make_franchise_list(id=1, name="Eagles")
         f2 = _make_franchise_list(id=2, name="Eagles2")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -148,11 +145,10 @@ class TestFranchiseGmByName:
         f = _make_franchise_list(name="Eagles")
         f.gm = None
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -167,11 +163,10 @@ class TestFetchFranchise:
     async def test_returns_franchise(self, mock_guild):
         f = _make_franchise_list(name="Eagles")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -183,11 +178,10 @@ class TestFetchFranchise:
 
     async def test_returns_none_when_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -201,11 +195,10 @@ class TestFetchFranchise:
         f1 = _make_franchise_list(id=1, name="Eagles")
         f2 = _make_franchise_list(id=2, name="Eagles2")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -218,11 +211,10 @@ class TestFranchiseNameToId:
     async def test_returns_id(self, mock_guild):
         f = _make_franchise_list(id=42, name="Eagles")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -234,11 +226,10 @@ class TestFranchiseNameToId:
 
     async def test_returns_zero_when_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -251,11 +242,10 @@ class TestFranchiseNameToId:
     async def test_raises_when_no_id(self, mock_guild):
         f = _make_franchise_list(id=None, name="Eagles")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -268,11 +258,10 @@ class TestDeleteFranchiseByName:
     async def test_raises_because_the_api_cannot_delete(self, mock_guild):
         f = _make_franchise_list(id=10, name="Eagles")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -282,11 +271,10 @@ class TestDeleteFranchiseByName:
 
     async def test_raises_when_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -298,11 +286,10 @@ class TestDeleteFranchiseByName:
         f1 = _make_franchise_list(id=1, name="Eagles")
         f2 = _make_franchise_list(id=2, name="Eagles2")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -313,11 +300,10 @@ class TestDeleteFranchiseByName:
     async def test_raises_when_no_id(self, mock_guild):
         f = _make_franchise_list(id=None, name="Eagles")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -350,11 +336,10 @@ class TestFranchisesApi:
         f1 = _make_franchise_list(id=1, name="Zebras")
         f2 = _make_franchise_list(id=2, name="Alphas")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -369,11 +354,10 @@ class TestFranchisesApi:
         f1 = _make_franchise_list(id=1, name="Eagles")
         f2 = _make_franchise_list(id=2, name="Tigers")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -386,14 +370,13 @@ class TestFranchisesApi:
 
     async def test_updates_cache_with_new_entries(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={mock_guild.id: ["Eagles"]},
         )
         f1 = _make_franchise_list(id=1, name="Eagles")
         f2 = _make_franchise_list(id=2, name="Tigers")
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f1, f2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -407,11 +390,10 @@ class TestFranchisesApi:
         f = MagicMock(spec=FranchiseList)
         f.name = None
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = [f]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -421,11 +403,10 @@ class TestFranchisesApi:
 
     async def test_returns_empty_list(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -437,11 +418,10 @@ class TestFranchisesApi:
 
     async def test_passes_filters(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _franchise_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -466,9 +446,9 @@ class TestFranchiseByIdApi:
         f = MagicMock(spec=Franchise)
         f.id = 5
         f.name = "Eagles"
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_retrieve.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -483,9 +463,9 @@ class TestFranchiseByIdApi:
 class TestUploadFranchiseLogoApi:
     async def test_uploads_logo(self, mock_guild):
         f = MagicMock(spec=Franchise)
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_upload_logo_update.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -496,9 +476,9 @@ class TestUploadFranchiseLogoApi:
         assert result is f
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_upload_logo_update.side_effect = api_exception(400, "Bad Request")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -509,11 +489,11 @@ class TestUploadFranchiseLogoApi:
 
 class TestCreateFranchiseApi:
     async def test_unfilled_cache_does_not_fail_after_the_franchise_is_created(self, mock_guild, mock_member):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1}, _franchise_cache={})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1), _franchise_cache={})
         created = MagicMock(spec=Franchise)
         created.name = "Hex Systems"
 
-        with patch("rsc.franchises.franchises.FranchisesApi") as mock_api_cls, patch("rsc.abc.ApiClient"):
+        with patch("rsc.franchises.franchises.FranchisesApi") as mock_api_cls, patch("rsc.api.ApiClient"):
             mock_api_cls.return_value.franchises_create = AsyncMock(return_value=created)
             result = await mixin.create_franchise(mock_guild, name="Hex Systems", prefix="HX", gm=mock_member)
 
@@ -523,7 +503,7 @@ class TestCreateFranchiseApi:
 
 class TestDeleteFranchiseApi:
     async def test_raises_without_calling_the_api(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
         with (
             patch("rsc.franchises.franchises.FranchisesApi") as mock_api_cls,
@@ -538,9 +518,9 @@ class TestRebrandFranchiseApi:
     async def test_rebrands_franchise(self, mock_guild):
         f = MagicMock(spec=Franchise)
         rebrand = RebrandAFranchise(name="New Name", prefix="NN", teams=[])
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_rebrand_update.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -553,9 +533,9 @@ class TestRebrandFranchiseApi:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         rebrand = RebrandAFranchise(name="New Name", prefix="NN", teams=[])
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_rebrand_update.side_effect = api_exception(400, "Bad Request")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -568,11 +548,10 @@ class TestTransferFranchiseApi:
     async def test_transfers_franchise(self, mock_guild, mock_member):
         f = MagicMock(spec=Franchise)
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_transfer_franchise_update.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -584,11 +563,10 @@ class TestTransferFranchiseApi:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild, mock_member):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_transfer_franchise_update.side_effect = api_exception(403, "Forbidden")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -600,13 +578,13 @@ class TestTransferFranchiseApi:
 class TestFranchiseLogoApi:
     async def test_returns_full_logo_url(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
+            bot=api_bot(mock_guild.id),
             store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/api/v1/")),
         )
         logo_mock = MagicMock()
         logo_mock.logo = "/media/logos/eagles.png"
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_logo_retrieve.return_value = logo_mock
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -618,7 +596,7 @@ class TestFranchiseLogoApi:
 
     async def test_returns_none_when_no_host(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
+            bot=api_bot(mock_guild.id),
             store=MemoryStore(mock_guild.id),
         )
         result = await mixin.franchise_logo(mock_guild, 1)
@@ -626,13 +604,13 @@ class TestFranchiseLogoApi:
 
     async def test_returns_none_when_no_logo(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
+            bot=api_bot(mock_guild.id),
             store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
         logo_mock = MagicMock()
         logo_mock.logo = None
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_logo_retrieve.return_value = logo_mock
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -644,11 +622,11 @@ class TestFranchiseLogoApi:
 
     async def test_returns_none_on_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
+            bot=api_bot(mock_guild.id),
             store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_logo_retrieve.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -660,11 +638,11 @@ class TestFranchiseLogoApi:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
+            bot=api_bot(mock_guild.id),
             store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com/")),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_logo_retrieve.side_effect = api_exception(500, "Server Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -697,9 +675,9 @@ class TestAddAgmApi:
         f = MagicMock(spec=Franchise)
         executor = MagicMock(spec=discord.Member)
         executor.id = 222
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_add_agm_update.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -713,9 +691,9 @@ class TestAddAgmApi:
         assert kwargs["franchise_agm_request"].to_dict() == {"agm": mock_member.id, "executor": 222}
 
     async def test_accepts_raw_discord_ids(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -726,9 +704,9 @@ class TestAddAgmApi:
         assert (body.agm, body.executor) == (111, 222)
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild, mock_member):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_add_agm_update.side_effect = api_exception(403, "Forbidden")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -740,9 +718,9 @@ class TestAddAgmApi:
 class TestRemoveAgmApi:
     async def test_posts_discord_ids_for_both_members(self, mock_guild, mock_member):
         f = MagicMock(spec=Franchise)
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_remove_agm_update.return_value = f
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -758,9 +736,9 @@ class TestRemoveAgmApi:
     async def test_raises_rsc_exception_with_status_on_404(self, mock_guild, mock_member):
         """`/admin agm remove` keys "already gone" off the 404 status, so it has
         to survive the wrapper."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.franchises_remove_agm_update.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

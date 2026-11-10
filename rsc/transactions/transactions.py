@@ -92,7 +92,7 @@ SUB_LOOP_TIME = time(hour=17)
 # Auto retire on leave.
 #
 # `rscapi.rest.ALLOW_RETRY_METHODS` excludes POST, so the aiohttp retry layer
-# configured in `core.prepare_api` never replays a retire. This loop is the only
+# configured in `rsc.api` never replays a retire. This loop is the only
 # retry that exists for it.
 RETIRE_MAX_ATTEMPTS = 3
 RETIRE_BACKOFF = (2.0, 5.0)  # Seconds to sleep before attempt 2 and 3.
@@ -207,10 +207,9 @@ class TransactionMixIn(RSCMixIn):
             log.warning(f"{RETIRE_LOG_PREFIX} member {member.id} left unknown guild {event.guild_id}. No action taken.")
             return
 
-        # Listeners dispatch before `on_ready` finishes `_setup_guild`, and both
-        # dicts are indexed bare downstream. Without this the retire dies on a
-        # KeyError inside `api_client()`.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        # Without this the retire of a member who left an unconfigured guild dies
+        # on a KeyError inside the API wrappers.
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             log.error(
                 f"{RETIRE_LOG_PREFIX} guild is not prepared yet. Retirement skipped for {member.display_name} ({member.id}).",
                 guild=guild,
@@ -2804,11 +2803,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Sign player to a team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerTeamInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team=team,
                 executor=executor.id,
                 notes=notes,
@@ -2826,11 +2825,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Cut a player from their team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 executor=executor.id,
                 notes=notes,
                 admin_override=override,
@@ -2848,11 +2847,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Resign player to a team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerTeamInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team=team,
                 executor=executor.id,
                 notes=notes,
@@ -2863,7 +2862,7 @@ class TransactionMixIn(RSCMixIn):
 
     async def set_captain(self, guild: discord.Guild, id: int) -> LeaguePlayer:
         """Set a player as captain using their discord ID"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             return await api.league_players_set_captain_create(id)
 
@@ -2877,10 +2876,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Sub a player in for another player"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = SubInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player_in=player_in.id,
                 player_out=player_out.id,
                 executor=executor.id,
@@ -2897,9 +2896,9 @@ class TransactionMixIn(RSCMixIn):
         executor: discord.Member,
     ) -> LeaguePlayer:
         """Sub a player in for another player"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
-            data = PlayerInput(league=self._league[guild.id], player=player.id, executor=executor.id)
+            data = PlayerInput(league=self.bot.api.league_id(guild.id), player=player.id, executor=executor.id)
             log.debug(f"Expire Sub Data: {data}", guild=guild)
             return await api.transactions_expire_create(data)
 
@@ -2912,10 +2911,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Retire a player from the league"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 notes=notes,
@@ -2935,10 +2934,10 @@ class TransactionMixIn(RSCMixIn):
         remove: bool = False,
     ) -> TransactionResponse:
         """Move a player or AGM to inactive reserve"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = IRInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 notes=notes,
@@ -2961,7 +2960,7 @@ class TransactionMixIn(RSCMixIn):
     ) -> list[TransactionResponse]:
         """Fetch transaction history based on specified criteria"""
         check_page_limit(limit, caller="transaction_history()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             player_id = player.id if player else None
             executor_id = executor.id if executor else None
@@ -2970,7 +2969,7 @@ class TransactionMixIn(RSCMixIn):
                 f"Transaction History Query. Player: {player_id} Executor: {executor_id} Season: {season} Type: {trans_type}",
                 guild=guild,
             )
-            league_id = self._league[guild.id]
+            league_id = self.bot.api.league_id(guild.id)
             trans_list = await api.transactions_history_list(
                 league=league_id,
                 player=player_id,
@@ -3000,13 +2999,13 @@ class TransactionMixIn(RSCMixIn):
             guild=guild,
         )
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedTransactionResponseList:
                 log.debug(f"Offset: {offset}")
                 return await api.transactions_history_list(
-                    league=self._league[guild.id],
+                    league=self.bot.api.league_id(guild.id),
                     player=player_id,
                     executor=executor_id,
                     transaction_type=t_type,
@@ -3020,7 +3019,7 @@ class TransactionMixIn(RSCMixIn):
 
     async def transaction_history_by_id(self, guild: discord.Guild, transaction_id: int) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             return await api.transactions_history_retrieve(id=transaction_id)
 
@@ -3033,10 +3032,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             schema = TradeTransaction(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 trades=trades,
                 executor=executor.id,
                 notes=notes or "",
@@ -3051,10 +3050,10 @@ class TransactionMixIn(RSCMixIn):
         franchise_name: str,
     ) -> FranchiseFuturesValidationResponse:
         """Validate a franchise future board."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             schema = FranchiseFuturesValidation(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 franchise_name=franchise_name,
             )
             log.debug(f"Futures validation schema: {schema}", guild=guild)
@@ -3071,10 +3070,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             draft_pick = DraftInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 team=team,

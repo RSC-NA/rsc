@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 
+from tests.memory_store import api_bot
 from rsc.checks import elevated_role_required
 from rsc.enums import StaffPositions
 from rsc.exceptions import RscException
@@ -82,13 +83,13 @@ class TestElevatedRoleRequired:
         cmd, called = _guarded()
         role = MagicMock()
         role.position = api_label
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
         mock_api = AsyncMock()
         mock_api.members_elevated_roles_list.return_value = [role]
         interaction = _mock_interaction(mock_guild, manage_guild=False)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
             with patch("rsc.members.members.MembersApi", return_value=mock_api):
@@ -170,11 +171,11 @@ class TestElevatedPositionsCache:
         """Patch ApiClient/MembersApi so members_elevated_roles_list returns `roles`."""
         mock_api = AsyncMock()
         mock_api.members_elevated_roles_list.return_value = roles
-        client = patch("rsc.abc.ApiClient")
+        client = patch("rsc.api.ApiClient")
         return client, mock_api
 
     async def test_caches_within_ttl(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         role = MagicMock()
         role.position = "Numbers"  # API returns display labels, not codes
         client, mock_api = self._patched_api([role])
@@ -192,7 +193,7 @@ class TestElevatedPositionsCache:
         assert mock_api.members_elevated_roles_list.await_count == 1
 
     async def test_refetches_after_ttl_expiry(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         role = MagicMock()
         role.position = "Numbers"
         client, mock_api = self._patched_api([role])
@@ -211,7 +212,7 @@ class TestElevatedPositionsCache:
 
     async def test_drops_null_positions(self, mock_guild):
         """Arbiter and project_role rows carry position=None and must not blow up normalization."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         good, bad = MagicMock(), MagicMock()
         good.position = "Numbers Head"
         bad.position = None
@@ -242,7 +243,7 @@ class TestElevatedPositionsCache:
         ],
     )
     async def test_normalizes_api_position_to_code(self, mock_guild, api_value, expected):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         role = MagicMock()
         role.position = api_value
         client, mock_api = self._patched_api([role])
@@ -256,7 +257,7 @@ class TestElevatedPositionsCache:
         assert result == frozenset({expected})
 
     async def test_unknown_position_dropped(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         role = MagicMock()
         role.position = "Chief Vibes Officer"
         client, mock_api = self._patched_api([role])
@@ -270,7 +271,7 @@ class TestElevatedPositionsCache:
         assert result == frozenset()
 
     async def test_cache_is_per_member(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         role = MagicMock()
         role.position = "Numbers"
         client, mock_api = self._patched_api([role])
@@ -285,7 +286,7 @@ class TestElevatedPositionsCache:
         assert mock_api.members_elevated_roles_list.await_count == 2
 
     async def test_scopes_query_to_guild_league(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 42})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=42))
         client, mock_api = self._patched_api([])
 
         with client as mock_client:
@@ -297,11 +298,11 @@ class TestElevatedPositionsCache:
         mock_api.members_elevated_roles_list.assert_awaited_once_with(member_id=1234, league=42, position=None)
 
     async def test_api_exception_becomes_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
         mock_api = AsyncMock()
         mock_api.members_elevated_roles_list.side_effect = api_exception(500, "Error")
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
             with patch("rsc.members.members.MembersApi", return_value=mock_api), pytest.raises(RscException):

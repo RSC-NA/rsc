@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 from discord import ui
+from tests.memory_store import api_bot
 from rscapi.models.match import Match
 from rscapi.models.team_player import TeamPlayer
 
@@ -362,9 +363,10 @@ def _mixin(**attrs) -> MatchMixIn:
     reportmatch.name = "reportmatch"
     reportmatch.mention = REPORTMATCH
     defaults: dict[str, Any] = {
-        "bot": MagicMock(tree=MagicMock(fetch_commands=AsyncMock(return_value=[reportmatch]))),
-        "_api_conf": {GUILD_ID: MagicMock(host="https://www.rscna.com/api/v1")},
-        "_league": {GUILD_ID: 1},
+        "bot": MagicMock(
+            tree=MagicMock(fetch_commands=AsyncMock(return_value=[reportmatch])),
+            api=api_bot(GUILD_ID, url="https://www.rscna.com/api/v1", league=1).api,
+        ),
         "_reportmatch_mentions": {},
         "season_id_for_number": AsyncMock(return_value=11),
         "franchises": AsyncMock(return_value=[MagicMock(id=5)]),

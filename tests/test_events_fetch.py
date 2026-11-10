@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 from unittest.mock import MagicMock, patch
 
 import pytest
-from rscapi import Configuration
+from tests.memory_store import api_bot
 
 from rsc.events.events import EventMixIn
 
@@ -63,9 +63,7 @@ class FakeApi:
 class Fetcher(EventMixIn):
     def __init__(self):
         self.config = MagicMock()
-        self.bot = MagicMock()
-        self._api_conf = {GUILD_ID: MagicMock(spec=Configuration)}
-        self._league = {GUILD_ID: LEAGUE_ID}
+        self.bot = api_bot(GUILD_ID, league=LEAGUE_ID)
         self._event_state: dict[int, EventPollState] = {}
 
 
@@ -89,7 +87,7 @@ def guild() -> MagicMock:
 
 def stub_api(api: FakeApi):
     """Patch `ApiClient`/`IntegrationsApi` in the module under test."""
-    client_patch = patch("rsc.abc.ApiClient")
+    client_patch = patch("rsc.api.ApiClient")
     api_patch = patch("rsc.events.events.IntegrationsApi", return_value=api)
     return client_patch, api_patch
 

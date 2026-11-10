@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from tests.memory_store import api_bot
 from tests.utils import api_exception
 
 from rsc.exceptions import RscException
@@ -28,9 +29,9 @@ class TestMmrPullsApi:
         resp = MagicMock()
         resp.results = [MagicMock(), MagicMock()]
         resp.next = None
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.numbers_mmr_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -62,9 +63,9 @@ class TestMmrPullsApi:
         )
 
     async def test_raises_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.numbers_mmr_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

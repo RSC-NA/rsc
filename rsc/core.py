@@ -6,7 +6,6 @@ from zoneinfo import ZoneInfo
 
 import aiofiles
 from aiohttp import web
-from aiohttp_retry import ExponentialRetry
 import discord
 import pytz
 import validators
@@ -14,7 +13,6 @@ from pydantic import ValidationError
 from discord import app_commands
 from discord.ext import commands
 from rsc.bot import RSCBot
-from rscapi import ApiClient, Configuration
 
 from rsc.abc import CompositeMetaClass
 from rsc.exceptions import ApiError
@@ -39,7 +37,7 @@ from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
 from rsc.db import BallchasingSettings, GuildSettings
-from rsc.const import API_RETRIES, API_RETRY_EXCEPTIONS, DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
+from rsc.const import DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
 from rsc.events import EventMixIn
@@ -135,13 +133,6 @@ class RSC(
         # The bot owns the store. It starts it before this cog loads and closes it after the cog unloads.
         self.store = bot.store
 
-        # Define state of API connection
-        self._api_conf: dict[int, Configuration] = {}
-        # Long lived API clients, keyed by guild. See api_client().
-        self._api_clients: dict[int, ApiClient] = {}
-        # Cache the league associated with each guild
-        self._league: dict[int, int] = {}
-
         # Web runner state. Assigned by start_webapp(), which is idempotent.
         self._web_runner = None
         self._web_site = None
@@ -170,7 +161,6 @@ class RSC(
     async def cog_load(self):
         """Follow settings changes and prepare the caches. The bot has already started the store."""
         log.debug("In cog_load()")
-        self.store.settings.subscribe(GuildSettings, self._guild_settings_changed)
         self.store.settings.subscribe(BallchasingSettings, self._ballchasing_settings_changed)
         try:
             await self.setup()
@@ -205,7 +195,6 @@ class RSC(
         # second recorder beside the old one.
         logging.getLogger().removeHandler(self._exception_recorder)
         await self.close_ballchasing_sessions()
-        await self.close_api_clients()
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
@@ -292,19 +281,16 @@ class RSC(
     async def _setup_guild(self, guild: discord.Guild):
         """Prepare the API configuration and caches for a single guild."""
         log.debug("Preparing RSC API configuration", guild=guild)
-        await self.prepare_api(guild)
-
-        has_api = bool(self._api_conf.get(guild.id))
-        if has_api:
-            await self.prepare_league(guild)
-        else:
+        has_api = self.bot.api.has_api(guild.id)
+        if not has_api:
+            log.warning("RSC API key or url has not been configured!", guild=guild)
             log.debug("Guild has no API configuration. Skipping API caches.", guild=guild)
 
-        # tiers/franchises/teams/setup_persistent_activity_check index _league
-        # directly rather than using .get(), so a guild with no league must not
-        # reach them.
-        has_league = has_api and bool(self._league.get(guild.id))
+        # tiers/franchises/teams/setup_persistent_activity_check raise for a guild
+        # with no league, so such a guild must not reach them.
+        has_league = has_api and self.bot.api.has_league(guild.id)
         if has_api and not has_league:
+            log.warning("RSC API league has not been configured!", guild=guild)
             log.warning("Guild has no league configured. Skipping league caches.", guild=guild)
 
         log.debug("Preparing caches", guild=guild)
@@ -330,64 +316,6 @@ class RSC(
         except* Exception as eg:
             for exc in eg.exceptions:
                 log.exception(f"Setup Error: {exc!r}", exc_info=exc, guild=guild)
-
-    async def _guild_settings_changed(self, guild_id: int, settings: GuildSettings):
-        """Rebuild the league cache and the API configuration, whether a command or a script changed them."""
-        if settings.league:
-            self._league[guild_id] = settings.league
-        guild = self.bot.get_guild(guild_id)
-        if guild is not None and settings.api_url and settings.api_key:
-            await self.prepare_api(guild)
-
-    async def prepare_league(self, guild: discord.Guild):
-        league = self.store.settings.get(GuildSettings, guild.id).league
-        if league:
-            self._league[guild.id] = league
-        else:
-            log.warning("RSC API league has not been configured!", guild=guild)
-
-    async def prepare_api(self, guild: discord.Guild):
-        settings = self.store.settings.get(GuildSettings, guild.id)
-        url = settings.api_url
-        key = settings.api_key.get_secret_value() if settings.api_key else None
-        if url and key:
-            # setup() re-runs on every on_ready(). Invalidating unconditionally
-            # closes the session under in-flight requests, and a caller already
-            # holding the popped client would lazily open a session that
-            # close_api_clients() can no longer reach.
-            current = self._api_conf.get(guild.id)
-            if current is not None and current.host == url and current.api_key.get("Api-Key") == key:
-                log.debug("RSC API already configured", guild=guild)
-                return
-
-            # The cached client is bound to the old Configuration. Every change
-            # to the url or key funnels through here from _guild_settings_changed(),
-            # so this is the only invalidation point required.
-            stale = self._api_clients.pop(guild.id, None)
-            if stale is not None:
-                try:
-                    await stale.close()
-                except Exception as exc:
-                    log.warning(f"Error closing stale API client: {exc}", guild=guild)
-
-            self._api_conf[guild.id] = Configuration(
-                host=url,
-                api_key={"Api-Key": key},
-                api_key_prefix={"Api-Key": "Api-Key"},
-                # Built explicitly rather than passing a bare int. rscapi's int
-                # path leaves `exceptions` empty, which retries 5xx responses
-                # but re-raises the stale-socket errors that connection reuse
-                # makes possible. retry_all_server_errors stays on by default.
-                #
-                # ALLOW_RETRY_METHODS excludes POST, so no transaction is ever
-                # replayed regardless of what is listed here.
-                retries=ExponentialRetry(
-                    attempts=API_RETRIES,
-                    exceptions=set(API_RETRY_EXCEPTIONS),
-                ),
-            )
-        else:
-            log.warning("RSC API key or url has not been configured!", guild=guild)
 
     # Listeners
 
@@ -549,7 +477,7 @@ class RSC(
 
         # Find league name if it is configured/exists
         league = None
-        if self._league[guild.id]:
+        if self.bot.api.league_id(guild.id):
             league = await self.league(guild)
 
         league_str = "Not Configured"

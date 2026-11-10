@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from tests.utils import api_exception
 
 from rsc.enums import MatchFormat, MatchTeamEnum, MatchType, Status
@@ -367,11 +368,10 @@ class TestMatchesApi:
         match_resp = MagicMock()
         match_resp.results = [MagicMock()]
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_list.return_value = match_resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -383,11 +383,10 @@ class TestMatchesApi:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -399,9 +398,9 @@ class TestMatchesApi:
 class TestMatchByDayApi:
     async def test_returns_match(self, mock_guild):
         match = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.teams_match_retrieve.return_value = match
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -412,9 +411,9 @@ class TestMatchByDayApi:
         assert result is match
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.teams_match_retrieve.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -428,11 +427,10 @@ class TestFindMatchApi:
         resp = MagicMock()
         resp.results = [MagicMock(), MagicMock()]
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_find_match_retrieve.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -447,9 +445,9 @@ class TestMatchByIdApi:
     async def test_returns_match(self, mock_guild):
         match = MagicMock()
         match.id = 42
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_retrieve.return_value = match
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -463,9 +461,9 @@ class TestMatchByIdApi:
 class TestReportMatchApi:
     async def test_reports_match(self, mock_guild, mock_executor):
         result_mock = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_score_report_create.return_value = result_mock
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -483,9 +481,9 @@ class TestReportMatchApi:
         assert result is result_mock
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild, mock_executor):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_score_report_create.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -504,9 +502,9 @@ class TestReportMatchApi:
 class TestCreateMatchApi:
     async def test_creates_match(self, mock_guild):
         created = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_create.return_value = created
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -527,9 +525,9 @@ class TestCreateMatchApi:
 class TestMatchResultsApi:
     async def test_returns_results(self, mock_guild):
         results = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_results_retrieve.return_value = results
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -540,9 +538,9 @@ class TestMatchResultsApi:
         assert result is results
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.matches_results_retrieve.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

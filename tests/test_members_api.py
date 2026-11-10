@@ -8,7 +8,7 @@ import discord
 from rsc.core import RSC
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions
 from rsc.exceptions import ApiError, RscException
-from rscapi import ApiClient, ElevatedRolesApi, MembersApi
+from rscapi import ElevatedRolesApi, MembersApi
 
 from .utils import random_string
 
@@ -79,7 +79,7 @@ class TestMembersApiCalls:
         covering a label, permission checks silently match nothing and the whole
         committee loses access.
         """
-        async with ApiClient(rsc_bot._api_conf[mock_guild.id]) as client:
+        async with rsc_bot.bot.api.client(mock_guild.id) as client:
             roles = await ElevatedRolesApi(client).elevated_roles_list(limit=500)
 
         seen = {r.position for r in roles.results if r.position}

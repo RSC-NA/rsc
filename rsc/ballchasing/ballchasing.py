@@ -1012,9 +1012,9 @@ class BallchasingMixIn(RSCMixIn):
 
     async def match_page_link(self, guild: discord.Guild, match: Match) -> str | None:
         """The match's page on the league website, or None if it can't be built."""
-        conf = self._api_conf.get(guild.id)
-        league_id = self._league.get(guild.id)
-        site = website_url(conf.host) if conf else None
+        api_url = self.bot.api.base_url(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
+        site = website_url(api_url) if api_url else None
         if not (site and league_id and match.id):
             return None
         season_id = await self.season_id_for_number(guild, match.season_number) if match.season_number else None

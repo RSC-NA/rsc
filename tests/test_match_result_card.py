@@ -4,6 +4,7 @@ import discord
 import pytest
 from discord import ui
 
+from tests.memory_store import api_bot
 from rsc.ballchasing.ballchasing import BallchasingMixIn
 from rsc.ballchasing.views import FALLBACK_LOGO, MatchResultCard, match_label
 from rsc.enums import MatchType, PostSeasonType
@@ -177,8 +178,7 @@ def _mixin(**attrs) -> BallchasingMixIn:
     finally:
         BallchasingMixIn.__abstractmethods__ = saved
     defaults = {
-        "_api_conf": {GUILD_ID: MagicMock(host="https://www.rscna.com/api/v1")},
-        "_league": {GUILD_ID: LEAGUE_ID},
+        "bot": api_bot(GUILD_ID, url="https://www.rscna.com/api/v1", league=LEAGUE_ID),
         "season_id_for_number": AsyncMock(return_value=11),
         "franchises": AsyncMock(return_value=[MagicMock(id=5)]),
         "franchise_logo": AsyncMock(return_value="https://cdn.example/logo.png"),
@@ -198,8 +198,8 @@ class TestMatchPageLink:
         mixin = _mixin(season_id_for_number=AsyncMock(return_value=None))
         assert await mixin.match_page_link(_guild(), _match()) == "https://www.rscna.com/matches/36901/?league=1&source=matches"
 
-    async def test_no_api_config_no_link(self):
-        assert await _mixin(_api_conf={}).match_page_link(_guild(), _match()) is None
+    async def test_no_api_no_link(self):
+        assert await _mixin(bot=api_bot(GUILD_ID, url=None, league=LEAGUE_ID)).match_page_link(_guild(), _match()) is None
 
 
 class TestMatchResultCard:

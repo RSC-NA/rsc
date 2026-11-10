@@ -348,7 +348,7 @@ class TestStartup:
         assert bot.api.has_api(1)
         assert bot.api.league_id(1) == 3
 
-    async def test_closing_closes_the_api_clients_after_the_cog_unloads_and_before_the_pool(self, migrated_url, monkeypatch):
+    async def test_closing_closes_the_api_service_after_the_cog_unloads_and_before_the_pool(self, migrated_url, monkeypatch):
         closed: list[dict[str, bool]] = []
         bot = RSCBot(_settings(_dsn(migrated_url)))
         async with bot:

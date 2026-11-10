@@ -173,11 +173,11 @@ class FranchiseMixIn(RSCMixIn):
         # the process restarted.
         full_refresh = not any((prefix, gm_name, gm_discord_id, name, tier, tier_names))
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             flist = await api.franchises_list(
                 prefix=prefix,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 gm_name=gm_name,
                 gm_discord_id=gm_discord_id,
                 name=name,
@@ -201,7 +201,7 @@ class FranchiseMixIn(RSCMixIn):
             return flist
 
     async def franchise_by_id(self, guild: discord.Guild, id: int) -> Franchise | None:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             return await api.franchises_retrieve(id)
 
@@ -211,7 +211,7 @@ class FranchiseMixIn(RSCMixIn):
         id: int,
         logo: str | bytes | PathLike,
     ) -> Franchise:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             logo_param = str(logo) if isinstance(logo, PathLike) else logo
             return await api.franchises_upload_logo_update(id=id, logo=logo_param)
@@ -223,7 +223,7 @@ class FranchiseMixIn(RSCMixIn):
         prefix: str,
         gm: discord.Member,
     ) -> Franchise:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
 
             # Remaining fields are read-only and excluded from the request body
@@ -231,7 +231,7 @@ class FranchiseMixIn(RSCMixIn):
                 data = Franchise(
                     name=name,
                     prefix=prefix,
-                    league=FranchiseLeague(id=self._league[guild.id]),
+                    league=FranchiseLeague(id=self.bot.api.league_id(guild.id)),
                     gm=FranchiseGM(discord_id=gm.id, rsc_name=gm.display_name),
                 )
             except ValidationError as exc:
@@ -256,15 +256,15 @@ class FranchiseMixIn(RSCMixIn):
         raise RscException(message="The API does not support deleting franchises.")
 
     async def rebrand_franchise(self, guild: discord.Guild, id: int, rebrand: FranchiseRebrand) -> Franchise:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             log.debug(f"Rebrand Params: {rebrand}")
             return await api.franchises_rebrand_update(id, rebrand)
 
     async def transfer_franchise(self, guild: discord.Guild, id: int, gm: discord.Member) -> Franchise:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
-            data = FranchiseTransferRequest(general_manager=gm.id, league=self._league[guild.id])
+            data = FranchiseTransferRequest(general_manager=gm.id, league=self.bot.api.league_id(guild.id))
             log.debug(f"Transfer Params: {data}")
             return await api.franchises_transfer_franchise_update(id, data)
 
@@ -284,7 +284,7 @@ class FranchiseMixIn(RSCMixIn):
         agm_id = agm if isinstance(agm, int) else agm.id
         executor_id = executor if isinstance(executor, int) else executor.id
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             data = FranchiseAGMRequest(agm=agm_id, executor=executor_id)
             log.debug(f"Add AGM Params: franchise={id} {data}")
@@ -302,7 +302,7 @@ class FranchiseMixIn(RSCMixIn):
         agm_id = agm if isinstance(agm, int) else agm.id
         executor_id = executor if isinstance(executor, int) else executor.id
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
             data = FranchiseAGMRequest(agm=agm_id, executor=executor_id)
             log.debug(f"Remove AGM Params: franchise={id} {data}")
@@ -376,7 +376,7 @@ class FranchiseMixIn(RSCMixIn):
             return None
 
         try:
-            async with self.api_client(guild) as client:
+            async with self.bot.api.client(guild.id) as client:
                 logo = await FranchisesApi(client).franchises_logo_retrieve(id)
         except NotFoundError:
             return None

@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 from discord import ui
+from tests.memory_store import api_bot
 from tests.utils import api_exception
 from rscapi.models.pending_series import PendingSeries
 
@@ -14,6 +15,7 @@ from rsc.matches.matches import MatchMixIn
 from rsc.matches.views import NO_UPCOMING_MATCH, MatchRefreshButton, PendingSeriesCard
 from rsc.teams.teams import TeamMixIn
 
+GUILD_ID = 395806681994493964
 LEAGUE_ID = 1
 STARTS = 1793676600
 FEEDER_STARTS = 1793673900
@@ -61,8 +63,7 @@ def _mixin(**attrs) -> MatchMixIn:
     team = MagicMock(id=1)
     team.franchise.id = 5
     defaults: dict[str, Any] = {
-        "_api_conf": {},
-        "_league": {},
+        "bot": api_bot(GUILD_ID, url=None),
         "teams": AsyncMock(return_value=[MagicMock(id=99), team]),
         "franchise_logo": AsyncMock(return_value="https://cdn.example/safari.png"),
         "season_id_for_number": AsyncMock(return_value=11),
@@ -101,8 +102,8 @@ def _buttons(view: ui.LayoutView) -> list[ui.Button]:
 
 class TestPendingSeriesApi:
     async def _call(self, mock_guild, **api_behaviour):
-        mixin = _create(TeamMixIn, _api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
-        with patch("rsc.abc.ApiClient") as mock_client:
+        mixin = _create(TeamMixIn, bot=api_bot(mock_guild.id, league=1))
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             for name, value in api_behaviour.items():
                 setattr(mock_api.teams_pending_series_retrieve, name, value)
@@ -163,7 +164,7 @@ class TestPendingSeriesCard:
         assert _texts(_container(view))[-1] == expected
 
     async def test_refresh_then_bracket(self, mock_guild):
-        mixin = _mixin(_api_conf={mock_guild.id: MagicMock(host="https://www.rscna.com/api/v1")}, _league={mock_guild.id: LEAGUE_ID})
+        mixin = _mixin(bot=api_bot(mock_guild.id, url="https://www.rscna.com/api/v1", league=LEAGUE_ID))
         card = await _card(mock_guild, mixin)
         refresh, bracket = _buttons(card.render()[0])
 

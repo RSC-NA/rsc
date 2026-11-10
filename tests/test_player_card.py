@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec, patch
 
 import discord
 from discord import ui
+from tests.memory_store import api_bot
 from rsc.bot import RSCBot
 from rscapi.models.tracker_link import TrackerLink
 
@@ -159,8 +160,7 @@ def _interaction(cog) -> MagicMock:
     member.display_name = "Monty"
     member.display_avatar.url = "https://cdn.example/avatar.png"
     guild.get_member.return_value = member
-    cog._api_conf = {GUILD_ID: MagicMock()}
-    cog._league = {GUILD_ID: 1}
+    cog.bot = api_bot(GUILD_ID, league=1)
     client = MagicMock(spec=RSCBot)
     client.get_cog.return_value = cog
     interaction = MagicMock(spec=discord.Interaction)

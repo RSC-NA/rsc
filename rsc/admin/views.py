@@ -191,10 +191,8 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
         # Reads config only, so it is safe before the API readiness check below
         modmail = modmail_reference(await cog._get_modmail_bot(guild))
 
-        # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
-        # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException.
-        if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
+        # The API wrappers raise KeyError for an unconfigured guild, not RscException.
+        if not (cog.bot.api.has_api(guild.id) and cog.bot.api.has_league(guild.id)):
             log.warning(f"[{guild.name}] [Intent DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))
 
@@ -406,10 +404,8 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
         # Reads config only, so it is safe before the API readiness check below
         modmail = modmail_reference(await cog._get_modmail_bot(guild))
 
-        # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
-        # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException.
-        if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
+        # The API wrappers raise KeyError for an unconfigured guild, not RscException.
+        if not (cog.bot.api.has_api(guild.id) and cog.bot.api.has_league(guild.id)):
             log.warning(f"[{guild.name}] [Activity DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))
 

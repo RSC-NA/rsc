@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import discord
 import pytest
 from discord import ui
+from tests.memory_store import api_bot
 from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.league_player import LeaguePlayer
 from rscapi.models.league_player_member import LeaguePlayerMember
@@ -58,8 +59,7 @@ def _mixin(*, configured: bool = True, logo: str | None = LOGO, players: list[Le
     finally:
         TeamMixIn.__abstractmethods__ = saved
     attrs = {
-        "_api_conf": {GUILD_ID: MagicMock(host=f"{SITE}/api/v1")} if configured else {},
-        "_league": {GUILD_ID: LEAGUE_ID} if configured else {},
+        "bot": api_bot(GUILD_ID, url=f"{SITE}/api/v1", league=LEAGUE_ID) if configured else api_bot(GUILD_ID, url=None),
         "franchise_logo": AsyncMock(return_value=logo),
         "players": AsyncMock(return_value=players or []),
     }

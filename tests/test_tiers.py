@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from tests.utils import api_exception
 from rscapi.models.team_standings import TeamStandings
 from rscapi.models.tier import Tier
@@ -75,11 +76,10 @@ class TestTierFaRoles:
         tier2 = _make_tier(id=2, name="Master")
 
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier1, tier2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -100,11 +100,10 @@ class TestTierFaRoles:
         tier2 = _make_tier(id=2, name="Master")
 
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier1, tier2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -121,11 +120,10 @@ class TestTierFaRoles:
         tier1 = _make_tier(id=1, name="Premier")
 
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier1]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -140,11 +138,10 @@ class TestTierIdByName:
     async def test_returns_id_for_existing_tier(self, mock_guild):
         tier = _make_tier(id=42, name="Premier")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -156,11 +153,10 @@ class TestTierIdByName:
 
     async def test_raises_when_tier_not_found(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -172,11 +168,10 @@ class TestTierIdByName:
         tier1 = _make_tier(id=1, name="Premier")
         tier2 = _make_tier(id=2, name="Premier")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier1, tier2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -187,11 +182,10 @@ class TestTierIdByName:
     async def test_raises_when_tier_has_no_id(self, mock_guild):
         tier = _make_tier(id=None, name="Premier")
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [tier]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -206,9 +200,9 @@ class TestTierIdByName:
 class TestTierByIdApi:
     async def test_returns_tier(self, mock_guild):
         tier = _make_tier(id=5, name="Master")
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_retrieve.return_value = tier
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -227,12 +221,11 @@ class TestTiersApi:
         t2 = _make_tier(id=2, name="Premier", position=3)
         t3 = _make_tier(id=3, name="Master", position=2)
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1, t2, t3]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -246,12 +239,11 @@ class TestTiersApi:
         t1 = _make_tier(id=1, name="Premier", position=2)
         t2 = _make_tier(id=2, name="Master", position=1)
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1, t2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -263,14 +255,13 @@ class TestTiersApi:
 
     async def test_updates_cache_with_new_tiers(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={mock_guild.id: ["Premier"]},
         )
         t1 = _make_tier(id=1, name="Premier", position=2)
         t2 = _make_tier(id=2, name="Master", position=1)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1, t2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -284,13 +275,12 @@ class TestTiersApi:
     async def test_unfiltered_call_evicts_stale_tiers(self, mock_guild):
         """An unfiltered response is authoritative, so removed tiers must go."""
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={mock_guild.id: ["Premier", "Retired"]},
         )
         t1 = _make_tier(id=1, name="Premier", position=1)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -303,13 +293,12 @@ class TestTiersApi:
     async def test_filtered_call_preserves_cached_tiers(self, mock_guild):
         """A filtered response is a subset and must not clobber the full list."""
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={mock_guild.id: ["Premier", "Master"]},
         )
         t1 = _make_tier(id=1, name="Premier", position=1)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -321,13 +310,12 @@ class TestTiersApi:
 
     async def test_does_not_duplicate_cached_tiers(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={mock_guild.id: ["Premier"]},
         )
         t1 = _make_tier(id=1, name="Premier", position=1)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -343,12 +331,11 @@ class TestTiersApi:
         t2.name = None
         t2.position = 2
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1, t2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -359,12 +346,11 @@ class TestTiersApi:
     async def test_passes_name_filter(self, mock_guild):
         t1 = _make_tier(id=1, name="Premier", position=1)
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = [t1]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -376,12 +362,11 @@ class TestTiersApi:
 
     async def test_returns_empty_list(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _tier_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -396,9 +381,9 @@ class TestTierStandings:
     async def test_returns_sorted_standings(self, mock_guild):
         s1 = _make_standings(team="Bravo", rank=2)
         s2 = _make_standings(team="Alpha", rank=1)
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_standings_list.return_value = [s1, s2]
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -412,9 +397,9 @@ class TestTierStandings:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         exc = api_exception(404, "Not Found")
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_standings_list.side_effect = exc
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -423,9 +408,9 @@ class TestTierStandings:
                 await mixin.tier_standings(mock_guild, tier_id=999, season=1)
 
     async def test_returns_empty_standings(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_standings_list.return_value = []
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -439,9 +424,9 @@ class TestTierStandings:
 class TestTierPlayoffHunt:
     async def test_requests_the_guild_league_and_season(self, mock_guild):
         hunt = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_playoffs_retrieve.return_value = hunt
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -453,9 +438,9 @@ class TestTierPlayoffHunt:
         mock_api.tiers_playoffs_retrieve.assert_awaited_once_with(id=3, league=1, season_number=28, _request_timeout=API_TIMEOUT)
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=1))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_playoffs_retrieve.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -467,9 +452,9 @@ class TestTierPlayoffHunt:
 class TestCreateTier:
     async def test_creates_and_returns_tier(self, mock_guild):
         created = _make_tier(id=10, name="Bronze", color=0xCD7F32, position=0)
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_create.return_value = created
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -482,9 +467,9 @@ class TestCreateTier:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         exc = api_exception(400, "Bad Request")
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_create.side_effect = exc
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -495,9 +480,9 @@ class TestCreateTier:
 
 class TestDeleteTier:
     async def test_deletes_tier(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_destroy.return_value = None
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -510,9 +495,9 @@ class TestDeleteTier:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
         exc = api_exception(404, "Not Found")
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tiers_destroy.side_effect = exc
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

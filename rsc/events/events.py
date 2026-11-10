@@ -119,8 +119,7 @@ class EventMixIn(RSCMixIn):
         cfg = self.store.settings.get(EventSettings, guild.id)
         if not cfg.enabled:
             return
-        # Both are plain dicts only populated on successful setup.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             return
 
         state.last_poll = datetime.now(UTC)
@@ -161,7 +160,7 @@ class EventMixIn(RSCMixIn):
         )
         state.watermark_history = plan.watermark_history
 
-        league = self._league.get(guild.id)
+        league = self.bot.api.find_league_id(guild.id)
 
         processed = 0
         in_scope = []
@@ -334,7 +333,7 @@ class EventMixIn(RSCMixIn):
         reason `IncludeGlobal` exists.
 
         `league is None` means the guild has no league configured, which is a
-        setup error already logged by `prepare_league`. Scope everything in
+        setup error already logged by `_setup_guild`. Scope everything in
         rather than silently dropping the whole feed.
         """
         if league is None or event.league is None:
@@ -797,9 +796,9 @@ class EventMixIn(RSCMixIn):
             guild_id = guild.id
             global_scope = True
         else:
-            league = self._league[guild.id]
+            league = self.bot.api.league_id(guild.id)
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = IntegrationsApi(client)
             page = await api.integrations_events_list(
                 ordering=ordering,
@@ -825,7 +824,7 @@ class EventMixIn(RSCMixIn):
 
     async def league_event(self, guild: discord.Guild, event_id: int) -> LeagueEventData | None:
         """Fetch a single league event by id."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = IntegrationsApi(client)
             event = await api.integrations_events_retrieve(id=event_id, _request_timeout=API_TIMEOUT)
         return LeagueEventData.from_api(event)

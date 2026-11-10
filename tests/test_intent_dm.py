@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from rscapi.models.error_code_enum import ErrorCodeEnum
 
 from rsc.admin.admin import MEMBER_FETCH_LIMIT, AdminMixIn
@@ -48,8 +49,7 @@ def _autospec_cog():
 def _mock_cog(*, configured=True, season=None, season_exc=None, declare_exc=None):
     cog = _autospec_cog()
     cog._get_modmail_bot.return_value = MODMAIL_ID
-    cog._api_conf = {GUILD_ID: MagicMock()} if configured else {}
-    cog._league = {GUILD_ID: LEAGUE_ID} if configured else {}
+    cog.bot = api_bot(GUILD_ID, league=LEAGUE_ID) if configured else api_bot(GUILD_ID, url=None)
     cog.next_signup_season.return_value = season
     cog.next_signup_season.side_effect = season_exc
     cog.declare_intent.return_value = MagicMock()

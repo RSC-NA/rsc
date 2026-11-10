@@ -541,7 +541,7 @@ class AdminMembersMixIn(AdminMixIn):
             offset=offset,
         )
 
-        league_id = self._league[guild.id]
+        league_id = self.bot.api.league_id(guild.id)
         m_fmt = []
         for m in ml:
             player = None

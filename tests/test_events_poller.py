@@ -9,7 +9,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from rscapi import Configuration
+from tests.memory_store import api_bot
 
 from rsc.db import EventSettings, Store
 from rsc.db.state.event_cursor import Cursor
@@ -26,9 +26,7 @@ class Poller(EventMixIn):
     def __init__(self, store: Store, events: list[LeagueEventData]):
         self.store = store
         self.dispatch = MagicMock()
-        self.bot = MagicMock(dispatch=self.dispatch)
-        self._api_conf = {1: MagicMock(spec=Configuration)}
-        self._league = {1: 1}
+        self.bot = MagicMock(dispatch=self.dispatch, api=api_bot(1, league=1).api)
         self._event_state = {}
         self._events = events
         self.sent: list[dict] = []
@@ -408,17 +406,16 @@ class TestGating:
     async def test_unconfigured_api_is_a_no_op(self, guild, store):
         await enable(store)
         poller = make_poller(store, [evt(1)])
-        poller._api_conf = {}
+        poller.bot.api = api_bot(1, url=None, league=1).api
 
         await poller.poll_league_events(guild, EventPollState())
 
         assert await store.event_cursors.get(1) is None
 
     async def test_unconfigured_league_is_a_no_op(self, guild, store):
-        """`_league` is a plain dict only populated on successful setup."""
         await enable(store)
         poller = make_poller(store, [evt(1)])
-        poller._league = {}
+        poller.bot.api = api_bot(1).api
 
         await poller.poll_league_events(guild, EventPollState())
 

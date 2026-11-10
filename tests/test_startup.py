@@ -1,4 +1,4 @@
-"""Startup path: cache preparation, guild isolation, and client lifetime."""
+"""Startup path: cache preparation and guild isolation. The API client lifetime is in test_api_service.py."""
 
 import asyncio
 import logging
@@ -6,28 +6,20 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
-from pydantic import SecretStr
 from aiohttp.test_utils import TestClient, TestServer
-from rscapi.rest import ALLOW_RETRY_METHODS
-from aiohttp import (
-    ClientConnectorError,
-    ClientOSError,
-    ServerDisconnectedError,
-    ServerTimeoutError,
-)
 
 from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollButton
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
 from rsc.core import RSC
-from rsc.db import CombinesSettings, DevLeagueSettings, GuildSettings
+from rsc.db import CombinesSettings, DevLeagueSettings
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
 from rsc.matches.views import MatchRefreshButton
 from rsc.members.views import PlayerInfoButton, PlayerTrackersButton
 from rsc.tiers.tiers import TierMixIn
-from tests.memory_store import MemoryStore
+from tests.memory_store import MemoryStore, api_bot
 
 
 def _create_cog(**attrs):
@@ -55,6 +47,11 @@ def _create_tier_mixin(**attrs):
     return m
 
 
+def _logged(caplog) -> list[tuple[int, str]]:
+    """What the cog logged, without the guild prefix the adapter adds."""
+    return [(record.levelno, record.getMessage().partition("] ")[2] or record.getMessage()) for record in caplog.records]
+
+
 def _make_guild(guild_id: int, name: str = "Guild"):
     guild = MagicMock()
     guild.id = guild_id
@@ -62,196 +59,38 @@ def _make_guild(guild_id: int, name: str = "Guild"):
     return guild
 
 
-# --- api_client lifetime ---
-
-
-class TestApiClientReuse:
-    async def test_reuses_same_client_across_calls(self, mock_guild):
-        mixin = _create_tier_mixin(_api_conf={mock_guild.id: MagicMock()}, _api_clients={})
-
-        with patch("rsc.abc.ApiClient") as mock_cls:
-            async with mixin.api_client(mock_guild) as first:
-                pass
-            async with mixin.api_client(mock_guild) as second:
-                pass
-
-        assert first is second
-        # The whole point: one construction, therefore one aiohttp session.
-        assert mock_cls.call_count == 1
-
-    async def test_does_not_close_client_on_exit(self, mock_guild):
-        mixin = _create_tier_mixin(_api_conf={mock_guild.id: MagicMock()}, _api_clients={})
-
-        with patch("rsc.abc.ApiClient") as mock_cls:
-            mock_cls.return_value = AsyncMock()
-            async with mixin.api_client(mock_guild) as client:
-                pass
-
-        client.close.assert_not_awaited()
-
-    async def test_separate_client_per_guild(self):
-        g1, g2 = _make_guild(1), _make_guild(2)
-        mixin = _create_tier_mixin(
-            _api_conf={g1.id: MagicMock(), g2.id: MagicMock()},
-            _api_clients={},
-        )
-
-        with patch("rsc.abc.ApiClient", side_effect=lambda conf: MagicMock()):
-            async with mixin.api_client(g1) as c1:
-                pass
-            async with mixin.api_client(g2) as c2:
-                pass
-
-        assert c1 is not c2
-
-    async def test_lazily_creates_cache_when_init_did_not_run(self, mock_guild):
-        """A mixin used standalone never ran RSC.__init__."""
-        mixin = _create_tier_mixin(_api_conf={mock_guild.id: MagicMock()})
-
-        with patch("rsc.abc.ApiClient"):
-            async with mixin.api_client(mock_guild):
-                pass
-
-        assert mock_guild.id in mixin._api_clients
-
-    async def test_close_api_clients_closes_and_empties(self, mock_guild):
-        client = AsyncMock()
-        mixin = _create_tier_mixin(_api_clients={mock_guild.id: client})
-
-        await mixin.close_api_clients()
-
-        client.close.assert_awaited_once()
-        assert mixin._api_clients == {}
-
-
-class TestPrepareApiInvalidation:
-    async def test_closes_stale_client_when_config_changes(self, mock_guild):
-        stale = AsyncMock()
-        cog = _create_cog(
-            _api_conf={},
-            _api_clients={mock_guild.id: stale},
-            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
-        )
-
-        await cog.prepare_api(mock_guild)
-
-        # The cached client is bound to the previous Configuration.
-        stale.close.assert_awaited_once()
-        assert mock_guild.id not in cog._api_clients
-        assert mock_guild.id in cog._api_conf
-
-    async def test_unchanged_config_keeps_the_cached_client(self, mock_guild):
-        """setup() re-runs on every on_ready(); that must not drop live sessions."""
-        cog = _create_cog(
-            _api_conf={},
-            _api_clients={},
-            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
-        )
-        await cog.prepare_api(mock_guild)
-        conf = cog._api_conf[mock_guild.id]
-        client = AsyncMock()
-        cog._api_clients[mock_guild.id] = client
-
-        await cog.prepare_api(mock_guild)
-
-        client.close.assert_not_awaited()
-        assert cog._api_clients[mock_guild.id] is client
-        assert cog._api_conf[mock_guild.id] is conf
-
-    @pytest.mark.parametrize(
-        ("url", "key"),
-        [("https://api.example.com", "rotated"), ("https://other.example.com", "key")],
-    )
-    async def test_changed_key_or_url_replaces_the_client(self, mock_guild, url, key):
-        cog = _create_cog(
-            _api_conf={},
-            _api_clients={},
-            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
-        )
-        await cog.prepare_api(mock_guild)
-        conf = cog._api_conf[mock_guild.id]
-        client = AsyncMock()
-        cog._api_clients[mock_guild.id] = client
-        cog.store = MemoryStore(mock_guild.id, GuildSettings(api_url=url, api_key=SecretStr(key)))
-
-        await cog.prepare_api(mock_guild)
-
-        client.close.assert_awaited_once()
-        assert mock_guild.id not in cog._api_clients
-        assert cog._api_conf[mock_guild.id] is not conf
-
-    async def test_retries_cover_stale_pooled_sockets(self, mock_guild):
-        """Long lived clients can hand out a socket the server already closed.
-
-        aiohttp_retry re-raises any exception not named in `exceptions`, so a
-        bare int for `retries` would retry 5xx responses but not this.
-        """
-        cog = _create_cog(
-            _api_conf={},
-            _api_clients={},
-            store=MemoryStore(mock_guild.id, GuildSettings(api_url="https://api.example.com", api_key=SecretStr("key"))),
-        )
-
-        await cog.prepare_api(mock_guild)
-        retries = cog._api_conf[mock_guild.id].retries
-
-        assert retries.attempts == 3
-        assert ServerDisconnectedError in retries.exceptions
-        assert ClientOSError in retries.exceptions
-        # A refused connection arrives as a ClientOSError subclass.
-        assert any(issubclass(ClientConnectorError, exc) for exc in retries.exceptions)
-        # Retrying a timeout would multiply API_TIMEOUT by the attempt count.
-        assert not any(issubclass(ServerTimeoutError, exc) for exc in retries.exceptions)
-        # 5xx responses stay covered by the built in flag.
-        assert retries.retry_all_server_errors is True
-
-    async def test_post_is_never_retried(self):
-        """Transactions must not be replayed, whatever the retry config says."""
-        assert "POST" not in ALLOW_RETRY_METHODS
-
-    async def test_no_config_written_when_unconfigured(self, mock_guild):
-        cog = _create_cog(
-            _api_conf={},
-            _api_clients={},
-            store=MemoryStore(mock_guild.id),
-        )
-
-        await cog.prepare_api(mock_guild)
-
-        assert cog._api_conf == {}
-
-
 # --- Per guild setup ---
 
 
 class TestSetupGuild:
-    async def test_skips_api_caches_without_api_config(self, mock_guild):
+    async def test_skips_api_caches_without_an_api(self, mock_guild, caplog):
         cog = _create_cog(
-            _api_conf={},
-            _league={},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
+            bot=api_bot(mock_guild.id, url=None, league=1),
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
+            prepare_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
-        await cog._setup_guild(mock_guild)
+        with caplog.at_level(logging.DEBUG, logger="rsc.core"):
+            await cog._setup_guild(mock_guild)
 
-        cog.prepare_league.assert_not_awaited()
         cog.tiers.assert_not_awaited()
         cog.prepare_ballchasing.assert_not_awaited()
+        assert _logged(caplog) == [
+            (logging.DEBUG, "Preparing RSC API configuration"),
+            (logging.WARNING, "RSC API key or url has not been configured!"),
+            (logging.DEBUG, "Guild has no API configuration. Skipping API caches."),
+            (logging.DEBUG, "Preparing caches"),
+        ]
 
-    async def test_rearms_permfa_poll_timers_without_api_config(self, mock_guild):
+    async def test_rearms_permfa_poll_timers_without_an_api(self, mock_guild):
         """Store only. A poll that expired while the bot was down must still close."""
         cog = _create_cog(
-            _api_conf={},
-            _league={},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
+            bot=api_bot(mock_guild.id, url=None),
             setup_permfa_poll_timers=AsyncMock(),
         )
 
@@ -259,40 +98,68 @@ class TestSetupGuild:
 
         cog.setup_permfa_poll_timers.assert_awaited_once_with(mock_guild)
 
-    async def test_skips_league_caches_without_league(self, mock_guild):
-        """tiers/franchises/teams bare-index _league, so they must not run."""
+    async def test_skips_league_caches_without_league(self, mock_guild, caplog):
+        """tiers/franchises/teams raise for a guild with no league, so they must not run."""
         cog = _create_cog(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
+            bot=api_bot(mock_guild.id),
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
+            prepare_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
-        await cog._setup_guild(mock_guild)
+        with caplog.at_level(logging.DEBUG, logger="rsc.core"):
+            await cog._setup_guild(mock_guild)
 
-        cog.prepare_league.assert_awaited_once()
         cog.tiers.assert_not_awaited()
         cog.franchises.assert_not_awaited()
         cog.teams.assert_not_awaited()
         cog.setup_persistent_activity_check.assert_not_awaited()
         # League independent, so it must still run.
         cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
+        assert _logged(caplog) == [
+            (logging.DEBUG, "Preparing RSC API configuration"),
+            (logging.WARNING, "RSC API league has not been configured!"),
+            (logging.WARNING, "Guild has no league configured. Skipping league caches."),
+            (logging.DEBUG, "Preparing caches"),
+        ]
 
-    async def test_populates_caches_when_configured(self, mock_guild):
+    async def test_running_it_again_keeps_the_api_client_open(self, mock_guild):
+        """setup() re-runs on every on_ready(). Closing the client there would cut off requests in flight."""
+        bot = api_bot(mock_guild.id, league=1)
         cog = _create_cog(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
+            bot=bot,
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
+            prepare_season_cache=AsyncMock(),
+            setup_permfa_poll_timers=AsyncMock(),
+            prepare_ballchasing=AsyncMock(),
+            setup_persistent_activity_check=AsyncMock(),
+        )
+        with patch("rsc.api.ApiClient", side_effect=lambda configuration: AsyncMock()) as built:
+            async with bot.api.client(mock_guild.id) as before:
+                pass
+
+            await cog._setup_guild(mock_guild)
+            await cog._setup_guild(mock_guild)
+            async with bot.api.client(mock_guild.id) as after:
+                pass
+
+        assert after is before
+        assert built.call_count == 1
+        before.close.assert_not_awaited()
+
+    async def test_populates_caches_when_configured(self, mock_guild):
+        cog = _create_cog(
+            bot=api_bot(mock_guild.id, league=1),
+            tiers=AsyncMock(),
+            franchises=AsyncMock(),
+            teams=AsyncMock(),
+            prepare_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -303,6 +170,8 @@ class TestSetupGuild:
         cog.tiers.assert_awaited_once_with(mock_guild)
         cog.franchises.assert_awaited_once_with(mock_guild)
         cog.teams.assert_awaited_once_with(mock_guild)
+        cog.prepare_season_cache.assert_awaited_once_with(mock_guild)
+        cog.setup_persistent_activity_check.assert_awaited_once_with(mock_guild)
         cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
 
     @pytest.mark.parametrize(
@@ -316,13 +185,11 @@ class TestSetupGuild:
     async def test_swallows_cache_errors(self, mock_guild, exc):
         """RscException in particular used to escape every except* handler."""
         cog = _create_cog(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
-            prepare_api=AsyncMock(),
-            prepare_league=AsyncMock(),
+            bot=api_bot(mock_guild.id, league=1),
             tiers=AsyncMock(side_effect=exc),
             franchises=AsyncMock(),
             teams=AsyncMock(),
+            prepare_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -409,35 +276,10 @@ def _unloadable_cog(**attrs):
         "_devleague_runner": AsyncMock(),
         "_exception_recorder": ExceptionRecorder(),
         "close_ballchasing_sessions": AsyncMock(),
-        "close_api_clients": AsyncMock(),
         "_web_runner": None,
         "store": MagicMock(close=AsyncMock()),
     }
     return _create_cog(**(defaults | attrs))
-
-
-class TestCogLoad:
-    async def test_a_script_changing_the_guild_settings_rebuilds_the_api_and_league(self, store, second_store, mock_guild):
-        cog = _create_cog(
-            store=store,
-            setup=AsyncMock(),
-            bot=MagicMock(get_guild=MagicMock(return_value=mock_guild)),
-            _api_conf={},
-            _api_clients={},
-            _league={},
-        )
-        await cog.cog_load()
-
-        await second_store.settings.update(
-            GuildSettings,
-            mock_guild.id,
-            lambda s: s.replace(api_url="https://api.example.com", api_key="key", league=3),
-        )
-        await store.settings.refresh()
-
-        assert cog._api_conf[mock_guild.id].host == "https://api.example.com"
-        assert cog._api_conf[mock_guild.id].api_key == {"Api-Key": "key"}
-        assert cog._league[mock_guild.id] == 3
 
 
 class TestCogUnload:

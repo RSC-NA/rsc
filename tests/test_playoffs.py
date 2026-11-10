@@ -9,6 +9,7 @@ import discord
 import pytest
 from discord import ui
 from PIL import Image
+from tests.memory_store import api_bot
 from rscapi.models.tier_playoff_hunt import TierPlayoffHunt
 from tests.utils import api_error
 
@@ -624,8 +625,7 @@ class TestPlayoffsCommandTier:
 class TestStandingsLink:
     def _cog(self, host: str | None) -> MagicMock:
         cog = MagicMock()
-        cog._api_conf = {1: SimpleNamespace(host=host)} if host else {}
-        cog._league = {1: 1}
+        cog.bot = api_bot(1, url=host, league=1)
         cog.season_id_for_number = AsyncMock(return_value=11)
         return cog
 

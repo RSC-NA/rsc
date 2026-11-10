@@ -2,6 +2,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.memory_store import api_bot
 from rsc.exceptions import RscException
 from rsc.trackers.trackers import TrackerMixIn
 
@@ -26,9 +27,9 @@ class TestTrackersApi:
     async def test_returns_trackers(self, mock_guild):
         resp = MagicMock()
         resp.results = [MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -39,9 +40,9 @@ class TestTrackersApi:
         assert len(result) == 1
 
     async def test_raises_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -52,9 +53,9 @@ class TestTrackersApi:
     async def test_accepts_member_player(self, mock_guild, mock_member):
         resp = MagicMock()
         resp.results = []
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -68,9 +69,9 @@ class TestTrackersApi:
     async def test_accepts_int_player(self, mock_guild):
         resp = MagicMock()
         resp.results = []
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -85,9 +86,9 @@ class TestTrackersApi:
 class TestTrackerStatsApi:
     async def test_returns_stats(self, mock_guild):
         stats = [MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_links_stats_list.return_value = stats
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -101,9 +102,9 @@ class TestTrackerStatsApi:
 class TestNextTrackerApi:
     async def test_returns_trackers(self, mock_guild):
         trackers = [MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_next_list.return_value = trackers
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -117,9 +118,9 @@ class TestNextTrackerApi:
 class TestAddTrackerApi:
     async def test_adds_tracker(self, mock_guild, mock_member):
         created = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_create.return_value = created
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -132,9 +133,9 @@ class TestAddTrackerApi:
 
 class TestRmTrackerApi:
     async def test_removes_tracker(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_destroy.return_value = None
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -148,9 +149,9 @@ class TestRmTrackerApi:
 class TestUnlinkTrackerApi:
     async def test_unlinks_tracker(self, mock_guild, mock_member, mock_executor):
         unlinked = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_unlink_create.return_value = unlinked
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -164,9 +165,9 @@ class TestUnlinkTrackerApi:
 class TestLinkTrackerApi:
     async def test_links_tracker(self, mock_guild, mock_member, mock_executor):
         linked = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_link_create.return_value = linked
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -181,9 +182,9 @@ class TestFetchTrackerByIdApi:
     async def test_fetches_tracker(self, mock_guild):
         tracker = MagicMock()
         tracker.id = 42
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_retrieve.return_value = tracker
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -197,9 +198,9 @@ class TestFetchTrackerByIdApi:
 class TestMigrateTrackerPullsApi:
     async def test_migrates_pulls(self, mock_guild):
         migrated = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.tracker_links_migrate_pulls_create.return_value = migrated
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

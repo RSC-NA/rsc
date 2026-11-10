@@ -23,7 +23,7 @@ from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.enums import Status
 
 from .utils import command_callback
-from .memory_store import MemoryStore
+from .memory_store import MemoryStore, api_bot
 
 GUILD_ID = 395806681994493964
 
@@ -82,9 +82,9 @@ def mixin(guild):
     bot.is_closed.return_value = False
     bot.guilds = [guild]
 
+    bot.api = api_bot(guild.id, league=1).api
+
     m = _create_mixin(bot=bot)
-    m._api_conf = {guild.id: MagicMock()}
-    m._league = {guild.id: 1}
     m._ensure_chunked = AsyncMock(return_value=True)
     m._resolve_members_by_id = AsyncMock(return_value=([], [], []))
     m.paged_players = _paged([])
@@ -235,8 +235,8 @@ class TestAuditLoop:
         assert await mixin.run_retire_audit(guild) is None
         mixin._try_post_embeds.assert_not_awaited()
 
-    async def test_skips_an_unprepared_guild(self, mixin, guild):
-        mixin._league = {}
+    async def test_skips_a_guild_without_a_league(self, mixin, guild):
+        mixin.bot.api = api_bot(guild.id).api
 
         assert await mixin.run_retire_audit(guild) is None
         mixin._try_post_embeds.assert_not_awaited()

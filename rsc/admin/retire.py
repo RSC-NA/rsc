@@ -116,7 +116,7 @@ class AdminRetireMixIn(AdminMixIn):
         if not self.store.settings.get(AdminSettings, guild.id).retire_audit_enabled:
             return None
 
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             log.debug("Guild is not prepared. Skipping departed player audit.", guild=guild)
             return None
 

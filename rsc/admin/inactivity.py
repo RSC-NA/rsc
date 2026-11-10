@@ -10,6 +10,7 @@ from rsc.admin import AdminMixIn
 from rsc.admin.views import DMConfirmView, InactiveCheckView, build_activity_check_dm_view
 from rsc.db import AdminSettings
 from rsc.db.state.dm_runs import DmRunKind, Superseded
+from rsc.api import NotConfiguredError
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -54,11 +55,11 @@ class AdminInactivityMixIn(AdminMixIn):
         if not msg_id:
             return
 
-        if not self._api_conf.get(guild.id):
+        if not self.bot.api.has_api(guild.id):
             log.error(f"{guild.name} has an inactivity check but no API configuration")
             return
 
-        if not self._league.get(guild.id):
+        if not self.bot.api.has_league(guild.id):
             log.error(f"{guild.name} has an inactivity check but no league ID")
             return
 
@@ -94,16 +95,11 @@ class AdminInactivityMixIn(AdminMixIn):
                 ephemeral=True,
             )
 
-        conf = self._api_conf[guild.id]
-        league_id = self._league[guild.id]
-
-        if not (conf and league_id):
-            return await interaction.response.send_message(
-                embed=ErrorEmbed(
-                    description="This guild does has not configured the API or set a league.",
-                ),
-                ephemeral=True,
-            )
+        # A guild with no API or no league has always got the generic command error here.
+        # The reply written for it could never be sent, because the lookups before it raised.
+        if not self.bot.api.has_api(guild.id):
+            raise NotConfiguredError(guild.id)
+        self.bot.api.league_id(guild.id)
 
         inactive_channel = discord.utils.get(category.channels, name="inactivity-check")
         if inactive_channel:

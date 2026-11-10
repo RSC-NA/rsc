@@ -1,7 +1,8 @@
 from http import HTTPStatus
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
+from tests.memory_store import api_bot
 from rscapi.exceptions import ApiException
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from tests.utils import api_error, api_exception, raw_api_exception
@@ -26,7 +27,7 @@ def _league_mixin(guild_id: int) -> LeagueMixIn:
         m = object.__new__(LeagueMixIn)
     finally:
         LeagueMixIn.__abstractmethods__ = saved
-    m._api_conf = {guild_id: MagicMock()}
+    m.bot = api_bot(guild_id)
     return m
 
 
@@ -37,7 +38,7 @@ class TestApiClientBoundary:
         mock_api.leagues_list.side_effect = api_exception(404, "League not found", code=ErrorCodeEnum.NOT_FOUND)
 
         with (
-            patch("rsc.abc.ApiClient"),
+            patch("rsc.api.ApiClient"),
             patch("rsc.leagues.leagues.LeaguesApi", return_value=mock_api),
             pytest.raises(NotFoundError) as caught,
         ):
@@ -53,7 +54,7 @@ class TestApiClientBoundary:
         mock_api.leagues_list.side_effect = TimeoutError()
 
         with (
-            patch("rsc.abc.ApiClient"),
+            patch("rsc.api.ApiClient"),
             patch("rsc.leagues.leagues.LeaguesApi", return_value=mock_api),
             pytest.raises(TimeoutError),
         ):

@@ -10,8 +10,8 @@ tests/postgres.py instead.
 """
 
 from collections.abc import Callable
-from types import SimpleNamespace
 from typing import TypeVar
+from unittest.mock import MagicMock
 
 from pydantic import SecretStr
 
@@ -47,11 +47,14 @@ class MemoryStore(Store):
         self.settings = MemorySettings(guild_id, docs)
 
 
-def api_bot(guild_id: int, *, league: int | None = None, url: str | None = API_URL, key: str | None = API_KEY) -> SimpleNamespace:
-    """A stand-in bot for a mixin under test. It has `store` and `api`, and nothing else.
+def api_bot(guild_id: int, *, league: int | None = None, url: str | None = API_URL, key: str | None = API_KEY) -> MagicMock:
+    """A stand-in bot for a mixin under test. It has `store` and `api`, and any other attribute raises.
 
     The guild has the API configured unless `url` or `key` is None, and has no league unless
-    one is given. Change `bot.store.settings` to change what `bot.api` answers.
+    one is given. Change `bot.store.settings` to change what `bot.api` answers. A test with a
+    bot of its own takes the service from this one, as `bot.api = api_bot(...).api`.
     """
-    store = MemoryStore(guild_id, GuildSettings(api_url=url, api_key=SecretStr(key) if key else None, league=league))
-    return SimpleNamespace(store=store, api=ApiService(store.settings))
+    bot = MagicMock(spec=["store", "api"])
+    bot.store = MemoryStore(guild_id, GuildSettings(api_url=url, api_key=SecretStr(key) if key else None, league=league))
+    bot.api = ApiService(bot.store.settings)
+    return bot
