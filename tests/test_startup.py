@@ -16,7 +16,6 @@ from aiohttp import (
     ServerTimeoutError,
 )
 
-import rsc
 from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollButton
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
@@ -418,25 +417,6 @@ def _unloadable_cog(**attrs):
 
 
 class TestCogLoad:
-    async def test_refuses_to_load_without_database_url(self, monkeypatch):
-        monkeypatch.delenv("DATABASE_URL", raising=False)
-        monkeypatch.delenv("SENTRY_DSN", raising=False)
-        bot = MagicMock(add_cog=AsyncMock())
-
-        with pytest.raises(RuntimeError, match="DATABASE_URL is not set"):
-            await rsc.setup(bot)
-
-        bot.add_cog.assert_not_awaited()
-
-    async def test_fills_the_settings_cache_before_setup(self):
-        calls = []
-        store = MagicMock(start=AsyncMock(side_effect=lambda: calls.append("store")))
-        cog = _create_cog(store=store, setup=AsyncMock(side_effect=lambda: calls.append("setup")))
-
-        await cog.cog_load()
-
-        assert calls == ["store", "setup"]
-
     async def test_a_script_changing_the_guild_settings_rebuilds_the_api_and_league(self, store, second_store, mock_guild):
         cog = _create_cog(
             store=store,
@@ -458,14 +438,6 @@ class TestCogLoad:
         assert cog._api_conf[mock_guild.id].host == "https://api.example.com"
         assert cog._api_conf[mock_guild.id].api_key == {"Api-Key": "key"}
         assert cog._league[mock_guild.id] == 3
-
-    async def test_a_database_that_cannot_be_reached_fails_the_load(self):
-        cog = _create_cog(store=MagicMock(start=AsyncMock(side_effect=OSError("connection refused"))), setup=AsyncMock())
-
-        with pytest.raises(OSError, match="connection refused"):
-            await cog.cog_load()
-
-        cog.setup.assert_not_awaited()
 
 
 class TestCogUnload:
@@ -509,12 +481,13 @@ class TestCogUnload:
         finally:
             root.removeHandler(recorder)
 
-    async def test_closes_the_store(self):
+    async def test_leaves_the_store_open_for_the_bot(self):
+        """The bot owns the store and closes it after the cog is gone."""
         cog = _unloadable_cog()
 
         await cog.cog_unload()
 
-        cog.store.close.assert_awaited_once()
+        cog.store.close.assert_not_awaited()
 
 
 class TestStartWebapp:
@@ -531,7 +504,7 @@ class TestStartWebapp:
 
     async def test_bind_failure_is_not_fatal(self):
         """A dead webhook listener must not stop the guild caches from loading."""
-        cog = _create_cog(_web_runner=None, _web_site=None, _combines_runner=MagicMock(), _devleague_runner=MagicMock())
+        cog = _create_cog(bot=MagicMock(), _web_runner=None, _web_site=None, _combines_runner=MagicMock(), _devleague_runner=MagicMock())
 
         runner = AsyncMock()
         site = AsyncMock()
@@ -545,9 +518,20 @@ class TestStartWebapp:
         runner.cleanup.assert_awaited_once()
         assert cog._web_runner is None
 
+    async def test_listens_on_the_host_and_port_from_the_settings(self):
+        bot = MagicMock(settings=MagicMock(web_host="127.0.0.2", web_port=9123))
+        cog = _create_cog(bot=bot, _web_runner=None, _web_site=None, _combines_runner=MagicMock(), _devleague_runner=MagicMock())
+
+        with patch("rsc.core.web") as mock_web:
+            runner = mock_web.AppRunner.return_value = AsyncMock()
+            mock_web.TCPSite.return_value = AsyncMock()
+            await cog.start_webapp()
+
+        mock_web.TCPSite.assert_called_once_with(runner, "127.0.0.2", 9123)
+
     async def test_registers_lobby_routes_on_each_systems_runner(self):
         combines, devleague = MagicMock(), MagicMock()
-        cog = _create_cog(_web_runner=None, _web_site=None, _combines_runner=combines, _devleague_runner=devleague)
+        cog = _create_cog(bot=MagicMock(), _web_runner=None, _web_site=None, _combines_runner=combines, _devleague_runner=devleague)
 
         with patch("rsc.core.web") as mock_web:
             mock_web.AppRunner.return_value = AsyncMock()

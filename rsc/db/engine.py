@@ -1,4 +1,4 @@
-"""Engine and transaction wiring. Nothing here imports Red or discord."""
+"""Engine and transaction wiring. Nothing here imports discord."""
 
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_en
 @dataclass(frozen=True, slots=True)
 class DatabaseConfig:
     """`url` is a PostgreSQL URL such as `postgresql://user:pass@host/db`. The asyncpg driver is
-    filled in. During the Red phase it comes from the `DATABASE_URL` environment variable."""
+    filled in. The bot passes the `DATABASE_URL` setting (`rsc.config.BotSettings`)."""
 
     url: str
     pool_size: int = 5

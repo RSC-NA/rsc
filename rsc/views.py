@@ -4,7 +4,7 @@ from typing import Any
 
 import discord
 from discord.ui import ActionRow, Container, Item, Separator, TextDisplay, TextInput
-from redbot.core.bot import Red
+from rsc.bot import RSCBot
 from rscapi.models.league import League
 
 from rsc.abc import RSCMixIn
@@ -22,7 +22,7 @@ async def ready_cog(interaction: discord.Interaction, guild: discord.Guild) -> R
     Call it after deferring: it answers with a followup.
     """
     bot = interaction.client
-    cog = bot.get_cog(RSC_COG_NAME) if isinstance(bot, Red) else None
+    cog = bot.get_cog(RSC_COG_NAME) if isinstance(bot, RSCBot) else None
     if isinstance(cog, RSCMixIn) and cog._api_conf.get(guild.id) and cog._league.get(guild.id):
         return cog
     log.warning(f"[{guild.name}] Button clicked before {RSC_COG_NAME} was ready")

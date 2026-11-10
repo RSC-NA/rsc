@@ -21,12 +21,12 @@ from tests.utils import command_callback
 
 
 class Poller(EventMixIn):
-    """Minimal harness: no Red bot, no task loop, no live API."""
+    """Minimal harness: no real bot, no task loop, no live API."""
 
     def __init__(self, store: Store, events: list[LeagueEventData]):
         self.store = store
-        self.bot = MagicMock()
-        self.bot.dispatch = MagicMock()
+        self.dispatch = MagicMock()
+        self.bot = MagicMock(dispatch=self.dispatch)
         self._api_conf = {1: MagicMock(spec=Configuration)}
         self._league = {1: 1}
         self._event_state = {}
@@ -130,7 +130,7 @@ class TestBootstrap:
         assert (await cursor_of(store)).confirmed_id == 5
         assert (await cursor_of(store)).confirmed_created_at is not None
         assert poller.sent == []
-        assert poller.bot.dispatch.call_count == 0
+        assert poller.dispatch.call_count == 0
 
     async def test_empty_api_still_records_a_timestamp(self, guild, store):
         """Otherwise it would re-bootstrap forever and never bound its fetches."""
@@ -150,7 +150,7 @@ class TestSteadyState:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 3
+        assert poller.dispatch.call_count == 3
         assert sum(len(call["embeds"]) for call in poller.sent) == 3
         assert sorted((await cursor_of(store)).seen_ids) == [6, 7, 8]
         assert (await cursor_of(store)).total_processed == 3
@@ -162,7 +162,7 @@ class TestSteadyState:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        event_name, _guild, event = poller.bot.dispatch.call_args.args
+        event_name, _guild, event = poller.dispatch.call_args.args
         assert event_name == "rsc_league_event"
         assert isinstance(event, LeagueEventData)
 
@@ -184,7 +184,7 @@ class TestSteadyState:
         second = make_poller(store, events)
         await second.poll_league_events(guild, state)
 
-        assert second.bot.dispatch.call_count == 0
+        assert second.dispatch.call_count == 0
         assert second.sent == []
 
 
@@ -210,7 +210,7 @@ class TestDiscordOutput:
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.sent == [], "filtered event must not be posted"
-        assert poller.bot.dispatch.call_count == 1, "filtered event must still dispatch"
+        assert poller.dispatch.call_count == 1, "filtered event must still dispatch"
         assert sorted((await cursor_of(store)).seen_ids) == [6], "filtered event must still advance the cursor"
 
     async def test_unconfigured_channel_still_advances(self, guild, store):
@@ -221,7 +221,7 @@ class TestDiscordOutput:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 3
+        assert poller.dispatch.call_count == 3
         assert sorted((await cursor_of(store)).seen_ids) == [6, 7, 8]
 
     async def test_oversized_backlog_posts_a_summary_instead(self, guild, store):
@@ -244,7 +244,7 @@ class TestDiscordOutput:
 
         assert (await cursor_of(store)).confirmed_id == 999
         assert sorted((await cursor_of(store)).seen_ids) == []
-        assert poller.bot.dispatch.call_count == 0, "skipped events must not be dispatched"
+        assert poller.dispatch.call_count == 0, "skipped events must not be dispatched"
 
 
 class TestScope:
@@ -311,8 +311,8 @@ class TestScope:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == MAX_EVENTS_PER_TICK
-        dispatched = [c.args[2].id for c in poller.bot.dispatch.call_args_list]
+        assert poller.dispatch.call_count == MAX_EVENTS_PER_TICK
+        dispatched = [c.args[2].id for c in poller.dispatch.call_args_list]
         assert dispatched == list(range(106, 106 + MAX_EVENTS_PER_TICK))
 
     async def test_global_events_are_processed_when_returned(self, guild, store):
@@ -321,8 +321,8 @@ class TestScope:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 1
-        _name, _guild, event = poller.bot.dispatch.call_args.args
+        assert poller.dispatch.call_count == 1
+        _name, _guild, event = poller.dispatch.call_args.args
         assert event.is_global
 
 
@@ -341,7 +341,7 @@ class TestLeagueScoping:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 0
+        assert poller.dispatch.call_count == 0
 
     async def test_other_league_does_not_run_handlers(self, guild, store, monkeypatch):
         """The concrete hazard: a sibling league's `PTR` announcing a foreign
@@ -385,7 +385,7 @@ class TestLeagueScoping:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 1
+        assert poller.dispatch.call_count == 1
 
     async def test_own_league_is_in_scope(self, guild, store):
         await prime(store, include_global=True)
@@ -393,7 +393,7 @@ class TestLeagueScoping:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 1
+        assert poller.dispatch.call_count == 1
 
 
 class TestGating:
@@ -402,7 +402,7 @@ class TestGating:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert poller.bot.dispatch.call_count == 0
+        assert poller.dispatch.call_count == 0
         assert await store.event_cursors.get(1) is None
 
     async def test_unconfigured_api_is_a_no_op(self, guild, store):
@@ -438,7 +438,7 @@ class TestHandlers:
         await poller.poll_league_events(guild, EventPollState())
 
         assert sorted((await cursor_of(store)).seen_ids) == [6]
-        assert poller.bot.dispatch.call_count == 1
+        assert poller.dispatch.call_count == 1
 
 
 class TestCursorRace:

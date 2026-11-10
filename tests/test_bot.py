@@ -1,0 +1,418 @@
+"""`RSCBot` with no Discord connection: what it is built with, what it sends, and how it starts and stops."""
+
+import asyncio
+import io
+import logging
+import sys
+from unittest.mock import AsyncMock, MagicMock
+
+import asyncpg
+import discord
+import pytest
+from discord.ext import commands
+from pydantic import SecretStr
+from sqlalchemy.engine import URL
+
+from rsc.bot import COG_EXTENSION, DEV_EXTENSION, RSCBot
+from rsc.config import BotSettings
+from rsc.const import RSC_COG_NAME
+from rsc.core import RSC
+from rsc.db import GuildSettings
+from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, configure_logging
+from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
+
+from .discord_wire import APPLICATION_ID, CHANNEL_ID, connect_wire, deliver_interaction, slash_command
+
+OWNER_ID = 1001
+MEMBER_ID = 2002
+
+
+def _settings(database_url: str = "postgresql://offline.invalid/offline") -> BotSettings:
+    return BotSettings(
+        discord_token=SecretStr("not-a-real-token"),
+        database_url=SecretStr(database_url),
+        owner_ids=frozenset({OWNER_ID}),
+        web_port=0,
+        _env_file=None,
+    )
+
+
+@pytest.fixture
+async def bot():
+    """A bot that never touches its database. Enough for everything but the startup path."""
+    bot = RSCBot(_settings())
+    async with bot:
+        yield bot
+
+
+@pytest.fixture
+def wire(bot, monkeypatch):
+    return connect_wire(bot, monkeypatch)
+
+
+def _rsc_cog(bot: RSCBot) -> RSC:
+    cog = bot.get_cog(RSC_COG_NAME)
+    assert isinstance(cog, RSC)
+    return cog
+
+
+def _listener_address(bot: RSCBot) -> tuple[str, int]:
+    runner = _rsc_cog(bot)._web_runner
+    assert runner is not None
+    ((host, port),) = runner.addresses
+    return host, port
+
+
+def _dsn(url: URL) -> str:
+    return url.render_as_string(hide_password=False)
+
+
+async def _bot_connections(url: URL) -> int:
+    """How many connections the bot holds on its database, as PostgreSQL sees it."""
+    conn = await asyncpg.connect(_dsn(url.set(drivername="postgresql")))
+    try:
+        return await conn.fetchval(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND application_name = 'rsc-bot'"
+        )
+    finally:
+        await conn.close()
+
+
+class TestConstruction:
+    def test_it_is_a_sharded_bot_with_no_help_command(self, bot):
+        assert isinstance(bot, commands.AutoShardedBot)
+        assert bot.help_command is None
+
+    def test_intents_cover_members_presences_voice_and_message_content(self, bot):
+        assert bot.intents.members
+        assert bot.intents.presences
+        assert bot.intents.message_content
+        assert bot.intents.voice_states
+        assert bot.intents.guilds
+
+    async def test_only_the_configured_ids_are_owners(self, bot, monkeypatch):
+        """discord.py would ask Discord who owns the application and accept every team member."""
+        application_info = AsyncMock(side_effect=AssertionError("asked Discord for the application owner"))
+        monkeypatch.setattr(bot, "application_info", application_info)
+
+        assert await bot.is_owner(discord.Object(id=OWNER_ID)) is True
+        assert await bot.is_owner(discord.Object(id=MEMBER_ID)) is False
+        application_info.assert_not_awaited()
+
+
+class TestAllowedMentions:
+    """A send that passes a partial AllowedMentions is merged with the bot's default, on every send path."""
+
+    async def test_a_channel_send_allowing_users_cannot_ping_everyone_or_roles(self, bot, wire):
+        channel = bot.get_partial_messageable(CHANNEL_ID)
+
+        await channel.send("<@1> @everyone <@&2>", allowed_mentions=discord.AllowedMentions(users=True))
+
+        (request,) = wire.sent
+        assert request.message["allowed_mentions"]["parse"] == ["users"]
+
+    async def test_a_channel_send_allowing_roles_cannot_ping_everyone(self, bot, wire):
+        channel = bot.get_partial_messageable(CHANNEL_ID)
+
+        await channel.send("@everyone <@&2>", allowed_mentions=discord.AllowedMentions(roles=True))
+
+        (request,) = wire.sent
+        assert "everyone" not in request.message["allowed_mentions"]["parse"]
+        assert "roles" in request.message["allowed_mentions"]["parse"]
+
+    async def test_a_plain_channel_send_cannot_ping_everyone_or_roles(self, bot, wire):
+        await bot.get_partial_messageable(CHANNEL_ID).send("@everyone <@&2>")
+
+        (request,) = wire.sent
+        assert request.message["allowed_mentions"]["parse"] == ["users"]
+
+    async def test_an_interaction_response_allowing_users_cannot_ping_everyone_or_roles(self, bot, wire):
+        interaction = discord.Interaction(data=slash_command("whatami", user_id=MEMBER_ID), state=bot._connection)
+
+        await interaction.response.send_message("<@1> @everyone", allowed_mentions=discord.AllowedMentions(users=True))
+
+        (request,) = wire.to("/callback")
+        assert request.message["allowed_mentions"]["parse"] == ["users"]
+
+    async def test_an_interaction_response_allowing_roles_cannot_ping_everyone(self, bot, wire):
+        interaction = discord.Interaction(data=slash_command("whatami", user_id=MEMBER_ID), state=bot._connection)
+
+        await interaction.response.send_message("@everyone <@&2>", allowed_mentions=discord.AllowedMentions(roles=True))
+
+        (request,) = wire.to("/callback")
+        assert "everyone" not in request.message["allowed_mentions"]["parse"]
+        assert "roles" in request.message["allowed_mentions"]["parse"]
+
+    async def test_a_followup_allowing_users_cannot_ping_everyone_or_roles(self, bot, wire):
+        interaction = discord.Interaction(data=slash_command("whatami", user_id=MEMBER_ID), state=bot._connection)
+
+        await interaction.followup.send("<@1> @everyone", allowed_mentions=discord.AllowedMentions(users=True))
+
+        (request,) = wire.to("/webhooks/")
+        assert request.message["allowed_mentions"]["parse"] == ["users"]
+
+    async def test_a_followup_allowing_roles_cannot_ping_everyone(self, bot, wire):
+        interaction = discord.Interaction(data=slash_command("whatami", user_id=MEMBER_ID), state=bot._connection)
+
+        await interaction.followup.send("@everyone <@&2>", allowed_mentions=discord.AllowedMentions(roles=True))
+
+        (request,) = wire.to("/webhooks/")
+        assert "everyone" not in request.message["allowed_mentions"]["parse"]
+
+
+class Listener(commands.Cog):
+    def __init__(self):
+        self.heard: list[str] = []
+
+    @commands.Cog.listener()
+    async def on_message(self, message: discord.Message):
+        self.heard.append(message.content)
+
+
+class TestMessages:
+    async def test_a_message_is_never_run_as_a_prefix_command_but_listeners_still_get_it(self, bot, caplog, capsys):
+        listener = Listener()
+        await bot.add_cog(listener)
+        process_commands = AsyncMock()
+        bot.process_commands = process_commands
+        message = MagicMock(spec=discord.Message, content=f"<@{APPLICATION_ID}> help me with the rules")
+
+        with caplog.at_level(logging.ERROR):
+            bot.dispatch("message", message)
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+
+        assert listener.heard == [f"<@{APPLICATION_ID}> help me with the rules"]
+        process_commands.assert_not_awaited()
+        assert caplog.records == []
+        assert "CommandNotFound" not in capsys.readouterr().err
+
+
+class TestDevSync:
+    @pytest.fixture
+    async def dev_bot(self, bot, monkeypatch):
+        await bot.load_extension(DEV_EXTENSION)
+        sync = AsyncMock(return_value=[MagicMock(spec=discord.app_commands.AppCommand, name=name) for name in ("whatami", "dev")])
+        for command, name in zip(sync.return_value, ("whatami", "dev"), strict=True):
+            command.name = name
+        monkeypatch.setattr(bot.tree, "sync", sync)
+        return bot
+
+    async def test_dev_is_hidden_from_non_admins_and_from_dms(self, dev_bot):
+        group = dev_bot.tree.get_command("dev")
+
+        assert isinstance(group, discord.app_commands.Group)
+        assert group.default_permissions == discord.Permissions(administrator=True)
+        assert group.guild_only is True
+
+    async def test_an_owner_syncs_and_is_told_what_was_synced(self, dev_bot, wire):
+        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        dev_bot.tree.sync.assert_awaited_once_with()
+        (reply,) = wire.to("/webhooks/")
+        assert reply.message["content"] == "Synced 2 commands with Discord.\n`/dev` `/whatami`"
+        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+
+    async def test_a_non_owner_is_refused_and_nothing_is_synced(self, dev_bot, wire):
+        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=MEMBER_ID))
+
+        dev_bot.tree.sync.assert_not_awaited()
+        (reply,) = wire.sent
+        assert reply.message["content"] == "You are not permitted to use this command."
+        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+
+    async def test_an_interaction_from_a_bot_is_ignored(self, dev_bot, wire):
+        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=OWNER_ID, user_is_bot=True))
+
+        dev_bot.tree.sync.assert_not_awaited()
+        assert wire.sent == []
+
+
+@pytest.fixture
+async def started(migrated_url):
+    """A bot built from settings that point at a migrated test database, taken through its real startup path."""
+    bot = RSCBot(_settings(_dsn(migrated_url)))
+    async with bot:
+        await bot.setup_hook()
+        yield bot
+
+
+class TestStartup:
+    async def test_setup_loads_the_cog_onto_a_started_store(self, started):
+        bot = started
+
+        assert _rsc_cog(bot).store is bot.store
+        assert bot.store.settings.get(GuildSettings, 1) == GuildSettings()
+
+    async def test_the_tree_holds_exactly_the_allowlist(self, started):
+        bot = started
+
+        assert {command.name for command in bot.tree.get_commands()} == SYNCED_COMMANDS
+
+    async def test_a_sync_sends_discord_exactly_the_allowlist(self, started, monkeypatch):
+        bot = started
+        wire = connect_wire(bot, monkeypatch)
+
+        names = await bot.sync_commands()
+
+        (request,) = wire.sent
+        assert request.method == "PUT"
+        assert request.url.endswith(f"/applications/{APPLICATION_ID}/commands")
+        assert {command["name"] for command in request.body} == SYNCED_COMMANDS
+        assert UNPUBLISHED_COMMANDS.isdisjoint(command["name"] for command in request.body)
+        assert set(names) == SYNCED_COMMANDS
+
+    @pytest.mark.parametrize("name", sorted(UNPUBLISHED_COMMANDS))
+    async def test_an_unpublished_command_cannot_be_invoked(self, started, monkeypatch, name):
+        bot = started
+        wire = connect_wire(bot, monkeypatch)
+
+        await deliver_interaction(bot, slash_command(name, user_id=OWNER_ID))
+
+        (reply,) = wire.sent
+        assert reply.message["content"] == "Command not found."
+
+    async def test_a_published_command_answers(self, started, monkeypatch):
+        bot = started
+        wire = connect_wire(bot, monkeypatch)
+
+        await deliver_interaction(bot, slash_command("whatami", user_id=MEMBER_ID))
+
+        (reply,) = wire.sent
+        assert reply.message["embeds"][0]["title"] == "What Am I?"
+
+    async def test_the_web_listener_is_bound_to_the_configured_address(self, started):
+        bot = started
+        host, port = _listener_address(bot)
+
+        _, writer = await asyncio.open_connection(host, port)
+        writer.close()
+        await writer.wait_closed()
+
+        assert host == "127.0.0.1"
+        assert port not in (0, 8008)
+
+    async def test_a_normal_start_does_not_sync(self, migrated_url, monkeypatch):
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        sync = AsyncMock(return_value=[])
+        monkeypatch.setattr(bot.tree, "sync", sync)
+
+        async with bot:
+            await bot.setup_hook()
+
+        sync.assert_not_awaited()
+
+    async def test_a_sync_start_syncs_once_after_the_commands_are_loaded(self, migrated_url, monkeypatch):
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        loaded: list[set[str]] = []
+
+        async def sync() -> list:
+            loaded.append({command.name for command in bot.tree.get_commands()})
+            return []
+
+        monkeypatch.setattr(bot.tree, "sync", sync)
+
+        async with bot:
+            await bot.setup_hook()
+
+        assert loaded == [set(SYNCED_COMMANDS)]
+
+    async def test_closing_unloads_the_cog_and_then_closes_the_pool(self, migrated_url, monkeypatch):
+        events: list[str] = []
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        async with bot:
+            await bot.setup_hook()
+            cog = _rsc_cog(bot)
+            host, port = _listener_address(bot)
+            unload = cog.cog_unload
+
+            async def recorded_unload() -> None:
+                events.append(f"cog_unload with {await _bot_connections(migrated_url)} connections")
+                await unload()
+
+            monkeypatch.setattr(cog, "cog_unload", recorded_unload)
+            assert await _bot_connections(migrated_url) > 0
+
+        assert bot.get_cog(RSC_COG_NAME) is None
+        assert len(events) == 1
+        assert events[0] != "cog_unload with 0 connections"
+        assert await _bot_connections(migrated_url) == 0
+        with pytest.raises(OSError):
+            await asyncio.open_connection(host, port)
+
+    async def test_a_database_that_cannot_be_reached_stops_startup_before_any_command_loads(self, tmp_path):
+        # A socket folder with no server in it, so the connection fails at once.
+        bot = RSCBot(_settings(f"postgresql://nobody@/none?host={tmp_path}"))
+
+        async with bot:
+            with pytest.raises(OSError):
+                await bot.setup_hook()
+
+            assert bot.get_cog(RSC_COG_NAME) is None
+            assert bot.extensions == {}
+
+    async def test_a_cog_that_fails_to_load_leaves_the_bot_up_with_the_dev_commands(self, migrated_url, monkeypatch, caplog):
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        real_load = bot.load_extension
+
+        async def load_extension(name: str, **kwargs) -> None:
+            if name == COG_EXTENSION:
+                raise commands.ExtensionFailed(name, RuntimeError("broken cog"))
+            await real_load(name, **kwargs)
+
+        monkeypatch.setattr(bot, "load_extension", load_extension)
+
+        async with bot:
+            with caplog.at_level(logging.ERROR, logger="rsc.bot"):
+                await bot.setup_hook()
+
+            assert [command.name for command in bot.tree.get_commands()] == ["dev"]
+            assert bot.get_cog(RSC_COG_NAME) is None
+        (record,) = [r for r in caplog.records if r.name == "rsc.bot"]
+        assert record.exc_info is not None
+
+
+class TestLogCommands:
+    """`/rsc loglevel` and `/logs tail`, run against the logging the entry point sets up."""
+
+    @pytest.fixture
+    async def logged_bot(self, migrated_url, tmp_path, monkeypatch):
+        touched = ("", "rsc", "ballchasing", "discord", *LLM_PAYLOAD_LOGGERS)
+        saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
+        monkeypatch.setattr(sys, "stdout", io.StringIO())
+        bot = RSCBot(_settings(_dsn(migrated_url)), log_files=configure_logging(tmp_path, "INFO"))
+        try:
+            async with bot:
+                await bot.setup_hook()
+                yield bot
+        finally:
+            for name, (level, handlers) in saved.items():
+                logger = logging.getLogger(name)
+                for handler in set(logger.handlers) - set(handlers):
+                    logger.removeHandler(handler)
+                    handler.close()
+                logger.setLevel(level)
+
+    async def test_logs_tail_shows_the_end_of_the_bots_own_log_file(self, logged_bot, monkeypatch):
+        wire = connect_wire(logged_bot, monkeypatch)
+        logging.getLogger("rsc.core").info("a line only this test wrote")
+
+        await deliver_interaction(
+            logged_bot,
+            slash_command("logs", "tail", user_id=MEMBER_ID, guild_permissions=discord.Permissions(manage_guild=True)),
+        )
+
+        (reply,) = wire.sent
+        assert "rsc.core: a line only this test wrote" in reply.message["content"]
+        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+
+    async def test_rsc_loglevel_turns_debug_records_on_in_the_log_file(self, logged_bot, monkeypatch, tmp_path):
+        connect_wire(logged_bot, monkeypatch)
+        logging.getLogger("rsc.core").debug("debug before the command")
+
+        await deliver_interaction(logged_bot, slash_command("rsc", "loglevel", user_id=OWNER_ID, options={"level": "DEBUG"}))
+        logging.getLogger("rsc.core").debug("debug after the command")
+
+        text = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8")
+        assert "debug after the command" in text
+        assert "debug before the command" not in text

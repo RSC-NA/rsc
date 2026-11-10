@@ -27,7 +27,7 @@ from rsc.views import (
 )
 
 if TYPE_CHECKING:
-    from redbot.core.bot import Red
+    from rsc.bot import RSCBot
 
     from rsc.abc import RSCMixIn
 
@@ -164,7 +164,7 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
             returning=match["returning"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge before anything else. Every branch below hits the RSC API,
         # which can easily exceed the 3 second initial response deadline.
         await interaction.response.defer()
@@ -179,7 +179,7 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._late_error() if self.declared else self._player_error())
 
-    async def _declare(self, interaction: discord.Interaction["Red"]):
+    async def _declare(self, interaction: discord.Interaction["RSCBot"]):
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
         guild = bot.get_guild(self.guild_id)
@@ -379,7 +379,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
             active=match["active"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge before anything else. Every branch below hits the RSC API,
         # which can easily exceed the 3 second initial response deadline.
         await interaction.response.defer()
@@ -394,7 +394,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._late_error() if self.submitted else self._player_error())
 
-    async def _submit(self, interaction: discord.Interaction["Red"]):
+    async def _submit(self, interaction: discord.Interaction["RSCBot"]):
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
         guild = bot.get_guild(self.guild_id)
@@ -600,7 +600,7 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
             yes=match["choice"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge first. Recording the answer takes a lock shared with the
         # DM queue and the close sweep, which may briefly hold it.
         await interaction.response.defer()
@@ -615,7 +615,7 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._player_error())
 
-    async def _respond(self, interaction: discord.Interaction["Red"]):
+    async def _respond(self, interaction: discord.Interaction["RSCBot"]):
         # Runtime import: `rsc.admin.permfa_poll` imports this module
         from rsc.admin.permfa_poll import PREVIEW_POLL_ID  # noqa: PLC0415
 

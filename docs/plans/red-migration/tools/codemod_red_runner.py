@@ -78,8 +78,9 @@ def rewrite(source: str, *, runner: bool) -> str:
         if replacement is None or (line.strip() in RUNNER_IMPORTS and not runner):
             lines.append(line)
             continue
+        indent = line[: len(line) - len(line.lstrip())]
         ending = line[len(line.rstrip("\r\n")) :]
-        lines.extend(new + ending for new in replacement if new + ending not in lines)
+        lines.extend(indent + new + ending for new in replacement if indent + new + ending not in lines)
     result = LOGGER_NAME.sub("rsc", "".join(lines))
     return rename_red(result) if had_red else result
 

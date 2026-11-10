@@ -439,7 +439,9 @@ class TestMatchCardGathering:
         first = await mixin.match_card(guild, _match(), MatchTeamEnum.HOME)
         second = await mixin.match_card(guild, _match(), MatchTeamEnum.HOME)
         assert first.reportmatch == second.reportmatch == REPORTMATCH
-        mixin.bot.tree.fetch_commands.assert_awaited_once()
+        fetch_commands = mixin.bot.tree.fetch_commands
+        assert isinstance(fetch_commands, AsyncMock)
+        fetch_commands.assert_awaited_once()
 
     async def test_unsynced_reportmatch_is_plain_code(self):
         mixin = _mixin(bot=MagicMock(tree=MagicMock(fetch_commands=AsyncMock(return_value=[]))))

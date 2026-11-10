@@ -1,0 +1,90 @@
+"""The bot itself. `RSCBot` owns the database store and loads the commands."""
+
+import logging
+
+import discord
+from discord.ext import commands
+
+from rsc.config import BotSettings
+from rsc.db import DatabaseConfig, Store
+from rsc.logsetup import LogFiles
+from rsc.tree import RSCTree
+
+log = logging.getLogger("rsc.bot")
+
+# The owner's maintenance commands. Loaded first and kept apart from the feature cog,
+# so they still answer when the cog fails to load.
+DEV_EXTENSION = "rsc.dev"
+COG_EXTENSION = "rsc.cog"
+
+
+def bot_intents() -> discord.Intents:
+    """The default intents plus the three privileged ones.
+
+    `/userinfo` and `/serverinfo` read presences and voice states, and the member cache needs
+    `members`. Each privileged intent also has to be switched on in the developer portal.
+    """
+    intents = discord.Intents.default()
+    intents.members = True
+    intents.message_content = True
+    intents.presences = True
+    return intents
+
+
+class RSCBot(commands.AutoShardedBot):
+    def __init__(self, settings: BotSettings, *, log_files: LogFiles | None = None, sync_on_start: bool = False) -> None:
+        super().__init__(
+            # Never consulted, because on_message() below does not parse commands. It is a required argument.
+            command_prefix=commands.when_mentioned,
+            help_command=None,
+            intents=bot_intents(),
+            # A send that passes its own AllowedMentions is merged with this, so one that
+            # only says `users=True` still cannot ping @everyone or a role.
+            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False),
+            owner_ids=settings.owner_ids,
+            tree_cls=RSCTree,
+        )
+        self.settings = settings
+        # None when the process runs without log files, as tests and the preflight do.
+        self.log_files = log_files
+        self.store = Store.create(DatabaseConfig(settings.database_url.get_secret_value()))
+        self._sync_on_start = sync_on_start
+
+    async def setup_hook(self) -> None:
+        await self.store.start()
+        try:
+            await self.load_commands()
+        except commands.ExtensionError:
+            if DEV_EXTENSION not in self.extensions:
+                raise
+            # Red also stayed up without the cog. The owner can then fix it from Discord.
+            log.exception("The RSC cog failed to load. The bot is running with only the /dev commands.")
+        if self._sync_on_start:
+            await self.sync_commands()
+
+    async def load_commands(self) -> None:
+        """Load the dev commands, then the RSC cog. Raises `commands.ExtensionError` if either fails."""
+        await self.load_extension(DEV_EXTENSION)
+        await self.load_extension(COG_EXTENSION)
+
+    async def sync_commands(self) -> list[str]:
+        """Register the tree's commands with Discord. Returns the names Discord now lists."""
+        names = sorted(command.name for command in await self.tree.sync())
+        log.info(f"Synced {len(names)} commands with Discord: {', '.join(names)}")
+        return names
+
+    async def is_owner(self, user: discord.abc.User | discord.User | discord.Member, /) -> bool:
+        """Whether `user` is in `OWNER_IDS`. Discord is never asked, so a member of the application's team is not an owner."""
+        return user.id in self.settings.owner_ids
+
+    async def on_message(self, message: discord.Message, /) -> None:
+        """Do nothing with a message. The bot has no prefix commands, so none is ever parsed as one.
+
+        Cog listeners still receive every message. This only replaces the default handler, which
+        would treat a mention followed by text as a command and log an error when none matched.
+        """
+
+    async def close(self) -> None:
+        # Unloads the extensions first, so cog_unload() still has the store.
+        await super().close()
+        await self.store.close()

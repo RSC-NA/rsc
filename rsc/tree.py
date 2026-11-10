@@ -108,8 +108,6 @@ def _permission_list(permissions: list[str]) -> str:
 class RSCTree(app_commands.CommandTree[commands.Bot]):
     def __init__(self, client: commands.Bot) -> None:
         super().__init__(client)
-        # Top-level names add_command() turned away, so the preflight can report what it dropped.
-        self.unpublished: set[str] = set()
         # discord.py assigns on_error per instance, and the type checker rejects a subclass method in its place.
         self.error(reply_to_error)
 
@@ -126,10 +124,8 @@ class RSCTree(app_commands.CommandTree[commands.Bot]):
 
         A command that never enters the tree cannot be synced or invoked, however it is loaded.
         """
-        if command.name not in SYNCED_COMMANDS:
-            self.unpublished.add(command.name)
-            return
-        super().add_command(command, guild=guild, guilds=guilds, override=override)
+        if command.name in SYNCED_COMMANDS:
+            super().add_command(command, guild=guild, guilds=guilds, override=override)
 
     async def interaction_check(self, interaction: discord.Interaction[commands.Bot]) -> bool:
         return not interaction.user.bot

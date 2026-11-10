@@ -1,7 +1,6 @@
 import asyncio
 import itertools
 import logging
-import os
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -12,8 +11,9 @@ import discord
 import pytz
 import validators
 from pydantic import ValidationError
-from redbot.core import app_commands, commands
-from redbot.core.bot import Red
+from discord import app_commands
+from discord.ext import commands
+from rsc.bot import RSCBot
 from rscapi import ApiClient, Configuration
 
 from rsc.abc import CompositeMetaClass
@@ -38,7 +38,7 @@ from rsc.developer import DeveloperMixIn
 from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
-from rsc.db import BallchasingSettings, DatabaseConfig, GuildSettings, Store
+from rsc.db import BallchasingSettings, GuildSettings
 from rsc.const import API_RETRIES, API_RETRY_EXCEPTIONS, DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
@@ -90,13 +90,6 @@ DYNAMIC_ITEMS = (
 )
 
 
-def _database_config() -> DatabaseConfig:
-    url = os.environ.get("DATABASE_URL")
-    if not url:
-        raise RuntimeError("DATABASE_URL is not set. The RSC cog keeps its settings in PostgreSQL, so Red needs it in its environment.")
-    return DatabaseConfig(url)
-
-
 class RSC(
     AdminAGMMixIn,
     AdminAuditMixIn,
@@ -137,9 +130,10 @@ class RSC(
     commands.Cog,
     metaclass=CompositeMetaClass,
 ):
-    def __init__(self, bot: Red):
+    def __init__(self, bot: RSCBot):
         self.bot = bot
-        self.store = Store.create(_database_config())
+        # The bot owns the store. It starts it before this cog loads and closes it after the cog unloads.
+        self.store = bot.store
 
         # Define state of API connection
         self._api_conf: dict[int, Configuration] = {}
@@ -174,10 +168,8 @@ class RSC(
     # Setup
 
     async def cog_load(self):
-        """Perform initial bot setup on Cog reload"""
+        """Follow settings changes and prepare the caches. The bot has already started the store."""
         log.debug("In cog_load()")
-        # Before setup() and before Red adds the cog's listeners, so no settings read finds an empty cache.
-        await self.store.start()
         self.store.settings.subscribe(GuildSettings, self._guild_settings_changed)
         self.store.settings.subscribe(BallchasingSettings, self._ballchasing_settings_changed)
         try:
@@ -218,7 +210,6 @@ class RSC(
             await self._web_runner.cleanup()
             self._web_runner = None
             self._web_site = None
-        await self.store.close()
 
     async def setup(self):
         """Prepare the bot API and caches. Requires API configuration"""
@@ -442,7 +433,8 @@ class RSC(
         # Runner and Site
         runner = web.AppRunner(self._web_app)
         await runner.setup()
-        site = web.TCPSite(runner, "localhost", 8008)
+        host, port = self.bot.settings.web_host, self.bot.settings.web_port
+        site = web.TCPSite(runner, host, port)
 
         try:
             # Awaited rather than fired into a task. A bind failure used to
@@ -451,7 +443,7 @@ class RSC(
         except OSError as exc:
             # Non-fatal. The webhook endpoints are dead, but the guild caches
             # below are what the bot needs to be usable in Discord.
-            log.error(f"Unable to bind web app to localhost:8008: {exc}")
+            log.error(f"Unable to bind web app to {host}:{port}: {exc}")
             await runner.cleanup()
             return
 

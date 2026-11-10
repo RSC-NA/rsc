@@ -1,7 +1,8 @@
 import logging
 
 import discord
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 
 from rsc.abc import RSCMixIn
 from rsc.db import WelcomeSettings

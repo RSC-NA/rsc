@@ -249,7 +249,6 @@ class TestAllowlist:
         tree.add_command(settings_group)
 
         assert [command.name for command in tree.get_commands()] == ["rsc"]
-        assert tree.unpublished == set()
 
     def test_an_unlisted_command_never_enters_the_tree(self, tree):
         assert "ping" not in SYNCED_COMMANDS
@@ -258,7 +257,6 @@ class TestAllowlist:
 
         assert tree.get_commands() == []
         assert tree.get_command("ping") is None
-        assert tree.unpublished == {"ping"}
 
     def test_the_two_lists_agree_with_matching_definitions(self):
         assert command_list_problems(set(SYNCED_COMMANDS | UNPUBLISHED_COMMANDS)) == []

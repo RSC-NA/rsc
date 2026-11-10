@@ -1,4 +1,4 @@
-"""Store: the one object feature code holds (`cog.store`). Red-free and discord-free.
+"""Store: the one object feature code holds (`cog.store`). It imports nothing from discord.
 
     store = await Store.open(DatabaseConfig(url), sweep_interval=5.0)
     store.settings.get(LLMSettings, guild.id).active      # sync, memory

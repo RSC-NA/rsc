@@ -40,8 +40,8 @@ LEAGUE_ID = 1
 
 # Live API calls need far more headroom than the 10s default used by unit tests.
 INTEGRATION_TIMEOUT = 30
-# Database tests run `alembic` in a subprocess, which imports the whole cog. The first one in each
-# worker also builds the migrated template.
+# Database tests run `alembic` in a subprocess. The first one in each worker also builds the
+# migrated template.
 DATABASE_TIMEOUT = 30
 # How long to wait when probing whether the staging server is up at all.
 HEALTHCHECK_TIMEOUT = 5

@@ -19,8 +19,8 @@ def bot_owner_required():
 
     `manage_guild` controls whether a command is *visible*, but some settings
     (API credentials, the event cursor) are destructive enough that guild
-    managers should not be able to change them. This gates on Red's owner list,
-    which is the bot operator rather than any guild role.
+    managers should not be able to change them. This gates on the bot's owner list
+    (`OWNER_IDS`), which is the bot operator rather than any guild role.
     """
 
     def decorator(f):  # noqa: ANN001

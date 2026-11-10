@@ -8,7 +8,6 @@ from datetime import UTC, datetime
 import aiofiles
 import discord
 from discord import app_commands
-from redbot.logging import RotatingFileHandler
 
 from rsc.abc import RSCMixIn
 from rsc.developer.recorder import ExceptionRecorder
@@ -51,8 +50,8 @@ def _age(seconds: float) -> str:
 class DeveloperMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing DeveloperMixIn")
-        # On the root logger, so it sees task loop, view and listener errors that
-        # Red's `[p]traceback` misses. Removed again in cog_unload().
+        # On the root logger, so it sees task loop, view and listener errors as well
+        # as command errors. Removed again in cog_unload().
         self._exception_recorder = ExceptionRecorder()
         # The LLM loggers run at DEBUG for llm-debug.log. A timeout the client retried is not an error to show staff.
         self._exception_recorder.addFilter(SharedOutputFilter())
@@ -185,16 +184,6 @@ class DeveloperMixIn(RSCMixIn):
     # Functions
 
     async def get_latest_log_file(self) -> str | None:
-        """Return path to latest log handler file"""
-        latest_log_path = None
-        root_logger = logging.getLogger()
-        for fh in root_logger.handlers:
-            # Red's subclass, not the stdlib one. Only it defines `baseStem`.
-            if not isinstance(fh, RotatingFileHandler):
-                continue
-            if fh.baseStem == "latest":
-                latest_log_path = fh.baseFilename
-                break
-
-        log.debug(f"Latest log file: {latest_log_path}")
-        return latest_log_path
+        """The path of the bot's own log file, or None when the process runs without one."""
+        log_files = self.bot.log_files
+        return log_files.main.baseFilename if log_files else None

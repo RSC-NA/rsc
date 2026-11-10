@@ -31,7 +31,7 @@ async def test_site_down_says_so_once_without_raising(interaction, command, call
     with patch(f"rsc.devleague.devleague.api.{call}", AsyncMock(side_effect=SiteUnavailable("down"))):
         await command_callback(command)(MagicMock(), interaction)
 
-    # Raising would have Red post a second, generic error
+    # Raising would have the command tree post a second, generic error
     interaction.followup.send.assert_awaited_once()
     assert interaction.followup.send.await_args is not None
     assert interaction.followup.send.await_args.kwargs["ephemeral"] is True

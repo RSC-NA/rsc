@@ -8,7 +8,8 @@ from pprint import pformat
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 from rscapi import LeaguePlayersApi, TransactionsApi
 from rscapi.models.draft_input import DraftInput
 from rscapi.models.draft_pick_trade import DraftPickTrade

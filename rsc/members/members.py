@@ -4,7 +4,8 @@ import time
 from collections.abc import AsyncIterator
 
 import discord
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 from rscapi import ElevatedRolesApi, MembersApi
 from rscapi.models.activity_request import ActivityRequest
 from rscapi.models.activity_check import ActivityCheck
