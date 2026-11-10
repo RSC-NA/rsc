@@ -109,7 +109,7 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 
 - **Shell aliases.** The shell profile aliases `rm`, `cp` and `mv` to their `-i` forms. A plain `rm` in an agent command waits forever on a prompt, and one did for 69 minutes. Write `\rm -f`, `\cp -f` and `\mv -f`, and say so in every agent brief.
 - **`unset VIRTUAL_ENV`** before `uv` in the worktree. The main checkout's venv is exported in the shell.
-- **Tests and Postgres.** The apt Postgres on the dev box needs a password, so tests don't use it. `tests/postgres.py` starts a throwaway cluster with `/usr/lib/postgresql/17/bin/pg_ctl` over `127.0.0.1` (the Unix socket path would be too long), or uses `TEST_DATABASE_URL` when set, as CI does.
+- **Tests and Postgres.** The apt Postgres on the dev box needs a password, so tests don't use it. `tests/postgres.py` starts a throwaway cluster per worker with `/usr/lib/postgresql/17/bin/pg_ctl`, listening only on a Unix socket in a short `/tmp/rsc-pg-*` folder, or uses `TEST_DATABASE_URL` when set, as CI does. TCP ports were dropped because two workers could pick the same one.
 - **Lint scope.** Ruff (`force-exclude`) and ty skip `docs/`, where the evidence and codemod scripts live.
 - **Commits.** The `uv-export` pre-commit hook rewrites `requirements*.txt` whenever the lock changes. Re-stage and commit again.
 - **Type checking.** Use `uv run ty check`, never mypy. Never use `typing.cast`.
