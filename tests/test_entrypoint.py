@@ -51,8 +51,8 @@ class TestMissingSettings:
 
 
 class TestPreflight:
-    def test_check_passes_with_no_environment_database_or_discord(self, tmp_path):
-        result = _run_module("--check", cwd=tmp_path)
+    def test_check_passes_with_no_database_or_discord_whatever_the_environment_holds(self, tmp_path):
+        result = _run_module("--check", cwd=tmp_path, LOG_LEVEL="loud", WEB_PORT="not-a-port")
 
         assert result.returncode == 0, result.stderr
         assert result.stdout.strip() == "Preflight passed. Every command loaded and the command lists match."

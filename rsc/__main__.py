@@ -65,14 +65,14 @@ async def preflight() -> list[str]:
     Returns what would stop the bot from starting or would change which commands Discord gets.
     Empty means the code is fit to start. CI runs it, and it is safe to run beside a live bot.
     """
-    settings = BotSettings(
-        # Placeholders. Nothing here logs in or connects, so they are never used.
+    # Built without reading the environment, so the result depends on the code alone. The token and
+    # the database URL are placeholders that nothing uses, because nothing here logs in or connects.
+    settings = BotSettings.model_construct(
         discord_token=SecretStr("preflight"),
         database_url=SecretStr("postgresql://preflight.invalid/preflight"),
         owner_ids=frozenset({0}),
         # Any free port, so the check never collides with the running bot's listener.
         web_port=0,
-        _env_file=None,
     )
     bot = RSCBot(settings)
     async with bot:
