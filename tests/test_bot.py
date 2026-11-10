@@ -337,6 +337,36 @@ class TestStartup:
         with pytest.raises(OSError):
             await asyncio.open_connection(host, port)
 
+    async def test_the_api_service_reads_the_settings_the_bot_stores(self, started):
+        bot = started
+        assert not bot.api.has_api(1)
+
+        await bot.store.settings.update(
+            GuildSettings, 1, lambda s: s.replace(api_url="https://api.example.test", api_key=SecretStr("key"), league=3)
+        )
+
+        assert bot.api.has_api(1)
+        assert bot.api.league_id(1) == 3
+
+    async def test_closing_closes_the_api_clients_after_the_cog_unloads_and_before_the_pool(self, migrated_url, monkeypatch):
+        closed: list[dict[str, bool]] = []
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        async with bot:
+            await bot.setup_hook()
+            await bot.store.settings.update(
+                GuildSettings, 1, lambda s: s.replace(api_url="https://api.example.test", api_key=SecretStr("key"))
+            )
+            async with bot.api.client(1) as client:
+                close = client.close
+
+            async def recorded_close() -> None:
+                closed.append({"cog unloaded": bot.get_cog(RSC_COG_NAME) is None, "pool open": await _bot_connections(migrated_url) > 0})
+                await close()
+
+            monkeypatch.setattr(client, "close", recorded_close)
+
+        assert closed == [{"cog unloaded": True, "pool open": True}]
+
     async def test_a_database_that_cannot_be_reached_stops_startup_before_any_command_loads(self, tmp_path):
         # A socket folder with no server in it, so the connection fails at once.
         bot = RSCBot(_settings(f"postgresql://nobody@/none?host={tmp_path}"))

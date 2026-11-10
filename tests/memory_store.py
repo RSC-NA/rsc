@@ -4,15 +4,25 @@ It keeps `SettingsStore`'s contract: `get` never awaits and reads an unset docum
 defaults, `update` applies a pure function and then calls the subscribed listeners. Only the
 settings exist. Tests that need the real database use the `store` fixture from
 tests/postgres.py instead.
+
+`api_bot` is how a test gives a mixin its API state. It sets `GuildSettings`, and the real
+`ApiService` reads them, as it does on the running bot.
 """
 
 from collections.abc import Callable
+from types import SimpleNamespace
 from typing import TypeVar
 
-from rsc.db import Store
+from pydantic import SecretStr
+
+from rsc.api import ApiService
+from rsc.db import GuildSettings, Store
 from rsc.db.settings import Settings, SettingsStore
 
 S = TypeVar("S", bound=Settings)
+
+API_URL = "https://api.example.test/api/v1"
+API_KEY = "test-key"
 
 
 class MemorySettings(SettingsStore):
@@ -35,3 +45,13 @@ class MemorySettings(SettingsStore):
 class MemoryStore(Store):
     def __init__(self, guild_id: int, *docs: Settings) -> None:
         self.settings = MemorySettings(guild_id, docs)
+
+
+def api_bot(guild_id: int, *, league: int | None = None, url: str | None = API_URL, key: str | None = API_KEY) -> SimpleNamespace:
+    """A stand-in bot for a mixin under test. It has `store` and `api`, and nothing else.
+
+    The guild has the API configured unless `url` or `key` is None, and has no league unless
+    one is given. Change `bot.store.settings` to change what `bot.api` answers.
+    """
+    store = MemoryStore(guild_id, GuildSettings(api_url=url, api_key=SecretStr(key) if key else None, league=league))
+    return SimpleNamespace(store=store, api=ApiService(store.settings))

@@ -1,10 +1,11 @@
-"""The bot itself. `RSCBot` owns the database store and loads the commands."""
+"""The bot itself. `RSCBot` owns the database store and the API service, and loads the commands."""
 
 import logging
 
 import discord
 from discord.ext import commands
 
+from rsc.api import ApiService
 from rsc.config import BotSettings
 from rsc.db import DatabaseConfig, Store
 from rsc.logsetup import LogFiles
@@ -52,6 +53,7 @@ class RSCBot(commands.AutoShardedBot):
         # None when the process runs without log files, as tests and the preflight do.
         self.log_files = log_files
         self.store = Store.create(DatabaseConfig(settings.database_url.get_secret_value()))
+        self.api = ApiService(self.store.settings)
         self._sync_on_start = sync_on_start
 
     async def setup_hook(self) -> None:
@@ -102,6 +104,7 @@ class RSCBot(commands.AutoShardedBot):
         """
 
     async def close(self) -> None:
-        # Unloads the extensions first, so cog_unload() still has the store.
+        # Unloads the extensions first, so cog_unload() still has the store and the API.
         await super().close()
+        await self.api.close()
         await self.store.close()
