@@ -13,7 +13,7 @@ from discord.ext import commands
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
-from rsc.bot import COG_EXTENSION, DEV_EXTENSION, RSCBot
+from rsc.bot import COG_EXTENSION, RSCBot
 from rsc.config import BotSettings
 from rsc.const import RSC_COG_NAME
 from rsc.core import RSC
@@ -188,46 +188,6 @@ class TestMessages:
         assert "CommandNotFound" not in capsys.readouterr().err
 
 
-class TestDevSync:
-    @pytest.fixture
-    async def dev_bot(self, bot, monkeypatch):
-        await bot.load_extension(DEV_EXTENSION)
-        sync = AsyncMock(return_value=[MagicMock(spec=discord.app_commands.AppCommand, name=name) for name in ("whatami", "dev")])
-        for command, name in zip(sync.return_value, ("whatami", "dev"), strict=True):
-            command.name = name
-        monkeypatch.setattr(bot.tree, "sync", sync)
-        return bot
-
-    async def test_dev_is_hidden_from_non_admins_and_from_dms(self, dev_bot):
-        group = dev_bot.tree.get_command("dev")
-
-        assert isinstance(group, discord.app_commands.Group)
-        assert group.default_permissions == discord.Permissions(administrator=True)
-        assert group.guild_only is True
-
-    async def test_an_owner_syncs_and_is_told_what_was_synced(self, dev_bot, wire):
-        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=OWNER_ID))
-
-        dev_bot.tree.sync.assert_awaited_once_with()
-        (reply,) = wire.to("/webhooks/")
-        assert reply.message["content"] == "Synced 2 commands with Discord.\n`/dev` `/whatami`"
-        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
-
-    async def test_a_non_owner_is_refused_and_nothing_is_synced(self, dev_bot, wire):
-        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=MEMBER_ID))
-
-        dev_bot.tree.sync.assert_not_awaited()
-        (reply,) = wire.sent
-        assert reply.message["content"] == "You are not permitted to use this command."
-        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
-
-    async def test_an_interaction_from_a_bot_is_ignored(self, dev_bot, wire):
-        await deliver_interaction(dev_bot, slash_command("dev", "sync", user_id=OWNER_ID, user_is_bot=True))
-
-        dev_bot.tree.sync.assert_not_awaited()
-        assert wire.sent == []
-
-
 @pytest.fixture
 async def started(migrated_url):
     """A bot built from settings that point at a migrated test database, taken through its real startup path."""
@@ -235,6 +195,43 @@ async def started(migrated_url):
     async with bot:
         await bot.setup_hook()
         yield bot
+
+
+class TestDevSync:
+    async def test_dev_is_hidden_from_non_admins_and_from_dms(self, started):
+        group = started.tree.get_command("dev")
+
+        assert isinstance(group, discord.app_commands.Group)
+        assert group.default_permissions == discord.Permissions(administrator=True)
+        assert group.guild_only is True
+
+    async def test_an_owner_syncs_the_allowlist_and_is_told_what_was_synced(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        (sync,) = wire.to("/commands")
+        assert {command["name"] for command in sync.body} == SYNCED_COMMANDS
+        (reply,) = wire.to("/webhooks/")
+        assert reply.message["content"].startswith("Synced 62 commands with Discord.\n`/8ball` `/accolades` ")
+        assert all(f"`/{name}`" in reply.message["content"] for name in SYNCED_COMMANDS)
+        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+
+    async def test_a_non_owner_is_refused_and_nothing_is_synced(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=MEMBER_ID))
+
+        (reply,) = wire.sent
+        assert reply.message["content"] == "You are not permitted to use this command."
+        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+
+    async def test_an_interaction_from_a_bot_is_ignored(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID, user_is_bot=True))
+
+        assert wire.sent == []
 
 
 class TestStartup:
@@ -351,8 +348,7 @@ class TestStartup:
             assert bot.get_cog(RSC_COG_NAME) is None
             assert bot.extensions == {}
 
-    async def test_a_cog_that_fails_to_load_leaves_the_bot_up_with_the_dev_commands(self, migrated_url, monkeypatch, caplog):
-        bot = RSCBot(_settings(_dsn(migrated_url)))
+    def _break_the_cog(self, bot, monkeypatch) -> None:
         real_load = bot.load_extension
 
         async def load_extension(name: str, **kwargs) -> None:
@@ -361,6 +357,24 @@ class TestStartup:
             await real_load(name, **kwargs)
 
         monkeypatch.setattr(bot, "load_extension", load_extension)
+
+    async def test_a_sync_is_refused_while_the_cog_is_broken_so_discord_keeps_its_commands(self, migrated_url, monkeypatch, caplog):
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        self._break_the_cog(bot, monkeypatch)
+        wire = connect_wire(bot, monkeypatch)
+
+        async with bot:
+            await bot.setup_hook()
+            await deliver_interaction(bot, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        assert wire.to("/commands") == []
+        (reply,) = wire.to("/webhooks/")
+        assert reply.message["content"].startswith("Not synced. 61 commands are not loaded")
+        assert "Not synced." in caplog.text
+
+    async def test_a_cog_that_fails_to_load_leaves_the_bot_up_with_the_dev_commands(self, migrated_url, monkeypatch, caplog):
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        self._break_the_cog(bot, monkeypatch)
 
         async with bot:
             with caplog.at_level(logging.ERROR, logger="rsc.bot"):

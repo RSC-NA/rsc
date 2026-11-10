@@ -41,6 +41,8 @@ The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/de
 
 The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, and `/dev sync` (bot owner only) does it from Discord and replies with the list. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
 
+A sync replaces Discord's whole command list. So `RSCBot.sync_commands()` refuses to run while any command in `SYNCED_COMMANDS` is not loaded, which is the case when the cog failed to load. Without that, a sync from a half-started bot would delete every command but `/dev` for every member.
+
 ### Command errors
 
 `reply_to_error()` in [rsc/tree.py](../rsc/tree.py) handles every error a slash command raises. It checks the error types in this order:

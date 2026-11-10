@@ -4,7 +4,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from rsc.bot import RSCBot
+from rsc.bot import RSCBot, SyncRefusedError
 
 
 async def _is_owner(interaction: discord.Interaction[RSCBot]) -> bool:
@@ -27,7 +27,11 @@ class Dev(commands.Cog):
     @app_commands.check(_is_owner)
     async def sync(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
-        names = await self.bot.sync_commands()
+        try:
+            names = await self.bot.sync_commands()
+        except SyncRefusedError as exc:
+            await interaction.followup.send(str(exc), ephemeral=True)
+            return
         listing = " ".join(f"`/{name}`" for name in names)
         await interaction.followup.send(f"Synced {len(names)} commands with Discord.\n{listing}", ephemeral=True)
 

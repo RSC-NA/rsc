@@ -8,7 +8,7 @@ from discord.ext import commands
 from rsc.config import BotSettings
 from rsc.db import DatabaseConfig, Store
 from rsc.logsetup import LogFiles
-from rsc.tree import RSCTree
+from rsc.tree import SYNCED_COMMANDS, RSCTree
 
 log = logging.getLogger("rsc.bot")
 
@@ -16,6 +16,10 @@ log = logging.getLogger("rsc.bot")
 # so they still answer when the cog fails to load.
 DEV_EXTENSION = "rsc.dev"
 COG_EXTENSION = "rsc.cog"
+
+
+class SyncRefusedError(Exception):
+    """A sync would have removed commands from Discord, so nothing was sent. The message says why."""
 
 
 def bot_intents() -> discord.Intents:
@@ -60,7 +64,10 @@ class RSCBot(commands.AutoShardedBot):
             # Red also stayed up without the cog. The owner can then fix it from Discord.
             log.exception("The RSC cog failed to load. The bot is running with only the /dev commands.")
         if self._sync_on_start:
-            await self.sync_commands()
+            try:
+                await self.sync_commands()
+            except SyncRefusedError as exc:
+                log.error(str(exc))
 
     async def load_commands(self) -> None:
         """Load the dev commands, then the RSC cog. Raises `commands.ExtensionError` if either fails."""
@@ -68,7 +75,17 @@ class RSCBot(commands.AutoShardedBot):
         await self.load_extension(COG_EXTENSION)
 
     async def sync_commands(self) -> list[str]:
-        """Register the tree's commands with Discord. Returns the names Discord now lists."""
+        """Register the tree's commands with Discord. Returns the names Discord now lists.
+
+        A sync replaces Discord's whole list. With the RSC cog not loaded the tree holds only
+        `/dev`, and sending that would delete every other command for every member, so it is refused.
+        """
+        missing = SYNCED_COMMANDS - {command.name for command in self.tree.get_commands()}
+        if missing:
+            raise SyncRefusedError(
+                f"Not synced. {len(missing)} commands are not loaded, and a sync now would remove them from Discord. "
+                "Fix the RSC cog and restart the bot first."
+            )
         names = sorted(command.name for command in await self.tree.sync())
         log.info(f"Synced {len(names)} commands with Discord: {', '.join(names)}")
         return names

@@ -42,4 +42,5 @@ Both commands render through `tail_code_block()`, which keeps the end of the tex
 
 - Anyone with Manage Server can read the tail of the bot's log and the stored tracebacks, which can include API request and response details.
 - `/logs traceback` only sees exceptions logged while the cog is loaded. Its history starts empty at every restart, and holds the last 25.
+- `/dev sync` replies "Not synced." and sends Discord nothing while the `RSC` cog is not loaded. A sync replaces the whole list, so it would otherwise remove every other command. Fix the cog and restart first.
 - `/dev` lives in its own extension, outside the `RSC` cog, so it still answers when the cog fails to load. It cannot register itself. On a new bot account, start once with `python -m rsc --sync`.
