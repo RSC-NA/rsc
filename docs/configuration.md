@@ -1,6 +1,6 @@
 # Configuration
 
-Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature. The bot's own bookkeeping is in PostgreSQL tables, except the lobby cards, which are still in Red's `Config` until the migration moves them. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
+Everything the bot needs set up in a server, in one place. All settings are **per server** (guild). They are stored in PostgreSQL as one settings document per feature. The bot's own bookkeeping is in PostgreSQL tables. Both survive restarts and updates. The bot itself reads no environment variables in production; secrets are set with commands.
 
 Each table lists the settings an admin sets. Keys the bot writes for its own bookkeeping (cursors, usage counters, open lobbies) are listed at the end. The module pages have the full detail.
 
@@ -160,7 +160,7 @@ Don't edit these by hand; they're listed so you know what a backup contains.
 | `substitutes`, `announced_trades` tables | `Transactions.Substitutes`, `Transactions.AnnouncedTrades` | Active sub contracts; trades already announced |
 | `fa_checkins` table | `FreeAgents.CheckIns` | Match-night availability board |
 | `event_cursors` table | `Events.ConfirmedId`, `ConfirmedCreatedAt`, `SeenIds`, `TotalProcessed` | The poller's cursor. `/rsc events cursor` moves it |
-| Red groups `Combines`, `DevLeague` | `LobbyMessages` | Open lobbies' cards and DM message IDs |
+| `lobbies`, `lobby_dms` tables | `Combines.LobbyMessages`, `DevLeague.LobbyMessages` | Open lobbies' cards and DM message IDs |
 | `devleague_role_users` table | `DevLeague.DevLeagueRoleUsers` | Members the bot recorded for the Dev League interest role |
 | `llm_usage` table, one row per (guild, member, day) | `LLMUsage.day`, `count`, `tokens` | Daily question and token counts per member; member `0` is the server total |
 

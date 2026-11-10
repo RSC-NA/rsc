@@ -58,7 +58,7 @@ Every `/devleaguemanager` reply is private. `disable` and `teardown` reply green
 
 ## Configuration
 
-Settings are stored in PostgreSQL as the `DevLeagueSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The members the bot has recorded for the Dev League Interest role are state, one row per (guild, member) in the `devleague_role_users` table through `store.devleague_roles` ([devleague_roles.py](../../rsc/db/state/devleague_roles.py)). `LobbyMessages` is still in the Red Config custom group `DevLeague`, keyed by guild ID. The Red key is the name the settings importer reads from Red's data.
+Settings are stored in PostgreSQL as the `DevLeagueSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The members the bot has recorded for the Dev League Interest role are state, one row per (guild, member) in the `devleague_role_users` table through `store.devleague_roles` ([devleague_roles.py](../../rsc/db/state/devleague_roles.py)). Each open match's card and message IDs are state in the `lobbies` and `lobby_dms` tables through `store.lobby_book(LobbyKind.DEV_LEAGUE, LobbyCard)` ([lobbies.py](../../rsc/db/state/lobbies.py)), replacing the Red key `LobbyMessages`. The Red key is the name the settings importer reads from Red's data.
 
 | Field | Red key | Default | Set by |
 |---|---|---|---|
@@ -66,7 +66,7 @@ Settings are stored in PostgreSQL as the `DevLeagueSettings` document ([docs.py]
 | `category` | `DevLeagueCategory` | `None` (category ID) | `/devleaguemanager category` |
 | `announce_channel` | `DevLeagueAnnounceChannel` | `None` (channel ID) | `/devleaguemanager announcements` |
 | `devleague_role_users` table | `DevLeagueRoleUsers` | no rows | `/devleague optin` and `/devleague optout`, and every automatic grant from sign-up and role sync |
-| | `LobbyMessages` | `{}` | Written by the lobby runner: match ID to the card and its message IDs, kept until teardown. See [lobbies](./lobbies.md). |
+| `lobbies` and `lobby_dms` tables | `LobbyMessages` | no rows | Written by the lobby runner: the card and its message IDs per match, kept until teardown. See [lobbies](./lobbies.md). |
 
 Roles found by name: `League` (who may join match voice channels) and `Dev League Interest` (the opt-in role). The Dev League API URL is fixed in code as `https://devleague.rscna.com`; there is no setting for it.
 
@@ -90,7 +90,7 @@ Roles found by name: `League` (who may join match voice channels) and `Dev Leagu
 - [manager.py](../../rsc/devleague/manager.py): `DevLeagueManagerMixIn`, the `/devleaguemanager` commands and the category and announcement channel lookups. `disable` turns creation off first, then ends open matches with the shared runner's `end_now`. `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py).
 - [api.py](../../rsc/devleague/api.py): `GET https://devleague.rscna.com/api/status`, `/api/check_in` and `/api/check_out`, each with `discord_id` as a query parameter. All three go through the shared request helper in [rsc/lobbies/api.py](../../rsc/lobbies/api.py), which honours proxy environment variables, has a 10 second timeout, and turns every failure into `SiteUnavailable`.
 - [models.py](../../rsc/devleague/models.py): `DevLeagueStatus` and `DevLeagueCheckInOut` (an unknown player gets back only `error`), plus aliases showing that match webhooks reuse the combines models.
-- [runner.py](../../rsc/devleague/runner.py): `DevLeague`, the Dev League settings for the shared [`LobbyRunner`](./lobbies.md): Config group, configured announcement channel, slugged channel names, the match link (`https://devleague.rscna.com/match/<id>`), and `sort_key`, which orders the category's game channels by tier, then ID, home before away. The shared runner applies it in one position update once its queue empties.
+- [runner.py](../../rsc/devleague/runner.py): `DevLeague`, the Dev League settings for the shared [`LobbyRunner`](./lobbies.md): lobby kind, configured announcement channel, slugged channel names, the match link (`https://devleague.rscna.com/match/<id>`), and `sort_key`, which orders the category's game channels by tier, then ID, home before away. The shared runner applies it in one position update once its queue empties.
 - [tiers.py](../../rsc/devleague/tiers.py): tier slug, tier rank and channel sort key helpers.
 
 The match card itself and its storage live in [rsc/combines/views.py](../../rsc/combines/views.py) and [rsc/combines/lobby.py](../../rsc/combines/lobby.py), shared with combines. On a Dev League card the title reads "Dev League <tier> Match <id>", there is no "Uploads the replays" note for Away, and the footer has no `/combines lobbyinfo` hint.

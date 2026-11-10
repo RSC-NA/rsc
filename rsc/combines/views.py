@@ -2,30 +2,21 @@
 
 One builder serves both, and the same card is DM'd to each player with a line
 telling them their team and job. The card is a pydantic model so it can be kept
-in Config and redrawn as Final when the match ends, after the voice channels and
+in the database and redrawn as Final when the match ends, after the voice channels and
 lobby details stop mattering.
 """
 
 from datetime import datetime
-from enum import StrEnum
 
 import discord
 from discord import ui
 from pydantic import BaseModel, ConfigDict
 
+from rsc.db.state.lobbies import LobbyKind, LobbyTeam
+
 
 LIVE_COLOUR = discord.Colour.green()
 FINAL_COLOUR = discord.Colour.dark_grey()
-
-
-class LobbyKind(StrEnum):
-    COMBINE = "combine"
-    DEV_LEAGUE = "devleague"
-
-
-class LobbyTeam(StrEnum):
-    HOME = "Home"
-    AWAY = "Away"
 
 
 class LobbyScore(BaseModel):

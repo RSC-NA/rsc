@@ -9,6 +9,7 @@ import asyncio
 import copy
 import json
 import logging
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
@@ -17,12 +18,12 @@ import pytest
 from rsc import const
 from rsc.combines.models import CombinesLobby
 from rsc.combines.runner import CombinesLeague
-from rsc.combines.views import LobbyScore
-from rsc.db import CombinesSettings, DevLeagueSettings
+from rsc.combines.views import LobbyCard, LobbyScore
+from rsc.db import CombinesSettings, DevLeagueSettings, Store
+from rsc.db.state.lobbies import LobbyBook, LobbyRecord
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.channels import Side
 from rsc.lobbies.runner import CATEGORY_CHANNEL_LIMIT, OVERFLOW_CATEGORIES, LobbyRunner
-from tests.memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 
@@ -71,9 +72,9 @@ def _http_error() -> discord.HTTPException:
 
 
 class Rig:
-    """One system's runner on a fake guild, with its settings getters stubbed."""
+    """One system's runner on a fake guild, with its settings getters stubbed and its lobby cards in the real database."""
 
-    def __init__(self, system: str):
+    def __init__(self, system: str, store: Store):
         self.system = system
         self.guild = MagicMock(spec=discord.Guild)
         self.guild.id = GUILD_ID
@@ -90,16 +91,14 @@ class Rig:
         self.cog.bot.get_guild.side_effect = lambda gid: self.guild if gid == GUILD_ID else None
         self.cog.combine_players_from_lobby = AsyncMock(return_value=[MagicMock(spec=discord.Member)])
         # No saved lobby cards, so teardown has nothing to mark Final unless a test adds one
-        self.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={})
+        self.cog.store = store
         self.category = self.make_category("Combines" if system == "combines" else "Dev League")
         self.category_getter = AsyncMock(return_value=self.category)
         if system == "combines":
-            self.cog.store = MemoryStore(GUILD_ID, CombinesSettings(active=True))
             self.cog._get_combines_category = self.category_getter
             self.league = CombinesLeague(self.cog)
             self.tier = "Premier"
         else:
-            self.cog.store = MemoryStore(GUILD_ID, DevLeagueSettings(active=True))
             self.cog._get_devleague_category = self.category_getter
             self.cog._get_devleague_announce_channel = AsyncMock(return_value=self.announce_channel)
             self.league = DevLeague(self.cog)
@@ -107,9 +106,36 @@ class Rig:
         self.runner = LobbyRunner(self.cog, self.league)
         self.runner.TEARDOWN_DELAY = 0
 
-    async def switch_off(self) -> None:
+    async def switch(self, *, active: bool) -> None:
         kind = CombinesSettings if self.system == "combines" else DevLeagueSettings
-        await self.cog.store.settings.update(kind, GUILD_ID, lambda s: s.replace(active=False))
+        await self.cog.store.settings.update(kind, GUILD_ID, lambda s: s.replace(active=active))
+
+    async def switch_off(self) -> None:
+        await self.switch(active=False)
+
+    @property
+    def book(self) -> LobbyBook[LobbyCard]:
+        return self.cog.store.lobby_book(self.league.kind, LobbyCard)
+
+    async def save_card(self, match_id: int) -> LobbyRecord[LobbyCard]:
+        """A saved card for the lobby, as `announce` leaves one."""
+        card = LobbyCard(
+            kind=self.league.kind,
+            lobby_id=match_id,
+            tier=self.tier,
+            lobby_name=f"rsc{match_id}",
+            lobby_pass="rsc",
+            home=(),
+            away=(),
+            lobby_maker=None,
+            home_vc_url=None,
+            away_vc_url=None,
+            match_url=self.league.match_url(self.lobby(match_id)),
+            started_at=datetime.now(UTC),
+        )
+        record = LobbyRecord(card, 1, 2, None)
+        await self.book.save(GUILD_ID, record)
+        return record
 
     def make_category(self, name: str, *, full: bool = False) -> MagicMock:
         category = _channel(discord.CategoryChannel, name)
@@ -168,8 +194,10 @@ class Rig:
 
 
 @pytest.fixture(params=["combines", "devleague"])
-def rig(request) -> Rig:
-    return Rig(request.param)
+async def rig(request, store) -> Rig:
+    rig = Rig(request.param, store)
+    await rig.switch(active=True)
+    return rig
 
 
 def _stub_create(rig: Rig, result=None) -> AsyncMock:
@@ -352,7 +380,7 @@ class TestCreateChannels:
     async def test_lobby_already_up_is_left_alone(self, rig):
         announce = self._stub_announce(rig)
         rig.guild.channels.extend([rig.lobby_channel(101, "home"), rig.lobby_channel(101, "away")])
-        rig.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={"101": {}})
+        await rig.save_card(101)
 
         assert len(await rig.runner.create_channels(rig.lobby())) == 2
         rig.category.create_voice_channel.assert_not_called()
@@ -439,13 +467,14 @@ class TestAnnounce:
             await rig.runner.announce(rig.guild, rig.lobby(), [home, away], rig.announce_channel)
 
         assert post.await_args is not None
-        _cog, _guild, _lobby, card, channel, store, active = post.await_args.args
+        _cog, _guild, _lobby, card, channel, book, active = post.await_args.args
         assert card.kind is rig.league.kind
         assert card.match_url == rig.league.match_url(rig.lobby())
         assert channel is rig.announce_channel
         assert active is rig.runner.active_lobbies
-        rig.cog.config.custom.assert_called_with("Combines" if rig.system == "combines" else "DevLeague", str(GUILD_ID))
-        assert store is rig.cog.config.custom.return_value
+        # The card is saved where this system's teardown reads it
+        await book.save(GUILD_ID, LobbyRecord(card, 1, 2, None))
+        assert await rig.book.open_ids(GUILD_ID) == [101]
 
     async def test_needs_two_channels(self, rig):
         with pytest.raises(ValueError):
@@ -496,24 +525,21 @@ class TestTeardown:
         assert isinstance(record.exc_info[1], discord.Forbidden)
 
     async def test_saved_card_is_marked_final_with_the_systems_score(self, rig):
-        entry = MagicMock()
+        entry = await rig.save_card(101)
         rig.league.final_score = AsyncMock(return_value=LobbyScore(home_wins=3, away_wins=2))
 
-        with (
-            patch("rsc.lobbies.runner.lobby_messages", AsyncMock(return_value=entry)),
-            patch("rsc.lobbies.runner.finish_lobby", AsyncMock()) as finish,
-        ):
+        with patch("rsc.lobbies.runner.finish_lobby", AsyncMock()) as finish:
             await rig.runner.teardown(rig.guild, lobby_id=101)
 
         assert finish.await_args is not None
-        assert finish.await_args.args[1] is entry
-        assert finish.await_args.args[3] == LobbyScore(home_wins=3, away_wins=2)
+        assert finish.await_args.args[3] == entry
+        assert finish.await_args.args[4] == LobbyScore(home_wins=3, away_wins=2)
 
     async def test_no_saved_card_still_deletes_the_channels(self, rig):
         channel = rig.lobby_channel(101, "home")
         rig.category.voice_channels = [channel]
 
-        with patch("rsc.lobbies.runner.lobby_messages", AsyncMock(return_value=None)), patch("rsc.lobbies.runner.finish_lobby") as finish:
+        with patch("rsc.lobbies.runner.finish_lobby") as finish:
             await rig.runner.teardown(rig.guild, lobby_id=101)
 
         finish.assert_not_called()
@@ -522,11 +548,9 @@ class TestTeardown:
     async def test_no_category_still_finishes_the_card(self, rig):
         rig.category_getter.return_value = None
         rig.league.final_score = AsyncMock(return_value=None)
+        await rig.save_card(101)
 
-        with (
-            patch("rsc.lobbies.runner.lobby_messages", AsyncMock(return_value=MagicMock())),
-            patch("rsc.lobbies.runner.finish_lobby", AsyncMock()) as finish,
-        ):
+        with patch("rsc.lobbies.runner.finish_lobby", AsyncMock()) as finish:
             await rig.runner.teardown(rig.guild, lobby_id=101)
 
         finish.assert_awaited_once()
@@ -549,9 +573,9 @@ class TestTeardown:
             order.append(("finish",))
 
         channel.delete.side_effect = lambda **kwargs: order.append(("delete",))
+        await rig.save_card(101)
         with (
             patch("rsc.lobbies.runner.asyncio.sleep", sleep),
-            patch("rsc.lobbies.runner.lobby_messages", AsyncMock(return_value=MagicMock())),
             patch("rsc.lobbies.runner.finish_lobby", finish),
         ):
             await rig.runner.teardown(rig.guild, lobby_id=101)
@@ -573,7 +597,8 @@ class TestTeardown:
 class TestOpenLobbies:
     async def test_saved_cards_and_channels_across_overflow(self, rig):
         # A lobby can have a live card but no channels, or channels but no card
-        rig.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={"101": {}, "102": {}})
+        await rig.save_card(101)
+        await rig.save_card(102)
         overflow = rig.make_category(f"{rig.category.name}-2")
         rig.guild.categories = [rig.category, overflow]
         rig.category.voice_channels = [
@@ -591,7 +616,7 @@ class TestOpenLobbies:
         assert await rig.runner.open_lobbies(rig.guild) == {104}
 
     async def test_no_category_uses_saved_cards_only(self, rig):
-        rig.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={"101": {}})
+        await rig.save_card(101)
         rig.category_getter.return_value = None
 
         assert await rig.runner.open_lobbies(rig.guild) == {101}
@@ -604,7 +629,7 @@ class TestListOpen:
         return request
 
     async def test_lists_open_lobby_ids_in_order(self, rig):
-        rig.cog.config.custom.return_value.LobbyMessages = AsyncMock(return_value={"102": {}})
+        await rig.save_card(102)
         rig.category.voice_channels = [rig.lobby_channel(101, "home")]
         rig.runner.active_lobbies.add((GUILD_ID, 103))
 

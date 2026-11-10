@@ -1,11 +1,10 @@
 """What Dev League lobbies do differently. `rsc.lobbies.runner.LobbyRunner` does the rest."""
 
 import discord
-from redbot.core.config import Group
 
 from rsc.combines.models import CombinesLobby
-from rsc.combines.views import LobbyKind
 from rsc.db import DevLeagueSettings
+from rsc.db.state.lobbies import LobbyKind
 from rsc.devleague.api import DEVLEAGUE_API_URL
 from rsc.devleague.tiers import channel_sort_key, lobby_channel_name
 from rsc.lobbies.channels import Side
@@ -18,9 +17,6 @@ class DevLeague(LobbyLeague):
     label = "Dev League match"
     noun = "match"
     nouns = "matches"
-
-    def store(self, guild: discord.Guild) -> Group:
-        return self.cog.config.custom("DevLeague", str(guild.id))
 
     async def active(self, guild: discord.Guild) -> bool:
         return self.cog.store.settings.get(DevLeagueSettings, guild.id).active

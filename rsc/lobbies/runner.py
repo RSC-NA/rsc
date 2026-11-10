@@ -22,11 +22,11 @@ from typing import TYPE_CHECKING, Any
 import discord
 import pydantic
 from aiohttp import web
-from redbot.core.config import Group
 
-from rsc.combines.lobby import LobbyMessages, finish_lobby, lobby_card, lobby_messages, post_lobby
+from rsc.combines.lobby import finish_lobby, lobby_card, post_lobby
 from rsc.combines.models import CombineEvent, CombineEventType, CombinesLobby
-from rsc.combines.views import LobbyKind, LobbyScore
+from rsc.combines.views import LobbyCard, LobbyScore
+from rsc.db.state.lobbies import LobbyBook, LobbyKind, LobbyRecord
 from rsc.lobbies.channels import Side, is_lobby_channel, parse_lobby_channel
 from rsc.utils import utils
 
@@ -68,9 +68,10 @@ class LobbyLeague(ABC):
     def __init__(self, cog: "RSCMixIn"):
         self.cog = cog
 
-    @abstractmethod
-    def store(self, guild: discord.Guild) -> Group:
-        """The Config group that keeps this system's `LobbyMessages`."""
+    @property
+    def book(self) -> LobbyBook[LobbyCard]:
+        """This system's saved lobby cards."""
+        return self.cog.store.lobby_book(self.kind, LobbyCard)
 
     @abstractmethod
     async def active(self, guild: discord.Guild) -> bool: ...
@@ -96,7 +97,7 @@ class LobbyLeague(ABC):
         """Where a lobby channel goes in its category, or None to leave it where Discord put it."""
         return None
 
-    async def final_score(self, guild: discord.Guild, entry: LobbyMessages) -> LobbyScore | None:
+    async def final_score(self, guild: discord.Guild, entry: LobbyRecord[LobbyCard]) -> LobbyScore | None:
         """The series score for the Final card, or None to show the card without one."""
         return None
 
@@ -298,7 +299,7 @@ class LobbyRunner:
 
         names = [self.league.channel_name(lobby, "home"), self.league.channel_name(lobby, "away")]
         existing = [c if isinstance(c := discord.utils.get(guild.channels, name=name), discord.VoiceChannel) else None for name in names]
-        has_card = str(lobby.id) in await self.league.store(guild).LobbyMessages()
+        has_card = await self.league.book.get(guild.id, lobby.id) is not None
         if all(existing) and has_card:
             log.warning(f"{_sentence(label)} is already up. Skipping.")
             return [c for c in existing if c]
@@ -442,7 +443,7 @@ class LobbyRunner:
             match_url=self.league.match_url(lobby),
             started_at=discord.utils.utcnow(),
         )
-        return await post_lobby(self.cog, guild, lobby, card, announce_channel, self.league.store(guild), self.active_lobbies)
+        return await post_lobby(self.cog, guild, lobby, card, announce_channel, self.league.book, self.active_lobbies)
 
     # Teardown
 
@@ -453,10 +454,9 @@ class LobbyRunner:
         self.active_lobbies.discard((guild.id, lobby_id))
 
         # The lobby details are done with, so the card turns Final with the score right away
-        store = self.league.store(guild)
-        entry = await lobby_messages(store, lobby_id)
+        entry = await self.league.book.get(guild.id, lobby_id)
         if entry:
-            await finish_lobby(self.cog, entry, store, await self.league.final_score(guild, entry))
+            await finish_lobby(self.cog, self.league.book, guild.id, entry, await self.league.final_score(guild, entry))
 
         if delay:
             await asyncio.sleep(self.TEARDOWN_DELAY)
@@ -477,7 +477,7 @@ class LobbyRunner:
     async def open_lobbies(self, guild: discord.Guild) -> set[int]:
         """IDs of every lobby queued, with a card still live, or with a voice channel still up."""
         lobby_ids = {lobby_id for guild_id, lobby_id in self.active_lobbies if guild_id == guild.id}
-        lobby_ids |= {int(k) for k in await self.league.store(guild).LobbyMessages() if k.isdigit()}
+        lobby_ids.update(await self.league.book.open_ids(guild.id))
         category = await self.league.category(guild)
         if category:
             for cat in self.categories(guild, category):

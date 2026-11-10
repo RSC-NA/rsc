@@ -1,8 +1,8 @@
 """A whole lobby's life, from the start webhook to teardown, for combines and Dev League.
 
-Runs against Red's real Config, the real DM queue, the real settings getters and
-the real player lookup. Only Discord is faked, so locking, saving and DM
-recording behave as they do in the bot. Every wait is bounded, so a hang fails
+Runs against the real database, the real DM queue, the real settings getters and
+the real player lookup. Only Discord is faked, so saving, DM recording and the
+race between a DM and teardown behave as they do in the bot. Every wait is bounded, so a hang fails
 the test instead of stalling the suite.
 """
 
@@ -10,8 +10,6 @@ import asyncio
 import copy
 import itertools
 import logging
-import uuid
-import weakref
 from types import MethodType
 from typing import TYPE_CHECKING
 from unittest.mock import AsyncMock, MagicMock, PropertyMock
@@ -19,19 +17,16 @@ from unittest.mock import AsyncMock, MagicMock, PropertyMock
 import discord
 import pytest
 from discord import ui
-from redbot.core import _drivers, data_manager
-from redbot.core import config as config_module
-from redbot.core.config import Config
 
 from rsc import const
-from rsc.combines import manager as combines_manager
 from rsc.combines.combines import CombineMixIn
 from rsc.combines.manager import CombineManagerMixIn
 from rsc.combines.models import CombinesLobby
 from rsc.combines.runner import ANNOUNCE_CHANNEL, CombinesLeague
 from rsc.combines.views import FINAL_COLOUR, LIVE_COLOUR
+from rsc.combines.views import LobbyCard
 from rsc.db import CombinesSettings, DevLeagueSettings, Store
-from rsc.devleague import devleague as devleague_cog
+from rsc.db.state.lobbies import LobbyBook
 from rsc.devleague.manager import DevLeagueManagerMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
@@ -45,23 +40,6 @@ GUILD_ID = 395806681994493964
 LOBBY_IDS = (101, 102, 103)
 # Long enough for a slow CI box, short enough that a hang is obvious
 WAIT = 5
-
-
-@pytest.fixture
-def config(tmp_path, monkeypatch) -> Config:
-    """The bot's Config on a throwaway JSON store, registered as the cog registers it."""
-    monkeypatch.setattr(data_manager, "basic_config", {**data_manager.basic_config_default, "DATA_PATH": str(tmp_path)})
-    monkeypatch.setattr(config_module, "_config_cache", weakref.WeakValueDictionary())
-    # Red's JSON driver shares its data across the process by cog name, so each test
-    # gets its own name, as Red's own test fixtures do, or settings leak between tests
-    cog_name = f"RSC{uuid.uuid4().hex}"
-    driver = _drivers.get_driver(cog_name, "6349109713", data_path_override=tmp_path)
-    conf = Config(cog_name=cog_name, unique_identifier="6349109713", driver=driver, force_registration=True)
-    conf.init_custom("Combines", 1)
-    conf.register_custom("Combines", **combines_manager.defaults_guild)
-    conf.init_custom("DevLeague", 1)
-    conf.register_custom("DevLeague", **devleague_cog.defaults_guild)
-    return conf
 
 
 @pytest.fixture
@@ -262,11 +240,10 @@ def _colour(view: ui.LayoutView) -> discord.Colour | int | None:
     return container.accent_colour
 
 
-def _cog(fake: FakeDiscord, config: Config, helper: DMHelper, store: Store | None = None) -> MagicMock:
+def _cog(fake: FakeDiscord, helper: DMHelper, store: Store | None = None) -> MagicMock:
     """The cog as the runners see it, with the real settings getters and player lookup."""
     cog = MagicMock()
     cog.bot = fake.bot
-    cog.config = config
     cog.store = store or MemoryStore(GUILD_ID)
     cog._dm_helper = helper
     cog.live_emoji = lambda: ""
@@ -280,22 +257,22 @@ def _cog(fake: FakeDiscord, config: Config, helper: DMHelper, store: Store | Non
     return cog
 
 
-async def _combines(fake: FakeDiscord, config: Config, helper: DMHelper) -> LobbyRunner:
+async def _combines(fake: FakeDiscord, store: Store, helper: DMHelper) -> LobbyRunner:
     """Combines switched on, with its category set and its announcement channel in the guild."""
     category = fake.category("Combines")
     fake.add_announce_channel(ANNOUNCE_CHANNEL)
-    cog = _cog(fake, config, helper)
+    cog = _cog(fake, helper, store)
     await cog.store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(active=True, category=category.id))
     runner = LobbyRunner(cog, CombinesLeague(cog))
     runner.TEARDOWN_DELAY = 0
     return runner
 
 
-async def _devleague(fake: FakeDiscord, config: Config, helper: DMHelper) -> LobbyRunner:
+async def _devleague(fake: FakeDiscord, store: Store, helper: DMHelper) -> LobbyRunner:
     """Dev League switched on, with its category and announcement channel set."""
     category = fake.category("Dev League")
     fake.add_announce_channel("dev-league-announcements")
-    cog = _cog(fake, config, helper)
+    cog = _cog(fake, helper, store)
     await cog.store.settings.update(
         DevLeagueSettings, GUILD_ID, lambda s: s.replace(active=True, category=category.id, announce_channel=fake.announce.id)
     )
@@ -304,7 +281,7 @@ async def _devleague(fake: FakeDiscord, config: Config, helper: DMHelper) -> Lob
     return runner
 
 
-async def _run_lifecycle(fake: FakeDiscord, store, runner: LobbyRunner, helper: DMHelper, tiers: list[str]):
+async def _run_lifecycle(fake: FakeDiscord, book: LobbyBook[LobbyCard], runner: LobbyRunner, helper: DMHelper, tiers: list[str]):
     for match_id in LOBBY_IDS:
         for i in range(1, 7):
             fake.member(match_id * 10 + i)
@@ -317,13 +294,12 @@ async def _run_lifecycle(fake: FakeDiscord, store, runner: LobbyRunner, helper: 
 
     assert len(fake.voice_channels()) == 2 * len(LOBBY_IDS)
     assert len(fake.posts) == len(LOBBY_IDS)
-    saved = await store.LobbyMessages()
-    assert sorted(map(int, saved)) == list(LOBBY_IDS)
+    assert await book.open_ids(GUILD_ID) == list(LOBBY_IDS)
 
     # Every player is DMed their copy, and each DM is recorded for teardown
     await _drain(helper, 6 * len(LOBBY_IDS))
-    saved = await store.LobbyMessages()
-    assert all(len(record["dms"]) == 6 for record in saved.values())
+    saved = [await book.get(GUILD_ID, match_id) for match_id in LOBBY_IDS]
+    assert all(record is not None and len(record.dms) == 6 for record in saved)
 
     # Teardown: the card and every DM turn Final, the VCs go, and the record is forgotten
     for match_id in LOBBY_IDS:
@@ -332,23 +308,22 @@ async def _run_lifecycle(fake: FakeDiscord, store, runner: LobbyRunner, helper: 
     await _settle(runner)
 
     assert fake.voice_channels() == []
-    assert await store.LobbyMessages() == {}
+    assert await book.open_ids(GUILD_ID) == []
     expected = {(fake.announce.id, p.id) for p in fake.posts} | {(d.channel.id, d.id) for d in fake.dms}
     assert set(fake.edits) == expected
     assert all(_colour(view) == FINAL_COLOUR for view in fake.edits.values())
-    assert not store.LobbyMessages.get_lock().locked()
 
 
 class TestCombinesLifecycle:
-    async def test_start_to_teardown(self, config, dm_helper):
+    async def test_start_to_teardown(self, store, dm_helper):
         fake = FakeDiscord()
-        runner = await _combines(fake, config, dm_helper)
+        runner = await _combines(fake, store, dm_helper)
 
-        await _run_lifecycle(fake, config.custom("Combines", str(GUILD_ID)), runner, dm_helper, ["Premier", "Elite", "Elite"])
+        await _run_lifecycle(fake, runner.league.book, runner, dm_helper, ["Premier", "Elite", "Elite"])
 
-    async def test_cards_post_live_even_when_some_players_left(self, config, dm_helper):
+    async def test_cards_post_live_even_when_some_players_left(self, store, dm_helper):
         fake = FakeDiscord()
-        runner = await _combines(fake, config, dm_helper)
+        runner = await _combines(fake, store, dm_helper)
         fake.member(1011)
 
         await runner.start_game(_request({"101": _lobby_payload(101, "Premier")}))
@@ -357,10 +332,10 @@ class TestCombinesLifecycle:
         assert fake.announce.send.await_args is not None
         assert _colour(fake.announce.send.await_args.kwargs["view"]) == LIVE_COLOUR
 
-    async def test_back_to_back_batches_all_start(self, config, dm_helper):
+    async def test_back_to_back_batches_all_start(self, store, dm_helper):
         # The night of the deadlock: a second webhook while the first batch was still running
         fake = FakeDiscord()
-        runner = await _combines(fake, config, dm_helper)
+        runner = await _combines(fake, store, dm_helper)
         for match_id in (101, 102, 103, 104):
             fake.member(match_id * 10 + 1)
 
@@ -368,25 +343,25 @@ class TestCombinesLifecycle:
         await runner.start_game(_request({"103": _lobby_payload(103, "Elite"), "104": _lobby_payload(104, "Elite")}))
         await _settle(runner)
 
-        assert sorted(map(int, await config.custom("Combines", str(GUILD_ID)).LobbyMessages())) == [101, 102, 103, 104]
+        assert await runner.league.book.open_ids(GUILD_ID) == [101, 102, 103, 104]
 
 
 class TestDevLeagueLifecycle:
-    async def test_start_to_teardown(self, config, dm_helper):
+    async def test_start_to_teardown(self, store, dm_helper):
         fake = FakeDiscord()
-        runner = await _devleague(fake, config, dm_helper)
+        runner = await _devleague(fake, store, dm_helper)
 
-        await _run_lifecycle(fake, config.custom("DevLeague", str(GUILD_ID)), runner, dm_helper, ["S+", "A", "F"])
+        await _run_lifecycle(fake, runner.league.book, runner, dm_helper, ["S+", "A", "F"])
 
-    async def test_tier_outside_the_letter_scheme_still_tears_down(self, config, dm_helper):
+    async def test_tier_outside_the_letter_scheme_still_tears_down(self, store, dm_helper):
         fake = FakeDiscord()
-        runner = await _devleague(fake, config, dm_helper)
+        runner = await _devleague(fake, store, dm_helper)
 
-        await _run_lifecycle(fake, config.custom("DevLeague", str(GUILD_ID)), runner, dm_helper, ["Tier 2", "A-", "S++"])
+        await _run_lifecycle(fake, runner.league.book, runner, dm_helper, ["Tier 2", "A-", "S++"])
 
-    async def test_back_to_back_batches_all_start(self, config, dm_helper):
+    async def test_back_to_back_batches_all_start(self, store, dm_helper):
         fake = FakeDiscord()
-        runner = await _devleague(fake, config, dm_helper)
+        runner = await _devleague(fake, store, dm_helper)
         for match_id in (101, 102, 103, 104):
             fake.member(match_id * 10 + 1)
 
@@ -394,7 +369,7 @@ class TestDevLeagueLifecycle:
         await runner.start_game(_request({"103": _lobby_payload(103, "C"), "104": _lobby_payload(104, "D")}))
         await _settle(runner)
 
-        assert sorted(map(int, await config.custom("DevLeague", str(GUILD_ID)).LobbyMessages())) == [101, 102, 103, 104]
+        assert await runner.league.book.open_ids(GUILD_ID) == [101, 102, 103, 104]
 
 
 SYSTEMS = {"combines": (_combines, "Combines"), "devleague": (_devleague, "Dev League")}
@@ -411,9 +386,9 @@ class TestStartingANight:
     """Every game the website sends is started once, however often staff press the button."""
 
     @staticmethod
-    async def _setup(fake: FakeDiscord, config: Config, helper: DMHelper, system: str):
+    async def _setup(fake: FakeDiscord, store: Store, helper: DMHelper, system: str):
         setup, category_name = SYSTEMS[system]
-        runner = await setup(fake, config, helper)
+        runner = await setup(fake, store, helper)
         for match_id in NIGHT:
             fake.member(match_id * 10 + 1)
         return runner, next(c for c in fake.guild.categories if c.name == category_name)
@@ -422,9 +397,9 @@ class TestStartingANight:
     def _names(runner: LobbyRunner, ids) -> list[str]:
         return [runner.league.channel_name(CombinesLobby(**_lobby_payload(i, NIGHT[i])), side) for i in ids for side in ("home", "away")]
 
-    async def test_one_press_starts_every_game(self, config, dm_helper, system):
+    async def test_one_press_starts_every_game(self, store, dm_helper, system):
         fake = FakeDiscord()
-        runner, category = await self._setup(fake, config, dm_helper, system)
+        runner, category = await self._setup(fake, store, dm_helper, system)
 
         await runner.start_game(_webhook(NIGHT))
         await _settle(runner)
@@ -436,10 +411,10 @@ class TestStartingANight:
         # Discord rate limits position updates hard: one for the whole night, not one per game
         assert fake.guild._state.http.bulk_channel_update.await_count == (0 if system == "combines" else 1)
 
-    async def test_pressing_again_while_games_start_makes_nothing_twice(self, config, dm_helper, system, caplog):
+    async def test_pressing_again_while_games_start_makes_nothing_twice(self, store, dm_helper, system, caplog):
         caplog.set_level(logging.INFO, logger="red.rsc.lobbies.runner")
         fake = FakeDiscord()
-        runner, category = await self._setup(fake, config, dm_helper, system)
+        runner, category = await self._setup(fake, store, dm_helper, system)
         release = asyncio.Event()
 
         async def slow_discord(_name: str) -> None:
@@ -461,9 +436,9 @@ class TestStartingANight:
         queued = [r.getMessage() for r in caplog.records if "queued" in r.getMessage()]
         assert [q.split(": queued ")[1].split(" new")[0] for q in queued] == ["3", "3", "4"]
 
-    async def test_half_made_game_is_finished(self, config, dm_helper, system):
+    async def test_half_made_game_is_finished(self, store, dm_helper, system):
         fake = FakeDiscord()
-        runner, category = await self._setup(fake, config, dm_helper, system)
+        runner, category = await self._setup(fake, store, dm_helper, system)
         home, away = self._names(runner, [102])
         await category.create_voice_channel(name=home)
 
@@ -475,9 +450,9 @@ class TestStartingANight:
         assert away in fake.voice_channels()
         assert len(fake.posts) == 3
 
-    async def test_games_already_up_after_a_restart_are_left_alone(self, config, dm_helper, system):
+    async def test_games_already_up_after_a_restart_are_left_alone(self, store, dm_helper, system):
         fake = FakeDiscord()
-        runner, _category = await self._setup(fake, config, dm_helper, system)
+        runner, _category = await self._setup(fake, store, dm_helper, system)
         await runner.start_game(_webhook([101, 102]))
         await _settle(runner)
 
@@ -491,9 +466,9 @@ class TestStartingANight:
         # And they stay claimed, so the next press skips them without looking
         assert {(GUILD_ID, 101), (GUILD_ID, 102)} <= restarted.active_lobbies
 
-    async def test_game_finished_while_queued_is_never_made(self, config, dm_helper, system):
+    async def test_game_finished_while_queued_is_never_made(self, store, dm_helper, system):
         fake = FakeDiscord()
-        runner, _category = await self._setup(fake, config, dm_helper, system)
+        runner, _category = await self._setup(fake, store, dm_helper, system)
         release = asyncio.Event()
 
         async def slow_discord(_name: str) -> None:
@@ -512,10 +487,10 @@ class TestStartingANight:
 
 
 class TestSettingsLookups:
-    """The settings each system reads, against real Config and the real settings store."""
+    """The settings each system reads, against the real settings store."""
 
-    async def test_unset_settings_read_as_off_or_missing(self, config, store):
-        cog = _cog(FakeDiscord(), config, MagicMock(), store)
+    async def test_unset_settings_read_as_off_or_missing(self, store):
+        cog = _cog(FakeDiscord(), MagicMock(), store)
         guild = cog.bot.get_guild(GUILD_ID)
 
         assert store.settings.get(CombinesSettings, GUILD_ID).active is False
@@ -525,11 +500,11 @@ class TestSettingsLookups:
         assert await cog._get_devleague_category(guild) is None
         assert await cog._get_devleague_announce_channel(guild) is None
 
-    async def test_ids_pointing_at_the_wrong_kind_of_channel_read_as_missing(self, config, store):
+    async def test_ids_pointing_at_the_wrong_kind_of_channel_read_as_missing(self, store):
         fake = FakeDiscord()
         fake.add_announce_channel("announcements")
         category = fake.category("Lobbies")
-        cog = _cog(fake, config, MagicMock(), store)
+        cog = _cog(fake, MagicMock(), store)
         # A text channel saved as a category, and a category saved as the announcement channel
         await store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(category=fake.announce.id))
         await store.settings.update(
@@ -540,11 +515,11 @@ class TestSettingsLookups:
         assert await cog._get_devleague_category(fake.guild) is None
         assert await cog._get_devleague_announce_channel(fake.guild) is None
 
-    async def test_what_the_setters_save_the_getters_read_back(self, config, store):
+    async def test_what_the_setters_save_the_getters_read_back(self, store):
         fake = FakeDiscord()
         fake.add_announce_channel("announcements")
         category = fake.category("Lobbies")
-        cog = _cog(fake, config, MagicMock(), store)
+        cog = _cog(fake, MagicMock(), store)
 
         await store.settings.update(
             CombinesSettings, GUILD_ID, lambda s: s.replace(active=True, category=category.id, api_url="https://combines.example/api/")
@@ -560,28 +535,28 @@ class TestSettingsLookups:
         assert await cog._get_devleague_category(fake.guild) is category
         assert await cog._get_devleague_announce_channel(fake.guild) is fake.announce
 
-    async def test_ids_that_no_longer_exist_read_as_missing(self, config, store):
+    async def test_ids_that_no_longer_exist_read_as_missing(self, store):
         fake = FakeDiscord()
-        cog = _cog(fake, config, MagicMock(), store)
+        cog = _cog(fake, MagicMock(), store)
         await store.settings.update(CombinesSettings, GUILD_ID, lambda s: s.replace(category=424242))
 
         assert await cog._get_combines_category(fake.guild) is None
 
 
 class TestCombinePlayersFromLobby:
-    async def test_home_then_away_skipping_players_not_in_the_guild(self, config):
+    async def test_home_then_away_skipping_players_not_in_the_guild(self):
         fake = FakeDiscord()
         present = [fake.member(i) for i in (1012, 1013, 1014, 1016)]
-        cog = _cog(fake, config, MagicMock())
+        cog = _cog(fake, MagicMock())
 
         players = await cog.combine_players_from_lobby(fake.guild, CombinesLobby(**_lobby_payload(101, "Elite")))
 
         assert players == present
 
-    async def test_only_players_with_an_id_who_left_are_warned_about(self, config, caplog):
+    async def test_only_players_with_an_id_who_left_are_warned_about(self, caplog):
         fake = FakeDiscord()
         present = fake.member(1011)
-        cog = _cog(fake, config, MagicMock())
+        cog = _cog(fake, MagicMock())
         payload = _lobby_payload(101, "Elite")
         # The site sends no ID for players it can't match to a Discord account
         for player in payload["home"][1:]:
