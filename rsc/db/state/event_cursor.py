@@ -6,7 +6,10 @@ poll that was in flight when an admin ran `/rsc events cursor` discards its pers
 instead of overwriting the admin's move. (The batch's handlers already ran; they are
 idempotent by contract, see AnnouncedTrades, so the next tick replaying is safe.)
 
-`seen_ids` is a bigint[] on the row, not a child table: it is only ever loaded whole and
+`confirmed_id` is a lagged watermark, not the last id seen. Postgres hands out sequence values
+before commit, so a lower id can become visible after a higher one was read. `seen_ids` holds
+the ids above it that were already processed, or a restart replays the lag window into the log
+channel. It is a bigint[] on the row, not a child table: it is only ever loaded whole and
 replaced whole (bounded by the watermark lag), so one array column is the right shape.
 """
 

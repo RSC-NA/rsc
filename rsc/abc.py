@@ -11,7 +11,6 @@ from aiohttp import web
 import discord
 from aiohttp.web_runner import AppRunner, TCPSite
 from discord.ext.commands import CogMeta as DPYCogMeta
-from redbot.core import Config as RedConfig
 from redbot.core.bot import Red
 from rscapi import ApiClient, Configuration as ApiConfig
 from rscapi.exceptions import ApiException
@@ -82,7 +81,6 @@ class RSCMixIn(ABC):
     """ABC class used for type hinting RSC Mix In modules"""
 
     bot: Red
-    config: RedConfig
     store: Store
 
     _league: dict[int, int]

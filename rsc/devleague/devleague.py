@@ -8,18 +8,10 @@ from rsc.devleague import api
 from rsc.devleague.manager import DevLeagueManagerMixIn
 from rsc.embeds import BlueEmbed, ErrorEmbed, OrangeEmbed, SuccessEmbed
 from rsc.exceptions import SiteUnavailable
-from rsc.types import DevLeagueSettings
 from rsc.utils import utils
 
 log = logging.getLogger("red.rsc.devleague")
 
-defaults_guild = DevLeagueSettings(
-    DevLeagueRoleUsers=None,
-    Active=False,
-    DevLeagueCategory=None,
-    DevLeagueAnnounceChannel=None,
-    LobbyMessages={},
-)
 
 BUFMAX = 1984
 
@@ -30,8 +22,6 @@ class DevLeagueMixIn(DevLeagueManagerMixIn, RSCMixIn):
     def __init__(self):
         log.debug("Initializing DevLeagueMixIn")
 
-        self.config.init_custom("DevLeague", 1)
-        self.config.register_custom("DevLeague", **defaults_guild)
         super().__init__()
 
     # Groups

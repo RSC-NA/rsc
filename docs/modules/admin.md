@@ -204,7 +204,7 @@ The module also reads settings owned by other modules:
 
 **Files**
 
-- [admin.py](../../rsc/admin/admin.py): `AdminMixIn`, the root. It defines the top-level `/admin` group, registers the `"Admin"` Config group, and holds the base commands (`settings`, `dates`, `dmstatus`, `dmcancel`, `bulkretire`, `directmessage`). It also has the shared helpers used across the package:
+- [admin.py](../../rsc/admin/admin.py): `AdminMixIn`, the root. It defines the top-level `/admin` group and holds the base commands (`settings`, `dates`, `dmstatus`, `dmcancel`, `bulkretire`, `directmessage`). It also has the shared helpers used across the package:
   - `bulk_retire_players` and `build_bulk_retire_embed`.
   - `_ensure_chunked`, which chunks the guild member cache with a 30 s timeout.
   - `_resolve_members_by_id`, which splits IDs into members, left-the-guild and lookup-failed. It checks the cache first and falls back to `fetch_member`, capped at 25 lookups by default.
@@ -243,7 +243,7 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
   1. Get the missing set from the API.
   2. Resolve it to members with `_resolve_members_by_id`.
   3. Show a recipient list with `DMConfirmView`.
-  4. On confirm, record the run ("last run" Config, or the poll record) *before* queueing, so a second admin confirming at the same time sees the warning.
+  4. On confirm, record the run (the `dm_runs` row, or the poll) *before* queueing. The record only succeeds if nothing changed since the warning, so a second admin confirming at the same time is told who just queued them and nothing is queued twice.
   5. Enqueue one fresh view per DM, with a precheck.
 
   The missing activity check set is always `completed=False, missing=True` via `_fetch_missing_activity_checks`. The API keeps `missing=True` on records that are already completed, so filtering on `missing` alone would return the whole roster.
@@ -271,5 +271,5 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
 - **`/admin matches fix` cannot undo a played next round.** When the old winner already played their next series, the API leaves it alone and the reply warns you to fix that round by hand.
 - **A regular season `/admin matches fix` can reshuffle a seeded bracket.** Seeds come from standings, so the API recomputes them after the corrected result and repoints any unplayed playoff match.
 - **`/admin dmcancel` drops everything** in the shared queue, including DMs from other features such as lobby notifications. There is no confirmation.
-- **The PermFA poll only collects answers.** It changes no player status. Its tier argument is matched by name (capitalised) against the poll records in Config.
+- **The PermFA poll only collects answers.** It changes no player status. Its tier argument is matched by name (capitalised) against the stored polls.
 - **`/admin bulkretire` and `/admin retire departed` retire with `admin_override=True`.**

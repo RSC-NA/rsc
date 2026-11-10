@@ -40,7 +40,7 @@ Roster markers in `/match`: `(C)` captain, `(GM)`, `(IR)`, `(AGM IR)`, and for f
 
 ## Configuration
 
-None. No Config keys or environment variables. The check-in channel is found by its name, `match-check-in` (`MATCH_CHECK_IN_CHANNEL` in [const.py](../../rsc/const.py)). The Match page and Bracket links are built from the guild's API URL (see [website.py](../../rsc/utils/website.py)). Tier colours come from the tier's Discord role colour.
+None. No settings or environment variables. The check-in channel is found by its name, `match-check-in` (`MATCH_CHECK_IN_CHANNEL` in [const.py](../../rsc/const.py)). The Match page and Bracket links are built from the guild's API URL (see [website.py](../../rsc/utils/website.py)). Tier colours come from the tier's Discord role colour.
 
 ## Background work
 

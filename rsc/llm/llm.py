@@ -23,25 +23,12 @@ from rsc.llm.agent.service import (
 )
 from rsc.llm.summarize import summarize_ticket_messages
 from rsc.logs import GuildLogAdapter
-from rsc.types import LLMUsageRecord
 from rsc.utils.pagify import Pagify
 from rsc.utils.utils import rsc_name_from_member
 
 logger = logging.getLogger("red.rsc.llm")
 log = GuildLogAdapter(logger)
 
-defaults_guild = {
-    "LLMActive": False,
-    "LLMBlacklist": None,
-    "OpenAIKey": None,
-    "OpenAIOrg": None,
-    "LLMUserCooldown": 20,
-    "LLMUserDailyCap": 15,
-    "LLMGuildDailyCap": 400,
-    "LLMPublicAsk": True,
-}
-
-defaults_usage = LLMUsageRecord(day=None, count=0, tokens=0)
 
 LLM_SUMMARY_MAX_MESSAGES = 200
 LLM_SUMMARY_HARD_CHANNEL_CAP = 300
@@ -71,11 +58,6 @@ NO_MENTIONS = discord.AllowedMentions.none()
 class LLMMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing LLMMixIn")
-        self.config.init_custom("LLM", 1)
-        self.config.register_custom("LLM", **defaults_guild)
-        # Two identifiers: guild id, then user id (0 for the guild-wide total).
-        self.config.init_custom("LLMUsage", 2)
-        self.config.register_custom("LLMUsage", **defaults_usage)
 
         # Cooldowns live for seconds, so memory is the right store; the daily
         # caps in the database are what must survive a reload.

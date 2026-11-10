@@ -338,4 +338,4 @@ class AdminRetireMixIn(AdminMixIn):
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    # Config
+    # Settings

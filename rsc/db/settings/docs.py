@@ -131,6 +131,8 @@ class TransactionSettings(Settings):
     role: Snowflake | None = None
     cut_message: str | None = None
     contract_expiration_message: str | None = None
+    # What the bot does when the API reports a trade made in the web UI (a `PTR` league event).
+    # Role updates have their own switch because they edit real members on an external system's say-so.
     trade_announcements: bool = True
     trade_role_updates: bool = True
 
@@ -141,4 +143,6 @@ class WelcomeSettings(Settings):
     channel: Snowflake | None = None
     message: str | None = None
     roles: IdList = ()
+    # On by default: the join listener ignored it until it was wired up, so every server that
+    # never ran `/welcome toggle` has been posting the message all along.
     status: bool = True

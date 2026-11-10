@@ -236,7 +236,7 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 - The ModMail check in `/llm summarize` is commented out. Any private channel or thread that passes the privacy check can be summarized.
 - `/llm blacklist rm` on a channel that is not on the list replies with an error saying so. `add` on a listed channel replies with success and leaves the list as it was.
 - Mentioning the bot inside a reply to another message is ignored on purpose. Users have to start a new message.
-- The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on reload. The daily counts are in Config and survive a reload.
+- The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on reload. The daily counts are in the `llm_usage` table and survive a reload.
 - Daily caps count questions, not tokens. Tokens are recorded but never enforced, apart from the 60k ceiling per question.
 - `get_team_roster` is marked cacheable, so roster answers can be up to 5 minutes old. The registry comment says data that moves intraday should not be cached.
 - `get_player_stats` and `get_transactions` with a player filter only work for players who are still in the Discord server, because the underlying calls are keyed by Discord member.

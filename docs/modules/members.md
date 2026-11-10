@@ -59,7 +59,7 @@ Tracker links must be `rocketleague.tracker.network/rocket-league/profile/<platf
 
 ## Configuration
 
-This module stores no Config keys. It needs the guild's API settings and league ID to be configured (see [../configuration.md](../configuration.md)); without a league ID the status commands reply "Not Configured".
+This module stores no settings. It needs the guild's API settings and league ID to be configured (see [../configuration.md](../configuration.md)); without a league ID the status commands reply "Not Configured".
 
 ## Background work
 

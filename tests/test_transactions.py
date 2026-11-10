@@ -34,7 +34,6 @@ from rsc.transactions.transactions import (
     PLAYER_TRADE_REGEX,
     RETIRE_MAX_ATTEMPTS,
     TransactionMixIn,
-    defaults,
 )
 from rsc.transactions.roles import CUT_ROLES, RETIRE_ROLES, SIGN_ROLES, SUB_ROLES, missing_roles
 from rsc.db.state.substitutes import Substitute
@@ -1573,18 +1572,18 @@ class TestPagedTransactionHistoryApi:
 
 
 class TestTransactionDefaults:
-    def test_defaults_type(self):
-        assert isinstance(defaults, dict)
+    def test_settings_defaults(self):
+        settings = TransactionSettings()
+        assert settings.channel is None
+        assert settings.dms is False
+        assert settings.log_channel is None
+        assert settings.notifications is False
+        assert settings.gm_notifications is False
+        assert settings.role is None
+        assert settings.cut_message is None
 
-    def test_defaults_keys(self):
-        assert defaults["TransChannel"] is None
-        assert defaults["TransDMs"] is False
-        assert defaults["TransLogChannel"] is None
-        assert defaults["TransNotifications"] is False
-        assert defaults["TransGMNotifications"] is False
-        assert defaults["TransRole"] is None
-        assert defaults["CutMessage"] is None
-        assert defaults["Substitutes"] == []
+    async def test_no_substitutes_by_default(self, store, mock_guild):
+        assert await store.substitutes.in_guild(mock_guild.id) == []
 
 
 class TestContractExpiredCard:

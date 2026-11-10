@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 from typing import TypedDict
 
-import discord
 import math
 from rsc.const import DEV_LEAGUE_EMOJI, STAR_EMOJI, TROPHY_EMOJI, COOKIE_EMOJI, COMBINE_CUP_EMOJI
 
@@ -81,33 +80,3 @@ class Accolades:
         if isinstance(other, Accolades):
             return self.total <= other.total
         return NotImplemented
-
-
-class CombineSettings(TypedDict):
-    Active: bool
-    CombinesApi: str | None
-    CombinesCategory: discord.CategoryChannel | None
-    # Lobby id -> its card and message ids, kept until teardown (rsc/combines/lobby.py)
-    LobbyMessages: dict[str, dict]
-
-
-class DevLeagueSettings(TypedDict):
-    DevLeagueRoleUsers: list[int] | None
-    Active: bool
-    DevLeagueCategory: int | None
-    DevLeagueAnnounceChannel: int | None
-    # Match id -> its card and message ids, kept until teardown (rsc/combines/lobby.py)
-    LobbyMessages: dict[str, dict]
-
-
-class LLMUsageRecord(TypedDict):
-    """Per-day question and token counts, keyed by (guild id, user id).
-
-    Persisted rather than held in memory because an in-memory counter resets on
-    every cog reload, which is exactly when someone who had hit their cap would
-    try again.
-    """
-
-    day: str | None
-    count: int
-    tokens: int

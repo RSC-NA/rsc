@@ -3,7 +3,7 @@ from datetime import datetime, time
 
 import discord
 from discord.ext import tasks
-from redbot.core import Config, app_commands
+from redbot.core import app_commands
 from rscapi.models.league_player import LeaguePlayer
 
 from rsc.abc import RSCMixIn
@@ -21,16 +21,10 @@ log = logging.getLogger("red.rsc.freeagents")
 FA_LOOP_TIME = time(hour=17)
 
 
-defaults_guild: dict[str, list] = {"CheckIns": []}
-
-
 class FreeAgentMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing FreeAgentMixIn")
 
-        self.config: Config
-        self.config.init_custom("FreeAgents", 1)
-        self.config.register_custom("FreeAgents", **defaults_guild)
         super().__init__()
 
         # Start FA check in loop

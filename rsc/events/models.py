@@ -161,7 +161,7 @@ class EventPollState:
     """Per guild runtime state. Not persisted.
 
     Losing this on a cog reload costs at most a duplicate health alert, which is
-    cheaper than writing to Config on every tick.
+    cheaper than writing to the database on every tick.
     """
 
     next_due: float = 0.0

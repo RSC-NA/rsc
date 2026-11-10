@@ -2,7 +2,7 @@
 
 Phase 2b ports the remaining Red Config calls onto `self.store` and then deletes Red Config from the code. The goal and the decided rules are in the brief that started this work. In short: use each repository's atomic operation, delete the in-memory mirrors and the read-modify-write helpers, keep Discord I/O outside every transaction, keep member-visible behaviour the same, and add one commit per state area with every gate green and the bot still loadable on Red. Read [plan.md](plan.md), [data-layer.md](data-layer.md) and [validation.md](validation.md) first.
 
-Development paused on 2026-11-04 at a clean boundary and resumed on 2026-11-10, after trunk was merged in at `cf6b812` (the lobby queue, `ae8ce58`). This page is kept current at every commit.
+Development paused on 2026-11-04 at a clean boundary and resumed on 2026-11-10, after trunk was merged in at `cf6b812` (the lobby queue, `ae8ce58`). **Phase 2b is done.** The last commit is the one that adds `scripts/red_schema.py`.
 
 ## Commits so far
 
@@ -19,9 +19,10 @@ Development paused on 2026-11-04 at a clean boundary and resumed on 2026-11-10, 
 | c628939 | Events cursor | 14 |
 | 9a168bf | DM runs | 6 |
 | 44122b1 | PermFA | 3 |
-| (the commit after 44122b1) | Lobbies | 1 |
+| 9d32548 | Lobbies | 1 |
+| (the commit after 9d32548) | Red schema snapshot, Config deleted | 0 |
 
-The test count went from 2479 at the start to 2499 at c628939. The trunk merge at cf6b812 brought it to 2533, DM runs to 2537, PermFA to 2539, and lobbies to 2541.
+The test count went from 2479 at the start to 2499 at c628939. The trunk merge at cf6b812 brought it to 2533, DM runs to 2537, PermFA to 2539, and lobbies to 2541. The final commit kept it at 2541.
 
 ## Done: DM runs
 
@@ -47,12 +48,22 @@ One edge case reads differently. A saved card that no longer validates used to c
 
 Tests. The behaviour assertions in `tests/test_lobby_runner.py`, `tests/test_lobby_lifecycle.py` and `tests/test_devleague_runner.py` are unchanged. Their storage setup changed, because it stubbed Red Config. The runner rig now takes the real `store`, seeds cards with `Rig.save_card`, and the teardown tests save a real card instead of patching `lobby_messages`. `TestAnnounce.test_posts_the_card_for_this_system` checked the Config group name, and now checks that the book `post_lobby` gets saves where this system reads. The lifecycle test dropped Red's private `_drivers`, `data_manager` and `config` modules and runs on the real store. It lost one assertion, `not store.LobbyMessages.get_lock().locked()`, because Red's value lock no longer exists. `tests/test_lobby_card.py` dropped the `_Value` lock fake. `test_round_trips_through_json` became `test_round_trips_through_the_database`. The two `store()` tests in the runner tests became book tests that save through the league and read the kind's book. Added `test_dm_recorded_after_the_entry_was_read_is_edited_too` and `test_dm_delivered_during_teardown_turns_final_exactly_once` (20 lobbies, each racing `finish_lobby` against a DM's `record_dm`, each DM edited exactly once). `tests/test_startup.py` needed no change.
 
+## Done: the final commit
+
+1. `docs/plans/red-migration/evidence/dump_red_schema.py` read every `init_custom`, `register_guild` and `register_custom` call at `9d32548` with `ast` and wrote `scripts/red_schema.py`: 14 groups, 89 keys, each group's identifier depth and defaults, in a frozen `RedGroup`. The output was checked equal to what the old coverage test read from the code. The generator stays with the evidence, because it finds nothing now.
+2. `tests/test_settings_map_coverage.py` reads `RED_SCHEMA` instead of parsing the code. `scripts/import_red_settings.py` derives `DEPTH` from it and treats a group as registered when it is in `RED_SCHEMA`.
+3. Deleted: `self.config`, `Config.get_conf` and `register_guild` in `rsc/core.py`, every `init_custom` and `register_custom`, the `defaults_guild`, `defaults_usage`, `defaults`, `defaults_poll` and `POLL_CONFIG_GROUP` constants, the `CombineSettings`, `DevLeagueSettings` and `LLMUsageRecord` TypedDicts in `rsc/types.py`, and `config: RedConfig` on `RSCMixIn`. A script removed the registrations and defaults by AST. Three why-comments that sat on deleted defaults moved to where the value lives now: the trade switches and the welcome default to `rsc/db/settings/docs.py`, the cursor watermark to `rsc/db/state/event_cursor.py`. The `# Config` section headers became `# Settings`.
+4. Tests. `TestTransactionDefaults` asserted the Red `defaults` dict. It now asserts the same values on `TransactionSettings()`, and that a new guild has no substitutes. `test_welcome.py`'s default check reads `WelcomeSettings().status`.
+5. The cog still constructs and loads on Red without a Config. `RSC(bot)` builds with `store` and no `config` attribute.
+
+`scripts/red_remaining.py` reports 0 "Red Config calls". The redbot imports left are the runner-level ones Phase 3 removes: `redbot.core.bot.Red` (7, two of them in tests), `redbot.core.app_commands` (39, with `commands` in 5), `redbot.core.app_commands.Transform` (3) and `redbot.logging.RotatingFileHandler` (1).
+
 ## Remaining areas, in order
 
 1. DM runs. Done, see above.
 2. PermFA. Done, see above. `rsc/admin/permfa_poll.py:979, 983, 996` are the Config reads and writes. `_permfa_poll_locks` and the per-(guild, tier) lock helper go. Use `store.permfa_polls` (`start`, `answer`, `record_delivery`, `mark_reminded`, `close`, `begin_sweep`, `forget_dm`, `finish_sweep`). The sweep edits DMs between `begin_sweep` and `finish_sweep` with no transaction open, as data-layer.md describes. Timestamps become aware datetimes. Every embed that showed `<t:{int}:F>` must render the same text through `discord.utils.format_dt` or `int(dt.timestamp())`. `tests/test_permfa_poll.py:8,40` imports Red `Config` and has a custom-group fake. Move it to the real store. `rsc/core.py` setup calls `setup_permfa_poll_timers` and `cog_unload` calls `cancel_permfa_poll_timers`, so check both. Also check where the feature defines its own `PollResponse` and `PollDelivery` enums. data-layer.md says the features import them from `rsc.db.state.permfa`.
 3. Lobbies. Done, see above. `rsc/combines/runner.py:30` and `rsc/devleague/runner.py:28` return a Red `Group`. `rsc/lobbies/runner.py:20`, `rsc/combines/lobby.py:14`, `rsc/combines/runner.py:6` and `rsc/devleague/runner.py:6` import `redbot.core.config.Group`. Port onto `store.lobby_book(LobbyKind.COMBINE or DEV_LEAGUE, CardType)` with `save`, `record_dm`, `finish`, `get` and `open_ids`. The card is sent before `save`. A DM is recorded after it is sent. Teardown edits Discord after `finish` returns. `tests/test_lobby_lifecycle.py:20-22,50` uses Red's private `_drivers`, `data_manager` and `config` modules, and `tests/test_lobby_card.py:201` has a value-lock fake. Replace both with the real store.
-4. Final commit. Generate the frozen Red schema snapshot first, then delete Config. See the next section.
+4. Final commit. Done, see above.
 
 ## The final commit
 
@@ -61,7 +72,7 @@ Tests. The behaviour assertions in `tests/test_lobby_runner.py`, `tests/test_lob
 3. Delete `self.config`, `Config.get_conf` in `rsc/core.py:151` and `register_guild` beside it, every `init_custom` and `register_custom`, the `defaults*` dicts that only fed registration, the leftover TypedDicts in `rsc/types.py` (`LLMUsageRecord`, `DevLeagueSettings` and any others only used for registration), and the `RedConfig` type on `RSCMixIn` in `rsc/abc.py`.
 4. `scripts/red_remaining.py` must then report 0 "Red Config calls".
 
-## Why registrations stay until the final commit
+## Why registrations stayed until the final commit
 
 `tests/test_settings_map_coverage.py` reads the registered keys from the code's `register_*` calls, so deleting one breaks the gate. Each area commit therefore ports every call site but leaves its registration. `init_custom` and `register_custom` do not match the `red_remaining.py` pattern, so the count still falls per area.
 
@@ -81,7 +92,9 @@ Tests. The behaviour assertions in `tests/test_lobby_runner.py`, `tests/test_lob
 - Two tests seed rows with raw SQL through `store._db`, following the precedent in `tests/test_db_settings_evolution.py`. They are the LLM budget tests in `tests/test_llm_budget.py`, which need counts up to 9999.
 - The `docs/configuration.md` state table now says where each key lives. It names the PermFA and lobby Red groups until those ports land.
 
-## Replaced tests so far
+## Replaced tests before the 2026-11-10 resume
+
+The tests replaced since then are listed in each "Done" section above.
 
 - `tests/test_freeagents.py`: 17 tests asserted the `_check_ins` cache and the mocked `_get_check_ins` and `_save_check_ins`. They were replaced by 13 tests that drive `/freeagent availability`, `checkin`, `checkout`, the clear commands and the expiry loop against the real store. One of them is the H-17 race: two confirms run under `asyncio.gather`, both pass the gate, and one row is stored.
 - `tests/test_startup.py`: `test_populates_fa_cache_without_api_config` was deleted because the cache is gone. One assertion on `_populate_free_agent_cache` was dropped, and the ballchasing assertion stays.
@@ -104,7 +117,7 @@ uv run pytest -n auto
 uv run python scripts/red_remaining.py -v
 ```
 
-All gates passed at c628939 with 2499 tests. The Config count is 14.
+All gates pass at the end of Phase 2b with 2541 tests. The Config count is 0.
 
 ## Gotchas
 

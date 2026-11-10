@@ -43,30 +43,11 @@ MEMBER_FETCH_LIMIT = 25
 # expires. Bound it and fall through to the capped per-member fetch instead.
 CHUNK_TIMEOUT = 30.0
 
-defaults_guild = {
-    "ActivityCheckMissingRole": None,
-    "ActivityCheckMsgId": None,
-    "ActivityCheckDmLastSeason": None,
-    "ActivityCheckDmLastRun": None,
-    "ActivityCheckDmLastExecutor": None,
-    "AgmMessage": None,
-    "Dates": None,
-    "IntentChannel": None,
-    "IntentMissingRole": None,
-    "IntentMissingMsg": None,
-    "IntentDmLastSeason": None,
-    "IntentDmLastRun": None,
-    "IntentDmLastExecutor": None,
-    "RetireAuditEnabled": True,
-}
-
 
 class AdminMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing AdminMixIn")
 
-        self.config.init_custom("Admin", 1)
-        self.config.register_custom("Admin", **defaults_guild)
         super().__init__()
 
     # Top Level Group
@@ -378,7 +359,7 @@ class AdminMixIn(RSCMixIn):
                 ephemeral=True,
             )
 
-    # Config
+    # Settings
 
     async def _get_intent_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
         channel_id = self.store.settings.get(AdminSettings, guild.id).intent_channel

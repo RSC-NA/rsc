@@ -15,15 +15,9 @@ from rsc.pagination import iter_pages
 log = logging.getLogger("red.rsc.transactions")
 
 
-defaults_guild = {"NumbersRole": None}
-
-
 class NumberMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing NumberMixIn")
-        # Prepare configuration group
-        self.config.init_custom("Numbers", 1)
-        self.config.register_custom("Numbers", **defaults_guild)
         super().__init__()
 
     # Access Control

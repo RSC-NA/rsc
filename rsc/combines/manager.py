@@ -15,7 +15,6 @@ from rsc.combines.guide import combines_command_mentions, combines_guide, is_com
 from rsc.db import CombinesSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, GreenEmbed, OrangeEmbed
 from rsc.lobbies.commands import ended_lines, teardown_command
-from rsc.types import CombineSettings
 from rsc.utils import utils
 
 if TYPE_CHECKING:
@@ -23,19 +22,10 @@ if TYPE_CHECKING:
 
 log = logging.getLogger("red.rsc.combines.manager")
 
-defaults_guild = CombineSettings(
-    Active=False,
-    CombinesApi=None,
-    CombinesCategory=None,
-    LobbyMessages={},
-)
-
 
 class CombineManagerMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing CombineMixIn:Manager")
-        self.config.init_custom("Combines", 1)
-        self.config.register_custom("Combines", **defaults_guild)
         super().__init__()
 
     # Settings
@@ -392,7 +382,7 @@ class CombineManagerMixIn(RSCMixIn):
         where = announcements.mention if announcements else "#combines-announcements"
         return combines_guide(combines_command_mentions(synced), announcements=where)
 
-    # Config
+    # Settings
 
     async def _get_combines_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
         cat_id = self.store.settings.get(CombinesSettings, guild.id).category

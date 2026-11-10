@@ -10,7 +10,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 |---|---|
 | 0. Validate the issue against real data | Done. See [validation.md](validation.md) |
 | 1. Database scaffold | Done. `rsc/db/`, baseline migration, importer. Design in [data-layer.md](data-layer.md) |
-| 2. Port Config to the database | Not started |
+| 2. Port Config to the database | Done. 2a ported the 58 settings keys, 2b the 31 state keys and deleted Red `Config`. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 3. Replace the Red runner | Not started |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |

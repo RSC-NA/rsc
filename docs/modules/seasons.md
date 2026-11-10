@@ -10,7 +10,7 @@ Nothing to run directly. The season that `/signup` targets is whatever the API's
 
 ## Configuration
 
-No Config keys. It uses the guild's league ID (see [../configuration.md](../configuration.md)) to filter seasons.
+No settings. It uses the guild's league ID (see [../configuration.md](../configuration.md)) to filter seasons.
 
 ## Background work
 

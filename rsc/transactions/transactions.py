@@ -82,25 +82,6 @@ FUTURE_TRADE_REGEX = re.compile(
 GM_TRADE_REGEX = re.compile(r"^(?P<gm>.+?) receives:$", re.IGNORECASE)
 PLAYER_TRADE_REGEX = re.compile(r"^@(?P<player>.+?)(?:\sto\s(?P<team>[a-z0-9\x20\x2d]+))?$", re.IGNORECASE)
 
-# The two `Trade*` switches govern what the bot does when the API reports a trade made
-# in the web UI (a `PTR` league event). Role updates have their own switch because they
-# edit real members on an external system's say-so. `AnnouncedTrades` is the only
-# announcement guard that survives a cursor rewind or a batch re-run after a reload.
-defaults = {
-    "TransChannel": None,
-    "TransDMs": False,
-    "TransLogChannel": None,
-    "TransNotifications": False,
-    "TransGMNotifications": False,
-    "TransRole": None,
-    "CutMessage": None,
-    "ContractExpirationMessage": None,
-    "Substitutes": [],
-    "TradeAnnouncements": True,
-    "TradeRoleUpdates": True,
-    "AnnouncedTrades": [],
-}
-
 
 # Noon - Eastern (-5) - Not DST aware
 # Have to use UTC for loop. TZ aware object causes issues with clock drift calculations
@@ -139,9 +120,6 @@ def _team_name(name: str | None) -> str:
 class TransactionMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing TransactionMixIn")
-        # Prepare configuration group
-        self.config.init_custom("Transactions", 1)
-        self.config.register_custom("Transactions", **defaults)
         super().__init__()
 
         # Start sub expire loop
@@ -3106,7 +3084,7 @@ class TransactionMixIn(RSCMixIn):
             log.debug(f"Draft Schema: {pformat(draft_pick)}", guild=guild)
             return await api.transactions_draft_create(draft_pick)
 
-    # Config
+    # Settings
 
     async def _trans_role(self, guild: discord.Guild) -> discord.Role | None:
         trans_role_id = self.store.settings.get(TransactionSettings, guild.id).role

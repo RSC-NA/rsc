@@ -73,11 +73,11 @@ Things worth knowing:
 
 ## Configuration storage
 
-Settings live in PostgreSQL, one document per (guild, feature) in [rsc/db/settings/docs.py](../rsc/db/settings/docs.py). `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`. Runtime state (check-ins, substitutes, PermFA polls, usage counters, cursors, open lobbies) and `LLMBlacklist` still use Red's `Config`, as described below, until the migration ([plan](plans/red-migration/plan.md)) moves them. The Red keys are still registered so Red keeps reading its stored data.
+Settings live in PostgreSQL, one document per (guild, feature) in [rsc/db/settings/docs.py](../rsc/db/settings/docs.py). `self.store` (`rsc.db.Store`) holds them: `self.store.settings.get(Doc, guild.id)` is a memory read, and `self.store.settings.update(...)` writes through to the database. The cog will not load without `DATABASE_URL`.
 
-Settings are stored with Red's `Config` under identifier `6349109713`, almost all per guild (`register_guild`). Red keeps them in its data directory, so they survive restarts and code updates, and are included in Red's own backups.
+Runtime state (check-ins, substitutes, the Dev League role grants, the last mass-DM runs, PermFA polls, LLM usage counters, announced trades, the events cursor and open lobbies) lives in ordinary tables, each behind a repository on the store (`self.store.checkins`, `self.store.permfa_polls`, `self.store.lobby_book(...)` and so on, in [rsc/db/state/](../rsc/db/state/)). Each repository method is one short transaction, so no caller holds one across a Discord call. [Configuration](configuration.md) lists every setting and table.
 
-Core keys (in `defaults_guild` in [rsc/core.py](../rsc/core.py)): `ApiKey`, `ApiUrl`, `League`, `ModmailBot`, `TimeZone`. Each mixin registers its own keys in its `__init__`. [Configuration](configuration.md) lists them all.
+The cog no longer uses Red's `Config`. Production's Red data is imported once at cutover with `scripts/import_red_settings.py`, which reads it against `scripts/red_schema.py`, a frozen copy of the keys the cog used to register.
 
 ## Talking to the RSC API
 

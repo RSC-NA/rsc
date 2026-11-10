@@ -4,7 +4,7 @@ import discord
 import pytest
 
 from rsc.db import WelcomeSettings
-from rsc.welcome.welcome import WelcomeMixIn, defaults_guild
+from rsc.welcome.welcome import WelcomeMixIn
 from tests.memory_store import MemoryStore
 
 GUILD_ID = 1234
@@ -69,4 +69,4 @@ class TestWelcomeRoles:
 
 def test_message_is_on_by_default():
     # Servers that never ran /welcome toggle were already posting the message
-    assert defaults_guild["WelcomeStatus"] is True
+    assert WelcomeSettings().status is True

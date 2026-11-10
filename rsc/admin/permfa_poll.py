@@ -5,7 +5,6 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import partial
-from typing import Any
 
 import discord
 from discord.utils import format_dt
@@ -46,7 +45,6 @@ from rsc.utils.dm import DMOutcome
 logger = logging.getLogger("red.rsc.admin.permfa_poll")
 log = GuildLogAdapter(logger)
 
-POLL_CONFIG_GROUP = "PermFAPoll"
 POLL_DURATION = timedelta(hours=72)
 # Pause between DM edits while closing a poll. Edits are cheap but a large tier
 # should not burst dozens of requests at Discord at once.
@@ -74,22 +72,6 @@ class PollClickResult:
     keep_buttons: bool
 
 
-defaults_poll: dict[str, Any] = {
-    "PollId": None,
-    "TierId": None,
-    "TierName": None,
-    "Season": None,
-    "CreatedAt": None,
-    "ExpiresAt": None,
-    "CreatedBy": None,
-    "ClosedAt": None,
-    "ClosedBy": None,
-    "LastRemindAt": None,
-    "DmsCleaned": False,
-    "Recipients": {},
-}
-
-
 class AdminPermFAPollMixIn(AdminMixIn):
     """Poll a tier's Permanent Free Agents on converting to regular Free Agents.
 
@@ -106,8 +88,6 @@ class AdminPermFAPollMixIn(AdminMixIn):
     def __init__(self):
         log.debug("Initializing AdminMixIn:PermFAPoll")
 
-        self.config.init_custom(POLL_CONFIG_GROUP, 2)
-        self.config.register_custom(POLL_CONFIG_GROUP, **defaults_poll)
         self._permfa_poll_timers: dict[tuple[int, int], asyncio.Task] = {}
         super().__init__()
 

@@ -44,7 +44,7 @@ The bubble margin is `BUBBLE_WINS = 2` in [playoffs.py](../../rsc/stats/playoffs
 
 ## Configuration
 
-None. The module has no Config keys or environment variables of its own. It relies on the guild's RSC API and league configuration (see [../configuration.md](../configuration.md)). Tier colours come from the tier's Discord role colour (`tier_color_by_name`). The image fonts are bundled in `rsc/resources/fonts/` (Apotek Black, Bold and Semibold).
+None. The module has no settings or environment variables of its own. It relies on the guild's RSC API and league configuration (see [../configuration.md](../configuration.md)). Tier colours come from the tier's Discord role colour (`tier_color_by_name`). The image fonts are bundled in `rsc/resources/fonts/` (Apotek Black, Bold and Semibold).
 
 ## Background work
 

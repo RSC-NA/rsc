@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Development paused on 2026-11-04 during Phase 2b, at commit `197b5eb`. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for the exact state of the phase that was running.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phase 3 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -35,7 +35,7 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 0. Validate the issue against code, Red's source and production data | Done. [validation.md](validation.md) |
 | 1. Database scaffold and data layer | Done. `rsc/db/`, baseline migration, `scripts/import_red_settings.py` |
 | 2a. Wire `Store` into the cog, port the 58 settings keys | Done, 13 commits from `4f17fee` to `360be79` |
-| 2b. Port the 31 state keys, delete Red Config | In progress. Done: free agent check-ins, Dev League role users (plus the AUDIT H-7 grant fix), LLM usage and the blacklist, trades and substitutes, the events cursor. Left: DM runs, PermFA, lobbies, then the schema snapshot and the deletion of Config. See [handoff-phase-2b.md](handoff-phase-2b.md) |
+| 2b. Port the 31 state keys, delete Red Config | Done. Free agent check-ins, Dev League role users (plus the AUDIT H-7 grant fix), LLM usage and the blacklist, trades and substitutes, the events cursor, DM runs, PermFA, lobbies, then the frozen Red schema (`scripts/red_schema.py`) and the deletion of Config. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 3. Replace the Red runner | Not started |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |
@@ -55,11 +55,11 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the pause (`197b5eb`), all gates pass, 2499 tests pass, and `red_remaining.py` reports 14 "Red Config calls" in 5 files. Phase 2a ended at 38.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. The redbot imports left are the runner-level ones Phase 3 removes: `Red`, `commands`, `app_commands` (with `Transform`) and `RotatingFileHandler`.
 
 ## What comes next, in order
 
-1. **Finish Phase 2b.** The handoff lists what is left. At the end, `scripts/red_remaining.py` reports 0 "Red Config calls". Before the `register_*` calls are deleted, a frozen snapshot of the Red schema has to exist next to the importer (`scripts/import_red_settings.py`, which owns `SETTINGS_MAP` and `STATE_KEYS`). That keeps the importer and `tests/test_settings_map_coverage.py` working. The handoff says whether the snapshot exists yet and where.
+1. **Phase 2b.** Done. The importer and `tests/test_settings_map_coverage.py` read the Red schema from `scripts/red_schema.py`.
 2. **Run a live check on Red before Phase 3.** Start the dev bot on Red with `DATABASE_URL` pointing at a database loaded from the dev instance with `scripts/import_red_settings.py --apply`. Then check that the settings commands read and write the database. **Ask the operator first.** They often run the dev bot under the VS Code debugger (`redbot rsc --dev --debug`), and two processes on one token answer every command twice. Check `pgrep -af redbot` and `ss -ltnp | grep 8008`.
 3. **Phase 3: replace the runner.** The plan is in [plan.md](plan.md). Each item below is a behaviour Red gives today that changes silently without a replacement. The evidence is in [validation.md](validation.md) under "Red behaviours the issue misses".
    - `allowed_mentions=AllowedMentions(everyone=False, roles=False)` on the bot. 13 send sites pass partial `AllowedMentions` objects that would otherwise allow `@everyone`, for example `rsc/admin/agm.py:173`. Test the merged payload of both a `users=True` and a `roles=True` send.
@@ -78,7 +78,7 @@ At the pause (`197b5eb`), all gates pass, 2499 tests pass, and `red_remaining.py
 ## Open questions for the operator
 
 - AUDIT H-7 fix (`6732269`). Sign-up and the nightly sync now record a Dev League role grant with one `mark()` before adding the role. If adding the role then fails, or the Dev League Interest role doesn't exist yet, the bot won't retry for that member. `/devleague optin` still works. Accept, or record the grant only after the role is added?
-- DM runs, still to port. The race fix means that when two admins confirm the intent or activity DMs at once, the second one gets an error naming who just queued them. Today both runs DM everyone. This is the intended fix, but staff will see the new message.
+- DM runs, ported in `9a168bf`. When two admins confirm the intent or activity DMs at once, the second one now gets an error naming who just queued them, where before both runs DMed everyone. This is the intended fix, but staff will see the new message.
 
 - The worktree has an uncommitted edit to `docs/configuration.md` that changes the example API URL from `https://api.rscna.com/api/v1` to `https://www.rscna.com/api/v1`. No agent reported making it, and the live API host is `api.rscna.com`. Keep or drop it. It has deliberately not been committed.
 - Enable any of the 6 commands that production hides today?

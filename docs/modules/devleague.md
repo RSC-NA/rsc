@@ -86,7 +86,7 @@ Roles found by name: `League` (who may join match voice channels) and `Dev Leagu
 
 ## How it works
 
-- [devleague.py](../../rsc/devleague/devleague.py): `DevLeagueMixIn`, Config registration, the `/devleague` player commands, and the role helpers `add_devleague_role`, `remove_devleague_role` and `should_get_devleague_role`.
+- [devleague.py](../../rsc/devleague/devleague.py): `DevLeagueMixIn`, the `/devleague` player commands, and the role helpers `add_devleague_role`, `remove_devleague_role` and `should_get_devleague_role`.
 - [manager.py](../../rsc/devleague/manager.py): `DevLeagueManagerMixIn`, the `/devleaguemanager` commands and the category and announcement channel lookups. `disable` turns creation off first, then ends open matches with the shared runner's `end_now`. `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py).
 - [api.py](../../rsc/devleague/api.py): `GET https://devleague.rscna.com/api/status`, `/api/check_in` and `/api/check_out`, each with `discord_id` as a query parameter. All three go through the shared request helper in [rsc/lobbies/api.py](../../rsc/lobbies/api.py), which honours proxy environment variables, has a 10 second timeout, and turns every failure into `SiteUnavailable`.
 - [models.py](../../rsc/devleague/models.py): `DevLeagueStatus` and `DevLeagueCheckInOut` (an unknown player gets back only `error`), plus aliases showing that match webhooks reuse the combines models.

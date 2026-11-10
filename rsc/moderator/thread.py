@@ -10,16 +10,10 @@ from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 log = logging.getLogger("red.rsc.moderator")
 
 
-defaults_guild = {"PrimaryCategory": None, "ManagementRole": None, "Groups": {}}
-
-
 class ThreadMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing ThreadMixIn")
 
-        # Prepare configuration group
-        self.config.init_custom("Thread", 1)
-        self.config.register_custom("Thread", **defaults_guild)
         super().__init__()
 
     # Autocomplete

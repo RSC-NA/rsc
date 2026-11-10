@@ -11,19 +11,10 @@ from rsc.db import CombinesSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.exceptions import SiteUnavailable
 from rsc.tiers import TierMixIn
-from rsc.types import CombineSettings
 
 log = logging.getLogger("red.rsc.combines")
 
 SITE_UNAVAILABLE = "Couldn't reach the combines website. Try again in a moment."
-
-
-defaults_guild = CombineSettings(
-    Active=False,
-    CombinesApi=None,
-    CombinesCategory=None,
-    LobbyMessages={},
-)
 
 
 def active_combines(f):  # noqa: ANN001

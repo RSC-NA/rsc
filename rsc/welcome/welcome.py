@@ -9,17 +9,10 @@ from rsc.embeds import BlueEmbed, SuccessEmbed
 
 log = logging.getLogger("red.rsc.welcome")
 
-# WelcomeStatus defaults on: the join listener ignored it until it was wired up, so every
-# server that never ran `/welcome toggle` has been posting the message all along.
-defaults_guild = {"WelcomeChannel": None, "WelcomeMsg": None, "WelcomeRoles": [], "WelcomeStatus": True}
-
 
 class WelcomeMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing WelcomeMixIn")
-        # Prepare configuration group
-        self.config.init_custom("Welcome", 1)
-        self.config.register_custom("Welcome", **defaults_guild)
         super().__init__()
 
     # Listeners

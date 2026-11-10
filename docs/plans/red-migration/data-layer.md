@@ -303,7 +303,7 @@ Baseline `0001` runs `schema.sql` verbatim (split at top-level semicolons, becau
 
 Re-running over a database the bot has since changed resets imported settings to the export. That is why the default is a dry run. A guard against importing over live data is an open question.
 
-**A hand-synced list to watch.** `SETTINGS_MAP` (Red key to field) is hand-written once and reused by the codemod. A test comparing it against the 89 registered keys from `dump_config_schema.py` should fail when a key is unmapped. That test is not written yet.
+**A hand-synced list to watch.** `SETTINGS_MAP` (Red key to field) is hand-written once and reused by the codemod. `tests/test_settings_map_coverage.py` fails when a key is unmapped. It compares the map against `scripts/red_schema.py`, the 89 keys the cog registered, frozen by `docs/plans/red-migration/evidence/dump_red_schema.py` just before Phase 2b deleted the registrations.
 
 ### Tests
 

@@ -133,7 +133,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
     async def _devleague_teardown_cmd(self, interaction: discord.Interaction, match_id: int | None = None):
         await teardown_command(interaction, self._devleague_runner, match_id)
 
-    # Config
+    # Settings
 
     async def _get_devleague_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
         cat_id = self.store.settings.get(DevLeagueSettings, guild.id).category

@@ -62,6 +62,7 @@ from rsc.db.state.dm_runs import DmRunKind
 from rsc.db.state.lobbies import LobbyKind, LobbyTeam
 from rsc.db.state.permfa import PollDelivery, PollResponse
 from rsc.db.state.trades import ANNOUNCED_TRADES_MAX
+from scripts.red_schema import RED_SCHEMA
 
 IDENT = "6349109713"
 INT4_MAX = 2**31 - 1
@@ -173,8 +174,8 @@ STATE_KEYS: dict[str, frozenset[str]] = {
     "LLMUsage": frozenset({"day", "count", "tokens"}),
 }
 
-# Identifier depth of each custom group, as Red's init_custom registers it. GLOBAL is Red's flat global scope.
-DEPTH = {"PermFAPoll": 2, "LLMUsage": 2, "GLOBAL": 0}
+# Identifier depth of each group, as the cog registered it. GLOBAL is Red's flat global scope.
+DEPTH = {group: g.depth for group, g in RED_SCHEMA.items()} | {"GLOBAL": 0}
 
 
 def mapped_keys(group: str) -> frozenset[str]:
@@ -294,7 +295,7 @@ def parse(red: dict[str, Any], groups: frozenset[str] | None = None) -> ImportPl
     for group, data in root.items():
         if groups is not None and group not in groups:
             continue
-        registered = group in SETTINGS_MAP or group in STATE_KEYS
+        registered = group in RED_SCHEMA
         for ids, record in entries(data, DEPTH.get(group, 1)):
             if not isinstance(record, dict):
                 plan.mark(group, ids, [""], Disposition.ANOMALY, ["the record is not an object, not imported"])

@@ -53,25 +53,6 @@ SEND_PACING_DELAY = 1.0
 
 EventChannel = discord.TextChannel | discord.Thread
 
-# `ConfirmedId` is a lagged watermark, not the last id seen. Postgres hands out sequence
-# values before commit, so a lower id can become visible after a higher one was read.
-# `SeenIds` holds ids above it that were already processed and must be persisted, or a
-# restart replays the lag window into the log channel. Filters store enum values ("TRN").
-defaults_guild = {
-    "EventsEnabled": False,
-    "EventChannel": None,
-    "EventInterval": 60,
-    "ConfirmedId": 0,
-    "ConfirmedCreatedAt": None,
-    "SeenIds": [],
-    "CategoryFilter": [],
-    "ActionFilter": [],
-    "SeverityFilter": [],
-    "IncludePrivate": False,
-    "IncludeGlobal": True,
-    "TotalProcessed": 0,
-}
-
 
 class PermanentSendError(Exception):
     """The log channel is unusable and retrying will not help."""
@@ -87,8 +68,6 @@ class EventMixIn(RSCMixIn):
 
     def __init__(self):
         log.debug("Initializing EventMixIn")
-        self.config.init_custom("Events", 1)
-        self.config.register_custom("Events", **defaults_guild)
         self._event_state: dict[int, EventPollState] = {}
         super().__init__()
 
@@ -721,7 +700,7 @@ class EventMixIn(RSCMixIn):
         )
         await view.prompt()
 
-    # Config
+    # Settings
 
     async def _get_event_channel(self, guild: discord.Guild) -> EventChannel | None:
         cid = self.store.settings.get(EventSettings, guild.id).channel

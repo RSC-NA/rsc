@@ -12,7 +12,7 @@ import discord
 import pytz
 import validators
 from pydantic import ValidationError
-from redbot.core import Config, app_commands, commands
+from redbot.core import app_commands, commands
 from redbot.core.bot import Red
 from rscapi import ApiClient, Configuration
 
@@ -77,14 +77,6 @@ LIVE_EMOJI_PATH = Path(__file__).parent / "resources" / "emoji" / "live.gif"
 
 HIDDEN_COMMANDS = ["feet"]
 
-defaults_guild = {
-    "ApiKey": None,
-    "ApiUrl": None,
-    "League": None,
-    "ModmailBot": None,
-    "TimeZone": "UTC",
-}
-
 
 # Persistent buttons, answered by custom_id template after a restart. Registered on the bot, not the cog.
 DYNAMIC_ITEMS = (
@@ -148,9 +140,6 @@ class RSC(
     def __init__(self, bot: Red):
         self.bot = bot
         self.store = Store.create(_database_config())
-        self.config = Config.get_conf(self, identifier=6349109713, force_registration=True)
-
-        self.config.register_guild(**defaults_guild)
 
         # Define state of API connection
         self._api_conf: dict[int, Configuration] = {}
@@ -208,7 +197,7 @@ class RSC(
         # the same cursor. Cancelling here is mandatory, not tidiness.
         self.rsc_events_loop.cancel()
         self.retire_audit_loop.cancel()
-        # One-shot close timers. Re-armed from Config by the next setup().
+        # One-shot close timers. Re-armed from the database by the next setup().
         self.cancel_permfa_poll_timers()
         # Registered on the bot, not the cog, so they outlive a reload. The next
         # setup() replaces them only if the template is unchanged. Remove them so an

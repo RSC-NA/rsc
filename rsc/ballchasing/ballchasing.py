@@ -47,13 +47,6 @@ log = GuildLogAdapter(logger)
 # Seconds /reportmatch waits for the match before opening the modal. Leaves room in the 3 second ack window.
 EARLY_MATCH_LOOKUP = 2.0
 
-defaults_guild = {
-    "AuthToken": None,
-    "TopLevelGroup": None,
-    "LogChannel": None,
-    "ManagerRole": None,
-    "ReportCategory": None,
-}
 
 BALLCHASING_URL = "https://ballchasing.com"
 
@@ -122,8 +115,6 @@ class BallchasingMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing BallchasingMixIn")
 
-        self.config.init_custom("Ballchasing", 1)
-        self.config.register_custom("Ballchasing", **defaults_guild)
         self._ballchasing_api: dict[int, ballchasing.Api] = {}
 
         # Serializes the whole read-dedup-upload-report sequence per match, and
@@ -1108,7 +1099,7 @@ class BallchasingMixIn(RSCMixIn):
             except Exception as exc:
                 log.warning(f"Error closing ballchasing session for guild {guild_id}: {exc}")
 
-    # Config
+    # Settings
 
     async def _get_bc_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
         id = self.store.settings.get(BallchasingSettings, guild.id).log_channel
