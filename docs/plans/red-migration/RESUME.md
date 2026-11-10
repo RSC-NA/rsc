@@ -81,7 +81,7 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 - The AUDIT H-7 tradeoff is accepted. A Dev League role grant is recorded before the role is added, and a failed add is not retried. `/devleague optin` still works.
 - The 6 commands production hides stay hidden at cutover. Issue #30 tracks finishing or deleting each one.
 - The LLM cap fix (reserve a question before the agent runs, release it if the agent fails) is in scope, as Phase 2c.
-- `scripts/import_red_settings.py --apply` will refuse a database that already holds data unless `--force` is passed (Phase 2c).
+- `scripts/import_red_settings.py --apply` refuses a database that already holds data unless `--force` is passed (Phase 2c, done).
 - The daily retire-audit loop will prune LLM usage rows older than 90 days (Phase 2c).
 - The API wrapper methods stay on the cog's mixins until after cutover. Phase 3 adds one API service owned by the bot (per-guild client, league id, error translation), so nothing ties the wrappers to the cog afterwards. Credentials come from the in-memory settings cache, so no API call queries the database.
 - Production cold start is 16 to 17 s, measured from the backup's logs over three starts. `/dev update` ships restart-only first.
@@ -101,7 +101,7 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 
 - Production data comes from the operator's backup `/mnt/d/rsc/bot_backups/redv3_rscbot2_2026-11-04T20-54-01.tar.gz` (instance `rscbot2`, deployed commit `967c01b`). It contains the bot token and every guild's API keys. Extract it outside the repo with `chmod 700`, and never print values.
 - The session scratchpad that held the extraction, the import dry-run reports and the bakeoff candidates is temporary and may be gone. To regenerate the inventory, run `python3 -I docs/plans/red-migration/evidence/inspect_config.py --repo . --data <instance dir> --red-site .venv/lib/python3.11/site-packages`. Regenerate the import report with `uv run python scripts/import_red_settings.py <settings.json>` (dry run by default).
-- The production import results to reproduce are 552 keys: 546 imported, 4 defaulted, 2 stale (`LLM.SimilarityCount`, `LLM.SimilarityThreshold`), and 0 anomalies. A second `--apply` changes 0 rows.
+- The production import results to reproduce are 552 keys: 546 imported, 4 defaulted, 2 stale (`LLM.SimilarityCount`, `LLM.SimilarityThreshold`), and 0 anomalies. A second run, which now needs `--apply --force`, changes 0 rows.
 - The repo is public. Commit no IDs, values or staff-written text from the real instances. The stored-data report is kept out of git on purpose.
 
 ## Gotchas

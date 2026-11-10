@@ -2,6 +2,7 @@
 
     uv run python scripts/import_red_settings.py <red data>/cogs/RSC/settings.json
     DATABASE_URL=postgresql://... uv run python scripts/import_red_settings.py settings.json --apply
+    DATABASE_URL=postgresql://... uv run python scripts/import_red_settings.py settings.json --apply --force
     uv run python scripts/import_red_settings.py settings.json --groups Welcome,Thread
 
 `parse` is pure. It reads Red's JSON and accounts for every stored leaf key as one of:
@@ -14,11 +15,13 @@
 The report names keys and identifiers, never stored values, so no secret reaches a log.
 It exits 1 if a stored key is left unaccounted.
 
-`apply` writes the plan in one transaction. Every statement is an upsert that skips rows
-whose values already match, so a second run changes no rows. Settings documents are
-replaced whole per (guild, kind) with only the keys Red stored, so a later change to a
-default still reaches guilds that never set it. Re-running over a database the bot has
-since changed resets those documents to the export.
+`apply` writes the plan in one transaction. It refuses a database that already holds a row
+in any table the importer writes, writes nothing and exits 1, so a stray second run cannot
+undo what the bot has stored since the first. `--force` skips that check. Every statement is
+an upsert that skips rows whose values already match, so a forced second run of the same
+export changes no rows. Settings documents are replaced whole per (guild, kind) with only
+the keys Red stored, so a later change to a default still reaches guilds that never set it.
+A forced run over a database the bot has since changed resets those documents to the export.
 """
 
 import argparse
@@ -763,14 +766,34 @@ LOBBY_DM_SQL = text(
 )
 
 
-async def apply(db: Database, plan: ImportPlan) -> Counter[str]:
-    """Write the plan in one transaction. Returns the number of rows each table gained or changed."""
+class DatabaseNotEmptyError(Exception):
+    """`apply` found rows in `tables` and was not told to write over them."""
+
+    def __init__(self, tables: list[str]) -> None:
+        super().__init__(f"rows already in {', '.join(tables)}")
+        self.tables = tables
+
+
+async def apply(db: Database, plan: ImportPlan, *, force: bool = False) -> Counter[str]:
+    """Write the plan in one transaction. Returns the number of rows each table gained or changed.
+
+    Unless `force` is set, a row in any table the importer writes raises `DatabaseNotEmptyError`
+    before anything is written, whether or not this plan has rows for that table.
+    """
     changed: Counter[str] = Counter()
 
     async def run(tx: AsyncConnection, table: str, statement: TextClause, params: dict[str, Any]) -> None:
         changed[table] += (await tx.execute(statement, params)).rowcount
 
     async with db.begin() as tx:
+        if not force:
+            holding = [
+                table
+                for table in plan.row_counts()
+                if (await tx.execute(text(f"SELECT EXISTS (SELECT 1 FROM {table})"))).scalar_one()  # noqa: S608
+            ]
+            if holding:
+                raise DatabaseNotEmptyError(holding)
         for (guild, kind), doc in plan.settings.items():
             await run(tx, "guild_settings", SETTINGS_SQL, {"g": guild, "k": kind, "d": doc})
         for row in plan.dm_runs:
@@ -826,7 +849,8 @@ def report(red: dict[str, Any], plan: ImportPlan, groups: frozenset[str] | None 
 async def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     ap.add_argument("settings_json", type=Path, help="cogs/RSC/settings.json from a Red data folder")
-    ap.add_argument("--apply", action="store_true", help="write to the database in DATABASE_URL")
+    ap.add_argument("--apply", action="store_true", help="write to the database in DATABASE_URL, if it holds no data yet")
+    ap.add_argument("--force", action="store_true", help="with --apply, write over a database that already holds data")
     ap.add_argument("--groups", help="comma-separated Red groups, such as Welcome,Thread (default: all)")
     args = ap.parse_args()
     groups = frozenset(args.groups.split(",")) if args.groups else None
@@ -840,7 +864,11 @@ async def main() -> int:
     if args.apply:
         db = Database.create(DatabaseConfig(os.environ["DATABASE_URL"]))
         try:
-            changed = await apply(db, plan)
+            changed = await apply(db, plan, force=args.force)
+        except DatabaseNotEmptyError as exc:
+            print(f"\nThe database already holds rows in {', '.join(exc.tables)}. Nothing was written.")
+            print("Pass --force to import over them. Settings the bot has changed since are reset to the export.")
+            return 1
         finally:
             await db.close()
         print(f"\napplied. rows changed: {sum(changed.values())}")

@@ -1,8 +1,12 @@
 """The Red settings importer, on a synthetic Red file that covers every group."""
 
 import copy
+import json
+import sys
 from datetime import UTC, date, datetime
+from typing import Any
 
+import pytest
 from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.engine import URL
@@ -219,8 +223,71 @@ async def test_apply_writes_every_group_and_a_second_run_changes_nothing(migrate
         first = await importer.apply(db, plan)
         assert dict(first) == {table: n for table, n in plan.row_counts().items() if n}
         before = await _snapshot(db)
-        assert sum((await importer.apply(db, importer.parse(copy.deepcopy(RED)))).values()) == 0
+        assert sum((await importer.apply(db, importer.parse(copy.deepcopy(RED)), force=True)).values()) == 0
         assert await _snapshot(db) == before
+    finally:
+        await db.close()
+
+
+def _edited() -> dict[str, Any]:
+    """RED with one guild's time zone changed, so an import over RED's rows has something to write."""
+    return json.loads(json.dumps(RED).replace("America/Chicago", "Europe/London"))
+
+
+async def test_apply_refuses_a_database_that_holds_rows_and_force_imports_over_them(migrated_url: URL):
+    db = Database.create(DatabaseConfig(migrated_url.render_as_string(hide_password=False)))
+    try:
+        await importer.apply(db, importer.parse(RED))
+        before = await _snapshot(db)
+        with pytest.raises(importer.DatabaseNotEmptyError) as refused:
+            await importer.apply(db, importer.parse(_edited()))
+        assert "guild_settings" in refused.value.tables
+        assert await _snapshot(db) == before
+
+        forced = await importer.apply(db, importer.parse(_edited()), force=True)
+        assert {table: n for table, n in forced.items() if n} == {"guild_settings": 1}
+    finally:
+        await db.close()
+
+
+async def test_apply_refuses_when_only_a_table_outside_the_plan_holds_rows(store: Store, migrated_url: URL):
+    await store.llm_usage.reserve(int(G), 55, date(2026, 11, 3), guild_cap=None, user_cap=None)
+    db = Database.create(DatabaseConfig(migrated_url.render_as_string(hide_password=False)))
+    try:
+        with pytest.raises(importer.DatabaseNotEmptyError) as refused:
+            await importer.apply(db, importer.parse(RED, frozenset({"Welcome"})))
+        assert refused.value.tables == ["llm_usage"]
+        assert (await _snapshot(db))["guild_settings"] == []
+    finally:
+        await db.close()
+
+
+async def _run_cli(monkeypatch, capsys, tmp_path, url: URL, red: dict[str, Any], *flags: str) -> tuple[int, str]:
+    export = tmp_path / "settings.json"
+    export.write_text(json.dumps(red))
+    monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+    monkeypatch.setattr(sys, "argv", ["import_red_settings.py", str(export), *flags])
+    code = await importer.main()
+    return code, capsys.readouterr().out
+
+
+async def test_a_second_apply_exits_nonzero_writes_nothing_and_names_force(migrated_url: URL, monkeypatch, capsys, tmp_path):
+    assert (await _run_cli(monkeypatch, capsys, tmp_path, migrated_url, RED, "--apply"))[0] == 0
+    db = Database.create(DatabaseConfig(migrated_url.render_as_string(hide_password=False)))
+    try:
+        before = await _snapshot(db)
+        code, output = await _run_cli(monkeypatch, capsys, tmp_path, migrated_url, _edited(), "--apply")
+        assert code != 0
+        assert "--force" in output
+        assert await _snapshot(db) == before
+
+        dry_code, dry_output = await _run_cli(monkeypatch, capsys, tmp_path, migrated_url, _edited())
+        assert dry_code == 0 and "--force" not in dry_output
+        assert await _snapshot(db) == before
+
+        forced_code, forced_output = await _run_cli(monkeypatch, capsys, tmp_path, migrated_url, _edited(), "--apply", "--force")
+        assert forced_code == 0 and "rows changed: 1" in forced_output
+        assert await _snapshot(db) != before
     finally:
         await db.close()
 

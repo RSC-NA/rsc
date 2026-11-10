@@ -351,7 +351,7 @@ Changed during implementation:
 
 - `CombinesApi` is stored as `api_url`, a plain string, because it is a URL and not a credential.
 - `SettingsStore.get` narrows with a check that raises `TypeError`, because production runs `python -O`, which strips `assert`.
-- The importer keeps one ledger entry per stored key and exits 1 if a key is unaccounted. Its upserts skip rows that already match, so a second `--apply` changes no rows and bumps no versions. It reports every repair as an anomaly and prints no values.
+- The importer keeps one ledger entry per stored key and exits 1 if a key is unaccounted. Its upserts skip rows that already match, so a second `--apply` changes no rows and bumps no versions. Since Phase 2c the second run also needs `--force`, because `--apply` refuses a database that already holds rows. It reports every repair as an anomaly and prints no values.
 - `STATE_KEYS` lists the PermFAPoll and LLMUsage keys, and `tests/test_settings_map_coverage.py` checks that all 89 registered keys map exactly once.
 - `PermFAPolls.start` no longer answers a unique-key conflict with its own text. The loser runs again, so the feature's `blocked` check judges the winner's poll and staff see the same "already open" message as before.
 - `LLMSettings.blacklist` is an ordered `IdList`, not a `frozenset`, because `/llm blacklist show` and `/llm settings` list channels in the order staff added them. `add` appends only if the channel is absent. `IdSet` had no other user and is gone.
@@ -386,7 +386,7 @@ Changed during implementation:
 
 - Is a poll-based 5 s sweep acceptable for foreign writes, or does an operator expect `psql` edits to land instantly? If instant, should the `NOTIFY` push be added on top of the sweep?
 - Answered in Phase 2c. The LLM caps use reserve-then-settle (increment before the agent call, release on `AgentError`). It closes the cap overshoot and counts a question that crashes mid-flight.
-- Should the importer refuse a database that already holds non-imported rows, or is the dry-run default enough protection against re-importing over live data?
+- Answered in Phase 2c. `--apply` refuses a database that holds a row in any table the importer writes, and `--force` imports over them.
 - Does production hold the invariants the new constraints assume? Examples are one check-in per player, `response` and `responded_at` both set or both null in every recipient, and `mmr` fitting an `int`. The importer lists violations, but the first production dry run is the real test, and a violation may mean loosening a constraint.
 - `ck_permfa_recipients_answered` and the one-live-poll-per-tier key encode today's behaviour. Is that the intended product rule, or should a tier be allowed several open polls?
 - `rsc/info.json` says the cog stores no user data, while this schema stores user ids in eight tables. Does the statement change before the schema ships (grounding finding 10)?
