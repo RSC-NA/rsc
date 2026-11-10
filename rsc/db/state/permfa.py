@@ -198,42 +198,47 @@ class PermFAPolls:
         `blocked` is the feature's policy (is the old poll still open or still being swept).
         It runs under the tier's row lock, so two admins confirming at once cannot both pass.
         When no old row exists the unique (guild, tier) key arbitrates the same race, and the
-        loser runs again so `blocked` judges the winner's poll.
+        loser runs once more so `blocked` judges the winner's poll.
         `blocked` must be synchronous: a coroutine function or an awaitable result raises TypeError.
         """
         require_sync(blocked, "permfa start's blocked check")
         try:
-            async with self._db.begin() as tx:
-                existing = await _load(tx, "guild_id = :g AND tier_id = :t", {"g": poll.guild_id, "t": poll.tier_id}, lock=True)
-                reason = blocked(existing)
-                require_not_awaitable(reason, "permfa start's blocked check")
-                if reason:
-                    return Blocked(reason)
-                if existing:
-                    await tx.execute(text("DELETE FROM permfa_polls WHERE poll_id = :p"), {"p": existing.poll_id})
-                await tx.execute(
-                    text(
-                        "INSERT INTO permfa_polls (poll_id, guild_id, tier_id, tier_name, season, created_at, expires_at, created_by) "
-                        "VALUES (:p, :g, :t, :name, :season, :c, :e, :by)"
-                    ),
-                    {
-                        "p": poll.poll_id,
-                        "g": poll.guild_id,
-                        "t": poll.tier_id,
-                        "name": poll.tier_name,
-                        "season": poll.season,
-                        "c": aware(poll.created_at),
-                        "e": aware(poll.expires_at),
-                        "by": poll.created_by,
-                    },
-                )
-                if poll.recipients:
-                    await tx.execute(
-                        text("INSERT INTO permfa_recipients (poll_id, user_id, name, mmr) VALUES (:p, :u, :name, :mmr)"),
-                        [{"p": poll.poll_id, "u": uid, "name": r.name, "mmr": r.mmr} for uid, r in poll.recipients.items()],
-                    )
+            return await self._start(poll, blocked)
         except IntegrityError:
-            return await self.start(poll, blocked)
+            # The second run sees the winner's row and takes its lock, so it cannot lose
+            # the same race. Any other constraint failure repeats, and is raised.
+            return await self._start(poll, blocked)
+
+    async def _start(self, poll: PermFAPoll, blocked: Callable[[PermFAPoll | None], str | None]) -> PermFAPoll | Blocked:
+        async with self._db.begin() as tx:
+            existing = await _load(tx, "guild_id = :g AND tier_id = :t", {"g": poll.guild_id, "t": poll.tier_id}, lock=True)
+            reason = blocked(existing)
+            require_not_awaitable(reason, "permfa start's blocked check")
+            if reason:
+                return Blocked(reason)
+            if existing:
+                await tx.execute(text("DELETE FROM permfa_polls WHERE poll_id = :p"), {"p": existing.poll_id})
+            await tx.execute(
+                text(
+                    "INSERT INTO permfa_polls (poll_id, guild_id, tier_id, tier_name, season, created_at, expires_at, created_by) "
+                    "VALUES (:p, :g, :t, :name, :season, :c, :e, :by)"
+                ),
+                {
+                    "p": poll.poll_id,
+                    "g": poll.guild_id,
+                    "t": poll.tier_id,
+                    "name": poll.tier_name,
+                    "season": poll.season,
+                    "c": aware(poll.created_at),
+                    "e": aware(poll.expires_at),
+                    "by": poll.created_by,
+                },
+            )
+            if poll.recipients:
+                await tx.execute(
+                    text("INSERT INTO permfa_recipients (poll_id, user_id, name, mmr) VALUES (:p, :u, :name, :mmr)"),
+                    [{"p": poll.poll_id, "u": uid, "name": r.name, "mmr": r.mmr} for uid, r in poll.recipients.items()],
+                )
         return poll
 
     async def answer(self, guild_id: int, poll_id: int, user_id: int, response: PollResponse, now: datetime) -> AnswerResult:

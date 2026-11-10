@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 
 from rsc.db import Store
 from rsc.db.state.permfa import (
@@ -103,6 +104,13 @@ async def test_sweep_is_resumable_and_a_replaced_poll_swallows_stale_writes(stor
     fresh = await store.permfa_polls.get(G, TIER)
     assert fresh is not None
     assert fresh.poll_id == 6001 and fresh.dms_cleaned is False
+
+
+async def test_start_raises_a_constraint_failure_that_is_not_the_tier_race(store: Store):
+    await store.permfa_polls.start(poll(5001), lambda _: None)
+    same_id_other_tier = replace(poll(5001), tier_id=TIER + 1)
+    with pytest.raises(IntegrityError):
+        await store.permfa_polls.start(same_id_other_tier, lambda _: None)
 
 
 async def test_start_refuses_an_async_blocked_check(store: Store):
