@@ -235,6 +235,16 @@ class TestClientLifetime:
         for client in built:
             client.close.assert_awaited_once()
 
+    async def test_closing_twice_closes_each_client_once(self, built):
+        service = _service()
+        async with service.client(GUILD):
+            pass
+
+        await service.close()
+        await service.close()
+
+        built[0].close.assert_awaited_once()
+
     async def test_close_also_reaches_a_client_that_replaced_a_stale_one(self, built):
         bot = api_bot(GUILD)
         async with bot.api.client(GUILD):
