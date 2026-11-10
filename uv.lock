@@ -974,6 +974,21 @@ wheels = [
 ]
 
 [[package]]
+name = "pydantic-settings"
+version = "2.16.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/d0/31/21d21e0e38a8f5f7a7f0cde22820117b6d17d6bc36f348129527f915d7f4/pydantic_settings-2.16.2.tar.gz", hash = "sha256:3dc08ffabed2bbd5dc2dd55ead7b78b4e4c5cd776aecd04310db5f1224caaf46", size = 309225, upload-time = "2026-10-28T11:14:28.066Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/39/88/4131c51ff87b7cd7f82a1194d0c0a2b7ca68c72d9da04c3b7e69ab91a79f/pydantic_settings-2.16.2-py3-none-any.whl", hash = "sha256:8d523e5c129b097686bde019bd6109bff53f4c8c3f63f1ddf9933ffa42e5ab4f", size = 81994, upload-time = "2026-10-28T11:14:26.716Z" },
+]
+
+[[package]]
 name = "pygments"
 version = "2.21.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1258,6 +1273,7 @@ dependencies = [
     { name = "pillow" },
     { name = "pip" },
     { name = "pydantic" },
+    { name = "pydantic-settings" },
     { name = "python-ballchasing" },
     { name = "pytz" },
     { name = "red-discordbot" },
@@ -1267,6 +1283,7 @@ dependencies = [
     { name = "sentry-sdk" },
     { name = "sqlalchemy", extra = ["asyncio"] },
     { name = "trio" },
+    { name = "uvloop" },
     { name = "validators" },
 ]
 
@@ -1303,6 +1320,7 @@ requires-dist = [
     { name = "pillow", specifier = ">=13.0.0" },
     { name = "pip", specifier = ">=26.2.2" },
     { name = "pydantic", specifier = ">=2.11.10" },
+    { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "python-ballchasing", git = "https://github.com/xentrick/python-ballchasing.git" },
     { name = "pytz", specifier = ">=2026.1.post1" },
     { name = "red-discordbot", specifier = "==3.5.24" },
@@ -1312,6 +1330,7 @@ requires-dist = [
     { name = "sentry-sdk", specifier = ">=2.73.0" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.1.8" },
     { name = "trio", specifier = ">=0.33.0" },
+    { name = "uvloop", specifier = ">=0.21.0" },
     { name = "validators", specifier = ">=0.35.0" },
 ]
 

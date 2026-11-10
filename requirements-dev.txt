@@ -172,11 +172,14 @@ pure-eval==0.2.3 ; platform_python_implementation == 'CPython' and sys_platform 
 pydantic==2.11.10 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via
     #   openai
+    #   pydantic-settings
     #   python-ballchasing
     #   rsc-discord-bot
     #   rscapi
 pydantic-core==2.33.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via pydantic
+pydantic-settings==2.16.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via rsc-discord-bot
 pygments==2.21.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via
     #   ipython
@@ -201,6 +204,7 @@ python-dateutil==2.9.0.post0 ; platform_python_implementation == 'CPython' and s
     #   red-discordbot
     #   rscapi
 python-dotenv==1.2.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
+    # via pydantic-settings
 pytz==2026.1.post1 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via rsc-discord-bot
 pyyaml==6.0.3 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
@@ -261,17 +265,22 @@ typing-extensions==4.13.2 ; platform_python_implementation == 'CPython' and sys_
     #   openai
     #   pydantic
     #   pydantic-core
+    #   pydantic-settings
     #   pytest-asyncio
     #   red-discordbot
     #   rscapi
     #   sqlalchemy
     #   typing-inspection
 typing-inspection==0.4.2 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
-    # via pydantic
+    # via
+    #   pydantic
+    #   pydantic-settings
 urllib3==2.8.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via sentry-sdk
 uvloop==0.21.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
-    # via red-discordbot
+    # via
+    #   red-discordbot
+    #   rsc-discord-bot
 validators==0.35.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
     # via rsc-discord-bot
 wcwidth==0.6.0 ; platform_python_implementation == 'CPython' and sys_platform == 'linux'
