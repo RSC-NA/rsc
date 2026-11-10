@@ -72,8 +72,7 @@ Every feature lives in one cog, `RSC`, defined in [rsc/core.py](../rsc/core.py) 
 
 [rsc/abc.py](../rsc/abc.py) defines `RSCMixIn`, the abstract base every mixin inherits. It declares:
 
-- The shared state attributes (`bot`, `store`, `_league`, `_api_conf`, `_api_clients`, caches, `_dm_helper`, the two lobby runners).
-- `api_client(guild)`, the one way to get an API client (below).
+- The shared state attributes (`bot`, `store`, caches, `_dm_helper`, the two lobby runners). API access is not among them. It belongs to the bot, as `self.bot.api` (below).
 - An abstract method for every function one mixin calls on another, for example `franchises()`, `league_player()`, `current_season()`, `_get_combines_category()`. The concrete implementation lives in the owning mixin.
 
 When mixin A needs something from mixin B, add an abstract declaration to `RSCMixIn` and call it on `self`. Don't import B from A.
@@ -81,12 +80,14 @@ When mixin A needs something from mixin B, add an abstract declaration to `RSCMi
 ## Lifecycle
 
 ```
+RSCBot.__init__        build the Store and, over its settings, the API service
+   │
 RSCBot.setup_hook()    connect the Store (fills the settings cache), load rsc.dev,
    │                   then rsc.cog. With --sync, register the commands with Discord
 RSC.__init__           take the bot's Store, start DMHelper, build lobby runners
    │
-cog_load()             subscribe the API, league and ballchasing rebuilds to
-   │                   settings changes
+cog_load()             subscribe the ballchasing rebuild to settings changes
+   │
    ├──────────┐
 on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load AND every on_ready/reconnect)
                     ├─ start_webapp()               bind WEB_HOST:WEB_PORT once
@@ -94,19 +95,19 @@ on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load
                     ├─ prepare_application_emojis() upload the "live" emoji if missing
                     ├─ load_rulebooks()             parse rule Markdown for the LLM
                     └─ for every guild, concurrently: _setup_guild()
-                         ├─ prepare_api()          build Configuration from GuildSettings url+key
-                         ├─ prepare_league()       cache league id
+                         ├─ bot.api.has_api()      without a url and key, skip every API cache
+                         ├─ bot.api.has_league()   without a league, skip the league caches
                          └─ TaskGroup: FA cache, PermFA timers, ballchasing,
                                        tiers, franchises, teams, seasons, activity check
 cog_unload()           cancel loops and timers, remove dynamic items, drop DM queue,
-                       close ballchasing + API sessions, stop the web server
+                       close ballchasing sessions, stop the web server
 RSCBot.close()         unload the extensions (which runs cog_unload), close the
-                       gateway, then close the Store
+                       gateway, close the API clients, then close the Store
 ```
 
 Things worth knowing:
 
-- `setup()` is **idempotent** and runs more than once: on cog load, and again on every `on_ready`, which fires after gateway reconnects. Everything it does must tolerate a second run. `start_webapp()` returns early if the server is already up; `prepare_api()` keeps the existing client if the URL and key haven't changed.
+- `setup()` is **idempotent** and runs more than once: on cog load, and again on every `on_ready`, which fires after gateway reconnects. Everything it does must tolerate a second run. `start_webapp()` returns early if the server is already up. `setup()` never touches the API clients, so a reconnect cannot close one under a request that is still in flight.
 - Guilds are prepared concurrently with `asyncio.gather(..., return_exceptions=True)`, so one broken guild (bad key, API down) doesn't leave the others without caches. Failures are logged with the guild name.
 - A guild with no API URL/key skips every API-backed cache. A guild with an API but no league skips the league caches and logs a warning.
 - `cog_unload()` **must** cancel every `tasks.loop`. `tasks.Loop` gives each cog instance its own copy, so a cog loaded a second time would otherwise start a second poller. If you add a loop, add its `.cancel()` there.
@@ -125,10 +126,12 @@ The bot ran as a Red-DiscordBot cog until the migration in [plans/red-migration/
 
 The RSC website exposes a REST API, and [rsc-api-client](https://github.com/RSC-NA/rsc-api-client) (`rscapi`) is the client generated from its schema.
 
-- Each guild has its own API URL and key, set with `/rsc url` and `/rsc key`. `prepare_api()` turns them into an `rscapi.Configuration` with an exponential retry policy (`API_RETRIES` attempts, retrying server errors and stale-socket errors; `POST` is never retried, so a transaction can't be applied twice).
-- `api_client(guild)` hands out one **long-lived** `ApiClient` per guild and deliberately doesn't close it, so calls reuse the HTTP session instead of paying a TLS handshake each time. Clients are closed by `close_api_clients()` on unload, or replaced when the URL or key changes.
-- The guild's league ID (`/rsc league`) is cached in `self._league[guild.id]` and passed to almost every list call.
-- Errors: the generated client raises `ApiException`. `api_client()` catches it as it leaves the `async with` block and raises `ApiError` from [rsc/exceptions.py](../rsc/exceptions.py). rscapi parses the API's error envelope into `rscapi.models.Error` (`message`, `code`, `extra`), and `ApiError.from_exception()` picks a subclass by `code` (`SignupsClosedError` for `signups_closed`) or by status (`NotFoundError` 404, `ConflictError` 409, `ServerError` 5xx). A body that isn't the envelope, such as a Cloudflare page or an empty body, gets the HTTP reason as its message and `code` `None`. Every `ApiError` is an `RscException`, which commands turn into an error embed with `ApiExceptionErrorEmbed`.
+- The bot owns one `ApiService` ([rsc/api.py](../rsc/api.py)) as `bot.api`. A mixin reaches it as `self.bot.api`. Code outside the cog needs only the bot to call the API.
+- Each guild has its own API URL and key, set with `/rsc url` and `/rsc key`, and a league ID, set with `/rsc league`. The service keeps no copy of them. It reads `GuildSettings` from the in-memory settings on every call, so a change applies to the next call and no API call queries the database.
+- `has_api(guild.id)` and `has_league(guild.id)` say whether a guild is configured. `league_id(guild.id)` is the ID passed to almost every list call, and `find_league_id(guild.id)` is the same ID or `None`. `base_url(guild.id)` is the API URL that the website links are built from.
+- `async with self.bot.api.client(guild.id) as client:` hands out one **long-lived** `ApiClient` per guild and deliberately doesn't close it, so calls reuse the HTTP session instead of paying a TLS handshake each time. The client has an exponential retry policy (`API_RETRIES` attempts, retrying server errors and stale-socket errors; `POST` is never retried, so a transaction can't be applied twice). It is replaced, and the old one closed, only when the guild's URL or key changes. `RSCBot.close()` closes every client once the cog has unloaded.
+- For a guild with no URL or key, `client()` raises `NotConfiguredError`, and so does `league_id()` for a guild with no league. It is a `KeyError` and not an `RscException`, so a command that runs into it gives the generic error reply. Code that can run for an unconfigured guild checks `has_api()` and `has_league()` first.
+- Errors: the generated client raises `ApiException`. `client()` catches it as it leaves the `async with` block and raises `ApiError` from [rsc/exceptions.py](../rsc/exceptions.py). rscapi parses the API's error envelope into `rscapi.models.Error` (`message`, `code`, `extra`), and `ApiError.from_exception()` picks a subclass by `code` (`SignupsClosedError` for `signups_closed`) or by status (`NotFoundError` 404, `ConflictError` 409, `ServerError` 5xx). A body that isn't the envelope, such as a Cloudflare page or an empty body, gets the HTTP reason as its message and `code` `None`. Every `ApiError` is an `RscException`, which commands turn into an error embed with `ApiExceptionErrorEmbed`.
 - Pagination helpers for list endpoints are in [rsc/pagination.py](../rsc/pagination.py).
 
 The website also talks back: see [Web server](#web-server) and the [events poller](modules/events.md).
@@ -139,7 +142,6 @@ To keep autocomplete and common lookups fast, the bot caches league data in memo
 
 | Cache | Filled by | Used for |
 |---|---|---|
-| `_league` | `prepare_league()` | League ID for every API call |
 | tiers | `tiers()` | Tier autocomplete and colours |
 | franchises (`_franchise_cache`) | `franchises()` | Franchise autocomplete |
 | teams (`_team_cache`) | `teams()` | Team autocomplete |
@@ -219,13 +221,14 @@ The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBU
 | Path | Contents |
 |---|---|
 | [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`, signal handling |
-| [rsc/bot.py](../rsc/bot.py) | `RSCBot`: intents, mentions, owners, the store, extension loading |
+| [rsc/bot.py](../rsc/bot.py) | `RSCBot`: intents, mentions, owners, the store, the API service, extension loading |
+| [rsc/api.py](../rsc/api.py) | `ApiService`: each guild's API client, league ID and API URL, and the translation of API errors |
 | [rsc/tree.py](../rsc/tree.py) | `RSCTree`: the command allowlist, error replies, the check that ignores bots |
 | [rsc/config.py](../rsc/config.py) | `BotSettings`: the process settings from the environment and `.env` |
 | [rsc/logsetup.py](../rsc/logsetup.py), [rsc/sentry.py](../rsc/sentry.py) | Logging setup and Sentry setup |
 | [rsc/dev.py](../rsc/dev.py), [rsc/cog.py](../rsc/cog.py) | The two extensions: the owner's `/dev` commands, and the one that adds the `RSC` cog |
 | [rsc/core.py](../rsc/core.py) | The `RSC` cog: mixin list, lifecycle, web server, `/rsc` settings, `/help`, `/whatami` |
-| [rsc/abc.py](../rsc/abc.py) | `RSCMixIn` contract, `CompositeMetaClass`, `api_client()` |
+| [rsc/abc.py](../rsc/abc.py) | `RSCMixIn` contract, `CompositeMetaClass` |
 | [rsc/settings.py](../rsc/settings.py) | Holder for the `/rsc` group |
 | [rsc/checks.py](../rsc/checks.py) | `bot_owner_required`, `elevated_role_required` |
 | [rsc/const.py](../rsc/const.py) | Role names, timeouts, URLs, role permission sets, Discord copy |

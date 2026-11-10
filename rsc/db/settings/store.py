@@ -122,9 +122,8 @@ class SettingsStore:
 
     def subscribe(self, kind: type[S], listener: Listener[S]) -> None:
         """Call `listener(guild_id, new_value)` whenever a document changes, whether this
-        process wrote it or the sweep noticed another writer. Derived state (the API client
-        built from GuildSettings, the ballchasing client) rebuilds here, so it follows a
-        script's edit with no extra code."""
+        process wrote it or the sweep noticed another writer. Derived state (the ballchasing
+        client) rebuilds here, so it follows a script's edit with no extra code."""
         self._listeners.setdefault(kind.kind, []).append(listener)
 
     async def refresh(self) -> None:

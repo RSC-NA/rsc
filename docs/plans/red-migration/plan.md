@@ -71,7 +71,7 @@ Check: a test admits exactly the cap under concurrent questions. A second `--app
 
 Check: `scripts/red_remaining.py --gate` exits 0. A test sends with `AllowedMentions(users=True)` and asserts the merged payload has no `everyone` or `roles`. The dev bot starts under `python -m rsc` on the staging token and answers commands.
 
-Phase 3a did steps 1 to 6 and 8, and the first two checks pass. The staging run is still to do, because it needs a token and the operator. Step 7 is Phase 3b.
+Phase 3a did steps 1 to 6 and 8, and the first two checks pass. The staging run is still to do, because it needs a token and the operator. Phase 3b did step 7.
 
 What Phase 3a settled, for the phases after it:
 
@@ -80,6 +80,14 @@ What Phase 3a settled, for the phases after it:
 - A missing or invalid process setting exits with code 2. The systemd unit can list it in `RestartPreventExitStatus`, because a restart cannot fix it.
 - `alembic` reads `DATABASE_URL` from the environment only, not from `.env`. `/dev update` has to pass the bot's value to the subprocess.
 - `orjson`, `zstandard` and `brotli` came with Red and are gone. discord.py now uses the standard `json` module and zlib gateway compression, and aiohttp no longer accepts Brotli. Nothing a member sees changes. Adding `discord.py[speed]` would bring the faster paths back.
+
+What Phase 3b settled:
+
+- `ApiService` ([rsc/api.py](../../../rsc/api.py)) is `bot.api`. It keeps no copy of the url, key or league. Every call reads `GuildSettings` from the settings cache, so nothing subscribes to settings changes for the API and no API call queries the database.
+- The one piece of state is each guild's open `ApiClient`. A call replaces it when the url or key in the settings differs from the one it was built with, and closes the old one then. `RSCBot.close()` closes the rest after the cog unloads and before the database pool closes.
+- A guild with no API or no league raises `NotConfiguredError`, a `KeyError`, where the cog's dictionaries raised `KeyError`. So every reply a member gets is the one they got before.
+- A change to the league, url or key now applies at once in both directions. Before, a cleared value stayed in the cog's dictionaries until a restart. The checks that used to mean "setup has reached this guild" now mean "this guild is configured", so a persistent button or a leave event in the seconds after a restart is handled instead of turned away.
+- `tools/codemod_api_service.py` made the mechanical edits and lists what it leaves. `tools/mutate_api_service.py` breaks the service one behaviour at a time and checks that a test fails each time.
 
 ## Phase 4. Self-update from Discord
 

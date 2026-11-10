@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too. Phase 4 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -38,7 +38,7 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 2b. Port the 31 state keys, delete Red Config | Done. Free agent check-ins, Dev League role users (plus the AUDIT H-7 grant fix), LLM usage and the blacklist, trades and substitutes, the events cursor, DM runs, PermFA, lobbies, then the frozen Red schema (`scripts/red_schema.py`) and the deletion of Config. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 2c. LLM cap reservation, importer guard, usage pruning | Done, 3 commits. `check_budget` reserves the question and an `AgentError` releases it. `import_red_settings.py --apply` refuses a database that holds data unless `--force` is passed. The retire-audit loop prunes `llm_usage` rows older than 90 days |
 | 3a. Replace the Red runner | Done. `RSCBot` (`rsc/bot.py`), the entry point (`rsc/__main__.py`), `BotSettings` (`rsc/config.py`), `RSCTree` (`rsc/tree.py`), logging (`rsc/logsetup.py`), `/dev sync` (`rsc/dev.py`), the codemod (`tools/codemod_red_runner.py`). Red, `pip`, `trio`, the `info.json` files and the requirements exports are gone |
-| 3b. The bot-owned API service | Not started |
+| 3b. The bot-owned API service | Done, 5 commits. `ApiService` (`rsc/api.py`) is `bot.api`. It reads each guild's url, key and league from the settings cache on every call and holds the one long-lived client per guild. `_api_conf`, `_api_clients`, `_league`, `api_client`, `close_api_clients`, `prepare_api`, `prepare_league` and the `apicall` decorator are gone. The codemod is `tools/codemod_api_service.py` |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |
 | 6. Cutover guide | Not started |
@@ -58,13 +58,13 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass.
 
 ## What comes next, in order
 
 1. **Phase 2b.** Done. The importer and `tests/test_settings_map_coverage.py` read the Red schema from `scripts/red_schema.py`. **Phase 2c** is done too.
 2. **Run a live check on the staging token.** This is the one Phase 3a check that is still open, because it needs a token. Put `DISCORD_TOKEN`, `DATABASE_URL` and `OWNER_IDS` in `.env` (see `.env.example`), load a database from the dev instance with `scripts/import_red_settings.py --apply`, start `uv run python -m rsc --sync`, and check that commands answer, that `/userinfo` shows presence, that a mention gets an LLM answer, and that `/dev sync` replies. **Ask the operator first.** They often run the dev bot under the VS Code debugger, and two processes on one token answer every command twice. Check `pgrep -af 'redbot|python -m rsc'` and `ss -ltnp | grep 8008`. The branch can no longer run on Red, so the dev bot's old `redbot rsc` launch config only works from `master`.
-3. **Phase 3a is done. Phase 3b is the API service** (plan.md step 7). The list below is what Phase 3a replaced, kept as a record. plan.md Phase 3 ends with what it settled for the later phases. The evidence is in [validation.md](validation.md) under "Red behaviours the issue misses".
+3. **Phase 3a and Phase 3b are done.** Phase 3b was the API service (plan.md step 7). The list below is what Phase 3a replaced, kept as a record. plan.md Phase 3 ends with what both settled for the later phases. The evidence is in [validation.md](validation.md) under "Red behaviours the issue misses".
    - `allowed_mentions=AllowedMentions(everyone=False, roles=False)` on the bot. 13 send sites pass partial `AllowedMentions` objects that would otherwise allow `@everyone`, for example `rsc/admin/agm.py:173`. Test the merged payload of both a `users=True` and a `roles=True` send.
    - `commands.AutoShardedBot`, not `Bot`, because `shard_count` is `None` on `Bot` and `/serverinfo` crashes (`rsc/utils/utils.py:983`).
    - Intents: `members`, `message_content`, `presences` and `voice_states`. `/userinfo` and `/serverinfo` read presence and voice.
@@ -93,6 +93,15 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 
 - Docker is installed on the VPS and on the dev box. Postgres runs as the compose service on both.
 - The service that calls the webhooks on port 8008 runs on the same host as the bot, for now. The listener stays on `localhost` at cutover. `WEB_HOST` and `WEB_PORT` stay configurable, and a bot container must publish the port to the host's loopback only. Phase 5 checks whether the webhook endpoints authenticate their caller.
+
+## Found during Phase 3b and left as they were
+
+Phase 3b was a refactor, so these keep the behaviour they had. Each is a small fix for a later change.
+
+- Ten handlers catch `LeagueNotConfigured` and reply "League ID has not been configured for this guild." None of them can run. The only place that raises it is `next_season()` (`rsc/seasons/seasons.py`), after a league lookup that raises `KeyError` first. A member in a guild with no league gets the generic error reply instead.
+- `/rsc settings` fails with the generic error in a guild that has no league, because it looks the league up before it checks for one.
+- `/admin inactivecheck start` had a reply for a guild with no API or league that could never be sent, for the same reason. Phase 3b deleted the unreachable reply and kept the error (`rsc/admin/inactivity.py`).
+- About 200 tests still patch `rsc.api.ApiClient` and set `__aenter__` and `__aexit__` on it. The service builds a real client that opens no connection until a request, so those patches can go.
 
 ## Open questions for the operator
 
