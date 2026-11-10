@@ -193,7 +193,7 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
 
         # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
         # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException. Same guard as `rsc.decorator.apicall`.
+        # raise KeyError rather than RscException.
         if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
             log.warning(f"[{guild.name}] [Intent DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))
@@ -408,7 +408,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
 
         # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
         # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException. Same guard as `rsc.decorator.apicall`.
+        # raise KeyError rather than RscException.
         if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
             log.warning(f"[{guild.name}] [Activity DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))

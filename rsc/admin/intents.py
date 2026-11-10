@@ -292,7 +292,6 @@ class AdminIntentsMixIn(AdminMixIn):
         """
         # `next_signup_season` indexes `_api_conf`/`_league` directly, so an
         # unconfigured guild raises KeyError rather than LeagueNotConfigured.
-        # Same guard as `rsc.decorator.apicall`.
         if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
             await interaction.followup.send(
                 embed=YellowEmbed(
