@@ -40,7 +40,7 @@ Combines and Dev League run on `devleague.rscna.com`, a separate site from the m
 - **Client:** the official `openai` Python SDK, default endpoint.
 - **Auth:** an API key per guild (`/llm apikey`), plus an organization (`/llm organization`) for ticket summaries.
 - **Calls:** the Responses API for the rules assistant and its rules sub-agent (`store=False`), Chat Completions for `/llm summarize`. Models are set in [rsc/llm/config.py](../rsc/llm/config.py).
-- **Data:** questions and the rule text and league data the assistant looks up are sent to OpenAI. This is stated in the cog's end-user data statement in [rsc/info.json](../rsc/info.json).
+- **Data:** questions and the rule text and league data the assistant looks up are sent to OpenAI.
 - **Cost control:** per-user cooldown and daily caps, a per-guild daily cap, and token ceilings per question. See [llm](modules/llm.md).
 
 ## Sentry

@@ -13,7 +13,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 
 CHECKS: dict[str, tuple[str, re.Pattern[str]]] = {
-    "redbot imports": ("rsc tests scripts", re.compile(r"^\s*(from|import)\s+redbot\b")),
+    # `[b]` keeps the package name out of this file, so a search of the repo for it finds only real uses.
+    "Red package imports": ("rsc tests scripts", re.compile(r"^\s*(from|import)\s+red[b]ot\b")),
     "Red Config calls": ("rsc", re.compile(r"\.config\.(custom|guild|member|user|channel|role|all_|clear_all|get_conf)|Config\.get_conf")),
     "red.* logger names": ("rsc tests", re.compile(r"""["']red\.""")),
     "Red bot type": ("rsc tests", re.compile(r"import Red\b|:\s*Red\b[^.' ]|\[\"?Red\"?\]|[,=]\s*Red\)|->\s*Red\b")),

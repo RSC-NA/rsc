@@ -27,7 +27,7 @@ jobs:
       - run: uvx pre-commit run --all-files --show-diff-on-failure
         env:
           # ty has its own job, and the --locked syncs in the other jobs already catch a stale uv.lock.
-          SKIP: ty,uv-lock,uv-export
+          SKIP: ty,uv-lock
 
   typing:
     runs-on: ubuntu-latest
@@ -53,9 +53,10 @@ jobs:
         with:
           cache-suffix: runtime
       # Production installs only the runtime dependencies, so an import that only the
-      # dev group satisfies (Red's undeclared pip) has to fail here, not on the host.
+      # dev group satisfies has to fail here, not on the host. The preflight loads every
+      # command with no Discord login and no database.
       - run: uv sync --locked --no-dev
-      - run: uv run --no-sync python -c "import redbot.__main__, redbot.core.bot, rsc"
+      - run: uv run --no-sync python -m rsc --check
 
   test:
     runs-on: ubuntu-latest

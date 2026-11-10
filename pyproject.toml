@@ -2,28 +2,28 @@
 name = "RSC-Discord-Bot"
 version = "1.0.0"
 requires-python = ">=3.11,<3.12"
+# Every package rsc/ imports is listed here, even when another dependency would bring it in.
+# tests/test_dependencies.py checks that.
 dependencies = [
     "aiofiles>=24.1.0",
+    "aiohttp>=3.14.4",
     "aiohttp-retry>=2.9.1",
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
+    # Held to the 2.7 series. A newer series is a deliberate upgrade, tested on the staging bot first.
+    "discord-py>=2.7.1,<2.8",
     "httpx>=0.28.1",
     "openai>=2.28.0",
     "pillow>=13.0.0",
-    # Red imports pip at startup (redbot/__main__.py, redbot/core/core_commands.py) and
-    # Downloader runs it, but Red doesn't declare it, and uv venvs don't include pip.
-    "pip>=26.2.2",
     "pydantic>=2.11.10",
     "pydantic-settings>=2.7",
     "python-ballchasing>=0.3.0",
     "pytz>=2026.1.post1",
-    "red-discordbot==3.5.24",
     "replay-parser",
     "rich>=14.2.0",
     "rscapi>=2.4.0",
     "sentry-sdk>=2.73.0",
     "sqlalchemy[asyncio]>=2.1.8",
-    "trio>=0.33.0",
     "uvloop>=0.21.0",
     "validators>=0.35.0",
 ]
@@ -169,12 +169,12 @@ python_files = ["test_*.py"]
 timeout = 10
 # Integration tests hit the live staging server, so their results depend on
 # infrastructure we do not control. Run them deliberately: `pytest -m integration`.
-# The aiohttp-json-rpc and anyio pytest plugins arrive with Red and openai, and no test
-# uses them. Both use pytest APIs that pytest 10 removes, and Red's pins stop us upgrading.
-addopts = "-m 'not integration' -p no:aiohttp-json-rpc -p no:anyio"
+# The anyio pytest plugin arrives with openai and httpx, and no test uses it. It uses a
+# pytest API that pytest 10 removes.
+addopts = "-m 'not integration' -p no:anyio"
 filterwarnings = [
-    "ignore::DeprecationWarning:aiohttp_json_rpc",
-    "ignore::DeprecationWarning:aiohttp",
+    # discord.py imports audioop for voice, which the bot does not use.
+    "ignore:'audioop' is deprecated:DeprecationWarning",
 ]
 markers = [
     "integration: marks tests that make real API calls to the staging server",
@@ -208,23 +208,9 @@ python-ballchasing = { git = "https://github.com/xentrick/python-ballchasing.git
 # pyproject `name`). Keying this on the repo name meant nothing ever resolved it.
 rscapi = { git = "https://github.com/RSC-NA/rsc-api-client.git" }
 
-# Red-DiscordBot pins these with `==` at versions with open advisories. Drop this
-# table once the bot no longer depends on Red (#10).
 [tool.uv]
 # Development (WSL) and production (Debian) are both Linux on CPython.
 environments = ["sys_platform == 'linux' and platform_python_implementation == 'CPython'"]
-override-dependencies = [
-    "aiohttp>=3.14.4",
-    "brotli>=1.2.1",
-    "idna>=3.15",
-    "markdown>=3.8.1",
-    "orjson>=3.11.6",
-    "pygments>=2.20.0",
-    # Red also pins aiohttp's own dependencies, which aiohttp 3.14 needs newer.
-    "aiosignal>=1.4.0",
-    "propcache>=0.2.1",
-    "yarl>=1.25.1",
-]
 
 [tool.ty.src]
 # One-off evidence scripts under docs/ are records, not maintained code.

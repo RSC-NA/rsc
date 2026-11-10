@@ -29,22 +29,10 @@ repos:
     hooks:
       # Keep uv.lock in sync with pyproject.toml
       - id: uv-lock
-      # uv-audit is not run here. Red-DiscordBot pins aiohttp, brotli, idna, markdown,
-      # orjson and pygments with `==` at vulnerable versions; the [tool.uv] overrides
-      # in pyproject.toml lift those pins so `uv audit` passes. Run it by hand.
-      #
+      # Fail on a dependency with a known vulnerability
+      - id: uv-audit
       # Re-sync the venv after checkout/pull/rebase. Every group, because the ty hook
       # type-checks scripts/, whose imports (pandas, requests) live in the scripts group:
       # the default sync removed them and the next commit failed ty.
       - id: uv-sync
         args: ["--locked", "--all-groups"]
-      # Mirror uv.lock into requirements.txt as a backup install source
-      - id: uv-export
-        name: uv-export (runtime)
-        alias: uv-export
-        args: ["--frozen", "--no-dev", "--no-hashes", "--output-file=requirements.txt", "--quiet"]
-      # Same, but including the dev dependency group
-      - id: uv-export
-        name: uv-export (dev)
-        alias: uv-export-dev
-        args: ["--frozen", "--no-hashes", "--output-file=requirements-dev.txt", "--quiet"]
