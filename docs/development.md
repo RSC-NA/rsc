@@ -40,6 +40,8 @@ The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program start
    uv run alembic upgrade head
    ```
 
+   If another PostgreSQL already listens on 5432, add `POSTGRES_PORT=5433` in front of the compose command and use that port in `DATABASE_URL`. Compose also reads both variables from `.env`.
+
    To start from settings a Red instance stored, import them with [scripts/import_red_settings.py](../scripts/import_red_settings.py), see [Scripts](scripts.md).
 
 2. Copy [.env.example](../.env.example) to `.env` and fill in the three required values: `DISCORD_TOKEN` for your **test** bot, `DATABASE_URL`, and `OWNER_IDS` with your own Discord user ID. [Configuration: process settings](configuration.md#process-settings) lists every variable. The bot stops at startup with one line naming any that is missing.

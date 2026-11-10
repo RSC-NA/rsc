@@ -5,6 +5,9 @@
 #
 # The port is published on 127.0.0.1 only. Docker's published ports bypass ufw,
 # so binding to all interfaces would expose the database to the internet.
+#
+# Set POSTGRES_PORT when another PostgreSQL already holds 5432 on the host, and
+# use the same port in DATABASE_URL.
 services:
   db:
     image: postgres:17
@@ -14,7 +17,7 @@ services:
       POSTGRES_DB: rsc
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
