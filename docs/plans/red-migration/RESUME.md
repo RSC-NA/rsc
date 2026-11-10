@@ -75,18 +75,27 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 5. **Phase 5: deployment files** (systemd unit, production compose for Postgres, `pg_dump` backup job, bot Dockerfile and compose service, `/healthz`).
 6. **Phase 6: the cutover guide**, `docs/migration-from-red.md`. It covers pre-flight, a staging run, export and import, cutover, checks after cutover, and rollback to Red.
 
+## Decided on 2026-11-10
+
+- The `www.rscna.com` API URL example in `docs/configuration.md` is the operator's edit and is committed (`2e84968`).
+- The AUDIT H-7 tradeoff is accepted. A Dev League role grant is recorded before the role is added, and a failed add is not retried. `/devleague optin` still works.
+- The 6 commands production hides stay hidden at cutover. Issue #30 tracks finishing or deleting each one.
+- The LLM cap fix (reserve a question before the agent runs, release it if the agent fails) is in scope, as Phase 2c.
+- `scripts/import_red_settings.py --apply` will refuse a database that already holds data unless `--force` is passed (Phase 2c).
+- The daily retire-audit loop will prune LLM usage rows older than 90 days (Phase 2c).
+- The API wrapper methods stay on the cog's mixins until after cutover. Phase 3 adds one API service owned by the bot (per-guild client, league id, error translation), so nothing ties the wrappers to the cog afterwards. Credentials come from the in-memory settings cache, so no API call queries the database.
+- Production cold start is 16 to 17 s, measured from the backup's logs over three starts. `/dev update` ships restart-only first.
+
 ## Open questions for the operator
 
-- AUDIT H-7 fix (`6732269`). Sign-up and the nightly sync now record a Dev League role grant with one `mark()` before adding the role. If adding the role then fails, or the Dev League Interest role doesn't exist yet, the bot won't retry for that member. `/devleague optin` still works. Accept, or record the grant only after the role is added?
-- DM runs, ported in `9a168bf`. When two admins confirm the intent or activity DMs at once, the second one now gets an error naming who just queued them, where before both runs DMed everyone. This is the intended fix, but staff will see the new message.
+- Is Docker installed on the VPS, for the Postgres compose service?
+- What calls the webhooks on port 8008 in production, and does it run on the same host?
+- Does the LLM listener need the privileged `message_content` intent? It only reads messages that mention the bot. Keep the intent, and test on the staging bot.
 
-- The worktree has an uncommitted edit to `docs/configuration.md` that changes the example API URL from `https://api.rscna.com/api/v1` to `https://www.rscna.com/api/v1`. No agent reported making it, and the live API host is `api.rscna.com`. Keep or drop it. It has deliberately not been committed.
-- Enable any of the 6 commands that production hides today?
-- Reserve an LLM question before the agent runs, so concurrent questions can't overshoot the daily cap? That changes what members see when the agent fails, so it was left out of the storage migration.
-- Which daily loop should call `llm_usage.prune`?
-- Should `scripts/import_red_settings.py --apply` refuse a database that already holds live data?
-- Does the LLM listener need the privileged `message_content` intent? It only reads messages that mention the bot. Test on the staging bot.
-- Is Docker installed on the VPS (for the Postgres service)? How long does production take from start to ready? Who calls the webhooks on port 8008?
+## Operations notes for the cutover guide
+
+- PostgreSQL becomes a hard dependency. With the database down, settings reads keep working from memory, but lobbies cannot be posted, polls cannot record answers, and check-ins fail. The systemd unit has to start after the database, and the guide has to say how to check it before a match night.
+- Production logs show Ballchasing rejecting the saved API key for one guild at every startup. That is a production config issue, not a migration one.
 
 ## Data and evidence
 

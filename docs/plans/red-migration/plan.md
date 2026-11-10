@@ -11,6 +11,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 0. Validate the issue against real data | Done. See [validation.md](validation.md) |
 | 1. Database scaffold | Done. `rsc/db/`, baseline migration, importer. Design in [data-layer.md](data-layer.md) |
 | 2. Port Config to the database | Done. 2a ported the 58 settings keys, 2b the 31 state keys and deleted Red `Config`. See [handoff-phase-2b.md](handoff-phase-2b.md) |
+| 2c. LLM cap reservation, importer guard, usage pruning | Not started |
 | 3. Replace the Red runner | Not started |
 | 4. Self-update from Discord | Not started |
 | 5. Deployment files | Not started |
@@ -48,6 +49,14 @@ Check: `alembic upgrade head` on an empty database, then `alembic downgrade base
 
 Check: `scripts/red_remaining.py` reports 0 Config calls. The dev bot runs on Red against the imported dev data, and every settings command reads and writes the database.
 
+## Phase 2c. Close the gaps the storage port left
+
+1. Reserve an LLM question before the agent runs and release it when the agent fails, so concurrent questions cannot overshoot the guild or user daily cap. A question whose answer crashes mid-flight still costs that member one question.
+2. `scripts/import_red_settings.py --apply` refuses a database that already holds data unless `--force` is passed.
+3. The daily retire-audit loop prunes `llm_usage` rows older than 90 days.
+
+Check: a test admits exactly the cap under concurrent questions. A second `--apply` without `--force` exits non-zero and writes nothing.
+
 ## Phase 3. Replace the Red runner
 
 1. Add `RSCBot(commands.AutoShardedBot)` and `python -m rsc`. It sets `allowed_mentions=AllowedMentions(everyone=False, roles=False)`, the `members`, `message_content`, `presences` and `voice_states` intents, `help_command=None`, uvloop, a SIGTERM handler that awaits `bot.close()`, and `owner_ids` from `OWNER_IDS`.
@@ -56,7 +65,8 @@ Check: `scripts/red_remaining.py` reports 0 Config calls. The dev bot runs on Re
 4. Configure logging in the entry point. Rotating files go in `LOG_DIR`, a separate file holds DEBUG LLM payloads, and stdout gets the same records. `/logs tail` reads the new files. `/rsc loglevel` and every logger use `rsc.*`.
 5. Run a codemod for the `redbot.core` imports, the `Cog` base and the `red.rsc` logger names.
 6. Add owner-only `/dev sync`, which syncs the allowlist.
-7. Remove `red-discordbot`, `pip`, `trio`, the `info.json` files, the requirements exports and their hooks. Turn `uv audit` back on. Update the CI runtime job.
+7. Give the bot one API service that owns the per-guild client, the league id and the error translation, built from the in-memory settings. `_api_conf`, `_api_clients` and `_league` leave the cog. The wrapper methods stay on the mixins until after cutover.
+8. Remove `red-discordbot`, `pip`, `trio`, the `info.json` files, the requirements exports and their hooks. Turn `uv audit` back on. Update the CI runtime job.
 
 Check: `scripts/red_remaining.py --gate` exits 0. A test sends with `AllowedMentions(users=True)` and asserts the merged payload has no `everyone` or `roles`. The dev bot starts under `python -m rsc` on the staging token and answers commands.
 
@@ -84,6 +94,6 @@ Write `docs/migration-from-red.md`, a how-to the operator follows on the host. I
 
 ## Out of scope
 
-- Splitting the `RSC` mega-cog into separate cogs.
+- Splitting the `RSC` mega-cog into separate cogs, and moving the API wrapper methods out of the mixins into plain functions. Both follow cutover, one feature at a time.
 - Webhook authentication (AUDIT H-0). The web app stays on localhost under systemd. It becomes required before the container move publishes the port.
 - Enabling the 6 commands production hides today. That is a separate product decision.

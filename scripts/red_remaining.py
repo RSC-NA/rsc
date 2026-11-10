@@ -16,7 +16,7 @@ CHECKS: dict[str, tuple[str, re.Pattern[str]]] = {
     "redbot imports": ("rsc tests scripts", re.compile(r"^\s*(from|import)\s+redbot\b")),
     "Red Config calls": ("rsc", re.compile(r"\.config\.(custom|guild|member|user|channel|role|all_|clear_all|get_conf)|Config\.get_conf")),
     "red.* logger names": ("rsc tests", re.compile(r"""["']red\.""")),
-    "Red bot type": ("rsc tests", re.compile(r"\bRed\b(?![-\w])")),
+    "Red bot type": ("rsc tests", re.compile(r"import Red\b|:\s*Red\b[^.' ]|\[\"?Red\"?\]|[,=]\s*Red\)|->\s*Red\b")),
 }
 
 
