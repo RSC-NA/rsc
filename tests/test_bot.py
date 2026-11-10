@@ -179,8 +179,8 @@ class TestMessages:
 
         with caplog.at_level(logging.ERROR):
             bot.dispatch("message", message)
-            await asyncio.sleep(0)
-            await asyncio.sleep(0)
+            # dispatch() starts one task per handler. Let every one of them finish.
+            await asyncio.gather(*(task for task in asyncio.all_tasks() if task.get_name().startswith("discord.py: on_message")))
 
         assert listener.heard == [f"<@{APPLICATION_ID}> help me with the rules"]
         process_commands.assert_not_awaited()

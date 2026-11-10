@@ -58,7 +58,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2663 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook.
 
 ## What comes next, in order
 
