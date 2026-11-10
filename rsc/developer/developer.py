@@ -13,6 +13,7 @@ from redbot.logging import RotatingFileHandler
 from rsc.abc import RSCMixIn
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.embeds import BlueEmbed, ErrorEmbed
+from rsc.logsetup import SharedOutputFilter
 
 log = logging.getLogger("red.rsc.developer")
 
@@ -53,6 +54,8 @@ class DeveloperMixIn(RSCMixIn):
         # On the root logger, so it sees task loop, view and listener errors that
         # Red's `[p]traceback` misses. Removed again in cog_unload().
         self._exception_recorder = ExceptionRecorder()
+        # The LLM loggers run at DEBUG for llm-debug.log. A timeout the client retried is not an error to show staff.
+        self._exception_recorder.addFilter(SharedOutputFilter())
         logging.getLogger().addHandler(self._exception_recorder)
         super().__init__()
 
