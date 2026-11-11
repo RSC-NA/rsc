@@ -245,4 +245,7 @@ The whole procedure, with the rehearsal instance's data:
 - [ ] One command per feature area answers in each server.
 - [ ] The website's webhook reaches the bot.
 - [ ] Sentry receives events from the new process.
+- [ ] `RSCBot` and `RSC6Mans` are still active, as they were in pre-flight.
+- [ ] The morning after, the scheduled `db_backup.sh` run left a new dump and a clean log. Cron's `PATH` is shorter than the shell's, so the run by hand does not prove it.
 - [ ] Watch the first match night, and keep the Red data folder and the old unit until it has passed.
+- [ ] Before the bot is moved back to `~/repos/rsc`, neither other Red instance is started from that folder. If one is, the bot stays in `~/repos/rsc-new`.

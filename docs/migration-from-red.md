@@ -109,9 +109,10 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
 
    ```sh
    systemctl is-active red@RSCBot.service red@RSC6Mans.service
+   systemctl show red@RSCBot.service red@RSC6Mans.service -p ExecStart --value | grep -c "$HOME/repos/rsc/"
    ```
 
-   Note what it prints.
+   Note what the first command prints. The second prints `0` when neither instance is started from `~/repos/rsc`. Any other number means one of them takes its Python packages from `~/repos/rsc/.venv`. The cutover does not change that folder, so it is safe either way. [After the rollback window](#after-the-rollback-window) does change it, and checks this again first.
 
 6. Check the tools.
 
@@ -421,7 +422,7 @@ Run these in the first hour. They follow section 13 of the [release test checkli
    docker compose ps db
    ```
 
-   The unit is `active (running)` with a start time that does not move. Both folders belong to your user with mode `drwx------`. `rsc.log` and `llm-debug.log` have mode `-rw-------`. Every listener line starts with `127.0.0.1:` or `[::1]:`. The database is `Up` and `(healthy)`.
+   The unit is `active (running)` with a start time that does not move. Both folders belong to your user with mode `drwx------`. `rsc.log` and `llm-debug.log` have mode `-rw-------`. Every local address in the listener lines starts with `127.0.0.1:` or `[::1]:`. The database is `Up` and `(healthy)`.
 
 2. The log of the start.
 
@@ -464,7 +465,16 @@ Run these in the first hour. They follow section 13 of the [release test checkli
 
 7. Prefix commands. `!help` gets no reply. That is expected.
 
-8. Watch the first match night. Keep the Red data folder, Red's unit file and `~/repos/rsc` until it has passed.
+8. The scheduled backup. Cron runs with a shorter `PATH` than your shell, so the run by hand in step 8 of [The cutover](#the-cutover) does not prove the scheduled one. The morning after, check it.
+
+   ```sh
+   ls -l ~/backup/rsc_bot_db.dump
+   tail -5 ~/backup/db_backup.log
+   ```
+
+   The dump has that morning's time. If the log says `docker` or `gcloud` was not found, give the crontab the `PATH` that the `bot_backup.sh` line already works with, or write the full path of the program into a `PATH=` line at the top of the crontab.
+
+9. Watch the first match night. Keep the Red data folder, Red's unit file and `~/repos/rsc` until it has passed.
 
 ## Roll back to Red
 
@@ -542,13 +552,16 @@ Do this once the first match night after the switch has passed without a rollbac
 
 [Deployment](deployment.md) and the cron lines it gives assume the checkout is `~/repos/rsc`. This moves the bot there. The bot is offline only for the restart in step 5.
 
-1. Check that no update is in progress and that the old checkout is clean.
+1. Check that no other Red instance runs from the old checkout, that no update is in progress, and that the old checkout is clean.
 
    ```sh
+   systemctl show red@RSCBot.service red@RSC6Mans.service -p ExecStart --value | grep -c "$HOME/repos/rsc/"
    ls /var/lib/rsc-bot
    git -C ~/repos/rsc status --short
    git -C ~/repos/rsc branch --show-current
    ```
+
+   The first command prints `0`. If it prints anything else, stop and skip this whole subsection. Another Red instance is started from `~/repos/rsc/.venv`, and step 2 removes Red from that environment. Leave the bot in `~/repos/rsc-new` for good. Wherever [Deployment](deployment.md) writes `~/repos/rsc`, read `~/repos/rsc-new`.
 
    The state folder holds no `pending_update.json`. `git status` prints nothing. The branch is `master`.
 
