@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from datetime import datetime
 
 import discord
 from discord import app_commands
@@ -11,6 +12,9 @@ from rsc.bot import RSCBot, SyncRefusedError, SyncResult
 from rsc.update import Change, Restarting, describe, report_pending_update
 
 log = logging.getLogger("rsc.dev")
+
+# How long `/dev sync` waits for Discord before it says it is waiting.
+SLOW_SYNC_SECONDS = 3
 
 
 async def _is_owner(interaction: discord.Interaction[RSCBot]) -> bool:
@@ -44,6 +48,15 @@ def _sync_card(result: SyncResult) -> discord.ui.LayoutView:
     )
 
 
+def _waiting_card(held_until: datetime | None) -> discord.ui.LayoutView:
+    """Shown while Discord holds a sync back. `held_until` is when the sync will go through, when that is known."""
+    if held_until is None:
+        detail = "Discord has not answered yet. The bot is running normally."
+    else:
+        detail = f"Discord takes one command sync a minute. This one goes through {discord.utils.format_dt(held_until, 'R')}."
+    return _card("Waiting for Discord", detail, "-# This message changes when the sync is done.", colour=discord.Colour.blurple())
+
+
 class Dev(commands.Cog):
     # Default permissions only hide the group from non-admins. The owner check on each command is the gate.
     dev = app_commands.Group(
@@ -55,14 +68,28 @@ class Dev(commands.Cog):
 
     def __init__(self, bot: RSCBot) -> None:
         self.bot = bot
+        self._syncing = asyncio.Lock()
         self._updating = asyncio.Lock()
         self._reported = False
 
     @dev.command(name="sync", description="Register the bot's slash commands with Discord")
     @app_commands.check(_is_owner)
     async def sync(self, interaction: discord.Interaction) -> None:
-        await interaction.response.defer(ephemeral=True)
-        await interaction.followup.send(view=await self._sync(), ephemeral=True)
+        if self._syncing.locked():
+            busy = _card("Already syncing", "A sync is waiting for Discord. Its own message shows the result.", colour=discord.Colour.red())
+            await interaction.response.send_message(view=busy, ephemeral=True)
+            return
+        async with self._syncing:
+            await interaction.response.defer(ephemeral=True)
+            held_until = self.bot.sync_held_until()
+            sync = asyncio.create_task(self._sync())
+            if held_until is None:
+                await asyncio.wait({sync}, timeout=SLOW_SYNC_SECONDS)
+            if sync.done():
+                await interaction.followup.send(view=await sync, ephemeral=True)
+            else:
+                waiting = await interaction.followup.send(view=_waiting_card(held_until), ephemeral=True, wait=True)
+                await waiting.edit(view=await sync)
 
     async def _sync(self) -> discord.ui.LayoutView:
         """Sync the commands, and return the card that says how it went."""

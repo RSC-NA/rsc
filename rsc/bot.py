@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import discord
 from discord.ext import commands
@@ -25,6 +26,9 @@ COG_EXTENSION = "rsc.cog"
 SYNC_SLOW_AFTER = 10.0
 # Holds the hash of the command list Discord was last sent, in the state directory.
 SYNCED_HASH_FILE = "synced_commands.sha256"
+# Discord accepts one replacement of the command list a minute. A second one inside that minute is
+# not refused. discord.py holds it back until the minute is up, and logs that only at DEBUG.
+SYNC_INTERVAL = timedelta(seconds=60)
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,6 +92,7 @@ class RSCBot(commands.AutoShardedBot):
         self._sync_on_start = sync_on_start
         # The sync a `--sync` start runs in the background. None on a normal start.
         self.startup_sync: asyncio.Task[None] | None = None
+        self._last_sync: datetime | None = None
 
     async def setup_hook(self) -> None:
         await self.store.start()
@@ -151,6 +156,7 @@ class RSCBot(commands.AutoShardedBot):
         # Discord answers a sync with the new list only, so the old one is read first.
         before = {command.name for command in await self.tree.fetch_commands()}
         after = {command.name for command in await self.tree.sync()}
+        self._last_sync = datetime.now(UTC)
         result = SyncResult(
             registered=tuple(sorted(after)),
             added=tuple(sorted(after - before)),
@@ -165,6 +171,13 @@ class RSCBot(commands.AutoShardedBot):
         except OSError as exc:
             log.warning(f"The sync could not be recorded in {self.settings.state_directory} ({exc.strerror}).")
         return result
+
+    def sync_held_until(self) -> datetime | None:
+        """When Discord will take the next sync, if this process synced less than a minute ago. None when it will go at once."""
+        if self._last_sync is None:
+            return None
+        ready = self._last_sync + SYNC_INTERVAL
+        return ready if ready > datetime.now(UTC) else None
 
     def sync_record(self) -> SyncRecord:
         """Whether the commands loaded now are the ones Discord was last sent."""

@@ -86,8 +86,22 @@ class Wire:
     # The commands Discord lists for the bot. A sync replaces them, and a fetch reads them.
     commands: list[Any] = field(default_factory=list)
 
+    _arrived: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def record(self, request: Sent) -> None:
+        self.sent.append(request)
+        self._arrived.set()
+
     def to(self, url_part: str, method: str | None = None) -> list[Sent]:
         return [request for request in self.sent if url_part in request.url and method in (None, request.method)]
+
+    async def wait_for(self, url_part: str, *, count: int = 1) -> list[Sent]:
+        """Wait until the bot has made `count` requests to `url_part`, and return them. For a command that is still running."""
+        async with asyncio.timeout(5):
+            while len(self.to(url_part)) < count:
+                self._arrived.clear()
+                await self._arrived.wait()
+        return self.to(url_part)
 
 
 def _listed(number: int, command: Any) -> Any:
@@ -106,7 +120,7 @@ def connect_wire(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
 
     async def bot_request(route: Any, **kwargs: Any) -> Any:
         body = kwargs.get("json")
-        wire.sent.append(Sent(route.method, route.url, body))
+        wire.record(Sent(route.method, route.url, body))
         if route.url.endswith("/commands"):
             if route.method == "PUT":
                 wire.commands = [_listed(n, command) for n, command in enumerate(body or [], 1)]
@@ -115,7 +129,7 @@ def connect_wire(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
         return MESSAGE
 
     async def interaction_request(self: AsyncWebhookAdapter, route: Any, **kwargs: Any) -> Any:
-        wire.sent.append(Sent(route.method, route.url, kwargs.get("payload")))
+        wire.record(Sent(route.method, route.url, kwargs.get("payload")))
         if route.url.endswith("/callback"):
             return {"interaction": {"id": "9", "type": 2}}
         return MESSAGE
@@ -176,9 +190,13 @@ def slash_command(
     return payload
 
 
+def running_commands() -> set[asyncio.Task[Any]]:
+    """The tasks discord.py is running commands in right now."""
+    return {task for task in asyncio.all_tasks() if task.get_name() == "CommandTree-invoker"}
+
+
 async def deliver_interaction(bot: RSCBot, payload: Any) -> None:
     """Hand the payload to discord.py as the gateway would, and wait for the command to finish."""
     bot._connection.parse_interaction_create(payload)
-    invokers = [task for task in asyncio.all_tasks() if task.get_name() == "CommandTree-invoker"]
-    if invokers:
+    if invokers := running_commands():
         await asyncio.wait(invokers)

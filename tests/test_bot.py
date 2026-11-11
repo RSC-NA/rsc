@@ -3,7 +3,10 @@
 import asyncio
 import io
 import logging
+import re
 import sys
+import time
+from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock
 
 import asyncpg
@@ -13,7 +16,7 @@ from discord.ext import commands
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
-from rsc.bot import COG_EXTENSION, RSCBot
+from rsc.bot import COG_EXTENSION, DEV_EXTENSION, RSCBot
 from rsc.config import BotSettings
 from rsc.const import RSC_COG_NAME
 from rsc.core import RSC
@@ -22,11 +25,23 @@ from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, configure_logging
 from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
 from rsc.update import SyncRecord
 
-from .discord_wire import APPLICATION_ID, CHANNEL_ID, Card, Wire, connect_wire, deliver_interaction, discord_lists, slash_command
+from .discord_wire import (
+    APPLICATION_ID,
+    CHANNEL_ID,
+    MESSAGE,
+    Card,
+    Wire,
+    connect_wire,
+    deliver_interaction,
+    discord_lists,
+    running_commands,
+    slash_command,
+)
 
 OWNER_ID = 1001
 MEMBER_ID = 2002
 SYNC_FOOTNOTE = "-# Changed options and descriptions were sent too. They are not listed here."
+WAITING_FOOTNOTE = "-# This message changes when the sync is done."
 
 
 def _settings(database_url: str = "postgresql://offline.invalid/offline") -> BotSettings:
@@ -293,6 +308,95 @@ class TestDevSync:
         (record,) = [record for record in caplog.records if record.name == "rsc.dev"]
         assert record.exc_info is not None
 
+    def _hold_the_sync(self, bot: RSCBot, monkeypatch) -> asyncio.Event:
+        """Make Discord sit on the sync, as it does for one sent too soon. Setting the event lets Discord answer."""
+        answer = bot.http.request
+        release = asyncio.Event()
+
+        async def held(route, **kwargs):
+            if route.method == "PUT":
+                await release.wait()
+            return await answer(route, **kwargs)
+
+        monkeypatch.setattr(bot.http, "request", held)
+        return release
+
+    def _edits_the_message(self, request) -> bool:
+        return request.method == "PATCH" and request.url.endswith(f"/messages/{MESSAGE['id']}")
+
+    async def test_a_sync_inside_a_minute_of_the_last_says_when_it_goes_through_and_then_becomes_the_result(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+        earliest = int(time.time()) + 60
+        await started.sync_commands()
+        latest = int(time.time()) + 60
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        waiting, result = wire.to("/webhooks/")
+        assert waiting.method == "POST"
+        assert (waiting.card.title, waiting.card.colour, waiting.card.ephemeral) == ("Waiting for Discord", discord.Colour.blurple(), True)
+        detail, footnote = waiting.card.body
+        when = re.fullmatch(r"Discord takes one command sync a minute\. This one goes through <t:(\d+):R>\.", detail)
+        assert when is not None, detail
+        assert earliest <= int(when[1]) <= latest
+        assert footnote == WAITING_FOOTNOTE
+        assert self._edits_the_message(result)
+        assert (result.card.title, result.card.colour) == ("Commands synced", discord.Colour.green())
+        assert len(wire.to("/commands", "PUT")) == 2
+
+    async def test_a_sync_more_than_a_minute_after_the_last_is_answered_with_the_result_alone(self, started, monkeypatch):
+        monkeypatch.setattr("rsc.bot.SYNC_INTERVAL", timedelta(0))
+        wire = connect_wire(started, monkeypatch)
+        await started.sync_commands()
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        (reply,) = wire.to("/webhooks/")
+        assert reply.card.title == "Commands synced"
+
+    async def test_a_sync_discord_is_slow_to_answer_shows_a_waiting_card_that_becomes_the_result(self, started, monkeypatch):
+        monkeypatch.setattr(started.extensions[DEV_EXTENSION], "SLOW_SYNC_SECONDS", 0.01)
+        wire = connect_wire(started, monkeypatch)
+        release = self._hold_the_sync(started, monkeypatch)
+
+        started._connection.parse_interaction_create(slash_command("dev", "sync", user_id=OWNER_ID))
+        (waiting,) = await wire.wait_for("/webhooks/")
+        release.set()
+        await asyncio.wait(running_commands())
+
+        assert waiting.card == Card(
+            title="Waiting for Discord",
+            body=("Discord has not answered yet. The bot is running normally.", WAITING_FOOTNOTE),
+            colour=discord.Colour.blurple(),
+            ephemeral=True,
+        )
+        _, result = wire.to("/webhooks/")
+        assert self._edits_the_message(result)
+        assert result.card.title == "Commands synced"
+
+    async def test_a_second_sync_while_one_is_waiting_is_told_so_and_starts_nothing(self, started, monkeypatch):
+        monkeypatch.setattr(started.extensions[DEV_EXTENSION], "SLOW_SYNC_SECONDS", 0.01)
+        wire = connect_wire(started, monkeypatch)
+        release = self._hold_the_sync(started, monkeypatch)
+        started._connection.parse_interaction_create(slash_command("dev", "sync", user_id=OWNER_ID))
+        await wire.wait_for("/webhooks/")
+        first = running_commands()
+
+        started._connection.parse_interaction_create(slash_command("dev", "sync", user_id=OWNER_ID))
+        await asyncio.wait(running_commands() - first)
+        second = wire.to("/callback")[-1]
+        release.set()
+        await asyncio.wait(first)
+
+        assert second.card == Card(
+            title="Already syncing",
+            body=("A sync is waiting for Discord. Its own message shows the result.",),
+            colour=discord.Colour.red(),
+            ephemeral=True,
+        )
+        assert [request.method for request in wire.to("/commands")] == ["GET", "PUT"]
+        assert len(wire.to("/webhooks/")) == 2
+
     async def test_a_non_owner_is_refused_and_nothing_is_synced(self, started, monkeypatch):
         wire = connect_wire(started, monkeypatch)
 
@@ -394,6 +498,19 @@ class TestStartup:
                 await _startup_sync(bot)
 
         assert f"Synced {len(SYNCED_COMMANDS)} commands with Discord. Added: dev, whatami. Removed: retired." in caplog.messages
+
+    async def test_a_sync_start_counts_as_a_recent_sync_for_dev_sync(self, migrated_url, monkeypatch):
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+
+        async with bot:
+            wire = await _start_with_sync(bot, monkeypatch)
+            await _startup_sync(bot)
+            await deliver_interaction(bot, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        waiting, result = wire.to("/webhooks/")
+        assert waiting.card.title == "Waiting for Discord"
+        assert "This one goes through <t:" in waiting.card.body[0]
+        assert result.card.title == "Commands synced"
 
     async def test_a_sync_start_does_not_wait_for_discord_and_closing_cancels_the_sync(self, migrated_url, monkeypatch, caplog):
         """Discord took 46 s to answer a repeated sync. The bot has to connect meanwhile."""

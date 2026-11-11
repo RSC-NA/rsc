@@ -25,7 +25,7 @@ from rsc.launch import Stopped, serve
 from rsc.tree import command_list_hash
 from rsc.update import SyncRecord, Updater, secrets_of
 
-from .discord_wire import CHANNEL_ID, connect_wire, deliver_interaction, slash_command
+from .discord_wire import CHANNEL_ID, connect_wire, deliver_interaction, running_commands, slash_command
 from .postgres import REPO
 from .update_repos import Checkout
 
@@ -75,10 +75,6 @@ def _replies(wire) -> list[str]:
 
 def _channel_messages(wire) -> list[str]:
     return [request.body["content"] for request in wire.to(f"/channels/{CHANNEL_ID}/messages")]
-
-
-def _invokers() -> set[asyncio.Task]:
-    return {task for task in asyncio.all_tasks() if task.get_name() == "CommandTree-invoker"}
 
 
 async def _ready(bot: RSCBot) -> None:
@@ -202,9 +198,9 @@ class TestDevUpdate:
             bot._connection.parse_interaction_create(_update())
             await asyncio.to_thread(reached_sync.wait, 10)
 
-            first = _invokers()
+            first = running_commands()
             bot._connection.parse_interaction_create(_update())
-            await asyncio.wait(_invokers() - first)
+            await asyncio.wait(running_commands() - first)
             second = wire.to("/callback")[-1]
             finish_sync.set()
             await asyncio.wait(first)
