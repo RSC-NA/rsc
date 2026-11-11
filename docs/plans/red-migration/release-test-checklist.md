@@ -104,14 +104,46 @@ Run sections 1 to 11 on the dev bot or a staging bot. Sections 12 and 13 need th
 
 ## 10. `/dev update`
 
-To be filled in when Phase 4 is reviewed. At least the following.
+Run these on a bot started with `python -m rsc` under a service manager, from a checkout that follows a test branch you can push to. Every reply and the report are cards titled "Bot update", visible to the channel. Check the stripe on each one. Green is good news, blurple is the plan while the steps run, and red means nothing was changed or the update was undone. The automated tests and `tools/e2e_dev_update.py` cover the same paths with no Discord connection, so these checks are the first with a real one.
 
-- [ ] With nothing new on the branch, it replies that the bot is up to date.
-- [ ] With new commits, it shows the range, updates, restarts and posts the report in the channel.
-- [ ] With uncommitted changes in the checkout, it refuses.
-- [ ] A commit that breaks the code is caught before the restart, and the checkout goes back to the old commit while the bot keeps running.
-- [ ] A build that will not start is rolled back after the restart, and the report says so.
-- [ ] The report says to run `/dev sync` when the command list changed.
+The command and its replies:
+
+- [ ] `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <an empty folder outside the repo>` passes every check on the release commit.
+- [ ] An administrator who is not a bot owner is told "You are not permitted to use this command.", and the checkout is not fetched.
+- [ ] With nothing new on the branch, the reply is a green card that starts "Already up to date." and names the branch and the commit.
+- [ ] With new commits, the first reply is a blurple card. It lists the commits, links the comparison on GitHub, and says whether dependencies or the database schema change.
+- [ ] The second reply is a green card that says "Every step passed. Restarting on `<commit>` now." The bot then stops and the service manager starts it.
+- [ ] After the restart, a green card in the same channel mentions the owner who ran the command, names the commit range and says how long the restart took. That owner gets a notification for the mention.
+- [ ] A second start of the bot posts no second report.
+- [ ] A second `/dev update` while one is running is told privately "An update is already running."
+- [ ] A commit that changes a dependency in `pyproject.toml` and `uv.lock` makes the plan say dependencies change, and the report say they were installed.
+- [ ] A commit that adds a migration makes the plan say the schema changes, and the report say a migration ran. The new table or column is in the database.
+- [ ] A commit that changes a command's description makes the report say the command list differs from the last sync and to run `/dev sync`. After `/dev sync`, the next report says the list matches.
+- [ ] On a machine with no service manager, a successful update stops the bot. Started by hand, it posts the report.
+
+Refusals. Each is a red card, the checkout stays on its commit, and the bot keeps running:
+
+- [ ] A tracked file edited on the host, or an untracked file that git does not ignore, gives "Not updated. The checkout has changes that are not committed" with the files listed.
+- [ ] After `git checkout --detach` on the host, the reply is "Not updated. The checkout is on a detached HEAD".
+- [ ] With a commit on the host that `origin` does not have, the reply is "Not updated. History diverged."
+- [ ] With `origin` set to an address that cannot be reached, the reply is "Not updated. `git fetch` failed" with the end of git's output.
+- [ ] With `uv` taken off the bot's `PATH`, the reply names `uv` and says an update needs `git` and `uv`.
+- [ ] A commit that changes `.python-version` is refused. The reply says `uv sync` would rebuild the virtual environment the bot is running from, and to stop the bot, run `git pull` and `uv sync --locked`, and start the bot. `uv` was not run and `.venv` is untouched.
+
+Failed steps. Each is a red card that names the step and shows the end of its output. `git log -1` on the host shows the old commit, `git status` is clean, and the bot still answers commands:
+
+- [ ] A commit whose `uv.lock` does not match `pyproject.toml` fails at `uv sync --locked` and is rolled back.
+- [ ] A commit with a syntax error in a feature module fails at `python -m rsc --check` and is rolled back.
+- [ ] A commit with a migration that raises fails at `alembic upgrade head` and is rolled back.
+- [ ] No reply or log line shows the bot token or the database password.
+
+Builds that do not start. The old build posts a red card that mentions the owner who ran the command:
+
+- [ ] A build that passes the check and crashes on every start gets two start attempts. The third start puts the old commit back, and the report says "failed to start and was rolled back", with the reason "It did not come up in 2 starts." and the last error.
+- [ ] A build that needs a process setting the host does not have is rolled back on its first start, and the service manager then starts the old build.
+- [ ] A build whose `RSC` cog fails to load at a real start is rolled back on that first start.
+- [ ] The bot killed with `kill -9` while `uv sync` runs is put back on the old commit by its next start, and the report says the update "did not finish and was rolled back".
+- [ ] With the bot's permission to post in the channel removed before the restart, the report is written to `rsc.log` and the bot runs normally.
 
 ## 11. Deployment files
 
