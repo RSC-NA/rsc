@@ -1,13 +1,19 @@
-# PostgreSQL for the bot. The bot itself runs from the uv venv under systemd
-# (see docs/deployment.md), so this file only runs the database.
+# PostgreSQL for the bot, and the bot itself for a later move into a container.
 #
-#   POSTGRES_PASSWORD=... docker compose up -d db
+#   docker compose up -d db               the database only. Production runs the bot from the
+#                                         uv environment under systemd (docs/deployment.md)
+#   docker compose --profile bot up -d    the database and the bot in a container
 #
-# The port is published on 127.0.0.1 only. Docker's published ports bypass ufw,
-# so binding to all interfaces would expose the database to the internet.
+# Both read POSTGRES_PASSWORD from the file .env beside this file.
 #
-# Set POSTGRES_PORT when another PostgreSQL already holds 5432 on the host, and
-# use the same port in DATABASE_URL.
+# Every published port is bound to 127.0.0.1. Docker's published ports bypass ufw, so a port
+# published on all interfaces is open to the internet whatever the firewall says.
+
+# A fixed project name, so the database volume is rsc-bot_pgdata whatever the checkout folder is
+# called. Without it the name comes from the folder, and a renamed or second checkout would start
+# an empty database beside the real one.
+name: rsc-bot
+
 services:
   db:
     image: postgres:17
@@ -17,6 +23,8 @@ services:
       POSTGRES_DB: rsc
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
     ports:
+      # Set POSTGRES_PORT when another PostgreSQL already holds 5432 on the host, and use the
+      # same port in DATABASE_URL.
       - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
@@ -26,5 +34,40 @@ services:
       timeout: 5s
       retries: 5
 
+  # Not started unless the `bot` profile is named, so `docker compose up -d db` and a plain
+  # `docker compose up -d` run the database alone.
+  bot:
+    profiles: [bot]
+    build: .
+    image: rsc-bot
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    # The token and the owner IDs come from .env. The values below replace what .env says for
+    # the host, because inside the container the database and the paths are different.
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql://rsc:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@db:5432/rsc
+      # The webhook listener binds every interface inside the container, because Docker forwards
+      # the published port to the container's own address and a listener on the container's
+      # loopback would never see it. That address is on Docker's private network. What the host
+      # exposes is decided by `ports` below, which publishes on the host's loopback only. The
+      # routes do not authenticate their caller, so that bind is their only protection.
+      WEB_HOST: 0.0.0.0
+      WEB_PORT: 8008
+      STATE_DIRECTORY: /var/lib/rsc-bot
+      LOG_DIR: /var/log/rsc-bot
+    # A container cannot run /dev update, so the migration that /dev update runs on a host runs
+    # here, before every start. It does nothing when the database is already at the newest revision.
+    command: ["sh", "-c", "alembic upgrade head && exec python -m rsc"]
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8008}:8008"
+    volumes:
+      - botstate:/var/lib/rsc-bot
+      - botlogs:/var/log/rsc-bot
+
 volumes:
   pgdata:
+  botstate:
+  botlogs:

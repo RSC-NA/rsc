@@ -58,6 +58,17 @@ jobs:
       - run: uv sync --locked --no-dev
       - run: uv run --no-sync python -m rsc --check
 
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Production runs the bot from the uv environment, so nothing else would notice a Dockerfile
+      # that stopped building. The check runs the preflight in the image and refuses a root user,
+      # the dev group and an image with no health check.
+      - run: docker build -t rsc-bot:ci .
+      - run: scripts/check_image.sh rsc-bot:ci
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -78,4 +89,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
+      # The deployment tests use two programs from the runner. tests/test_deploy_unit.py runs
+      # `systemd-analyze verify` on deploy/rsc-bot.service, and tests/test_deploy_compose.py runs
+      # `docker compose config` on compose.yaml. With CI set, a missing program fails the test
+      # where a developer's machine would skip it.
       - run: uv run --locked pytest -n auto
