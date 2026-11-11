@@ -44,7 +44,7 @@ from rsc.events import EventMixIn
 from rsc.extras import ExtrasMixIn
 from rsc.franchises import FranchiseMixIn
 from rsc.freeagents import FreeAgentMixIn
-from rsc.health import healthz
+from rsc.health import HEALTH_PATH, QuietHealthAccessLogger, healthz
 from rsc.leagues import LeagueMixIn
 from rsc.llm import LLMMixIn
 from rsc.llm.rulebook import load_rulebooks
@@ -359,10 +359,10 @@ class RSC(
 
         self._web_app.router.add_post("/league_player_update", self.league_player_update_handler)
 
-        self._web_app.router.add_get("/healthz", healthz(self.bot.is_ready, self.bot.store.ping))
+        self._web_app.router.add_get(HEALTH_PATH, healthz(self.bot.is_ready, self.bot.store.ping))
 
         # Runner and Site
-        runner = web.AppRunner(self._web_app)
+        runner = web.AppRunner(self._web_app, access_log_class=QuietHealthAccessLogger)
         await runner.setup()
         host, port = self.bot.settings.web_host, self.bot.settings.web_port
         site = web.TCPSite(runner, host, port)

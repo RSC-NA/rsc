@@ -1,5 +1,7 @@
 """`GET /healthz`, asked over HTTP with a real database behind it."""
 
+import asyncio
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
@@ -75,6 +77,27 @@ class TestHealthz:
 
         assert slow == (503, {"status": "unavailable", "failed": ["database"]})
         assert await _ask(True, one_connection.ping) == OK
+
+    async def test_the_answer_does_not_wait_for_a_probe_that_is_slow_to_give_up(self):
+        """A driver can take seconds to drop a connection to a database that stopped answering."""
+        gave_up = asyncio.Event()
+
+        async def ping() -> None:
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                await asyncio.sleep(1.0)
+                gave_up.set()
+                raise
+
+        started = time.monotonic()
+        answer = await _ask(True, ping, database_timeout=0.1)
+        took = time.monotonic() - started
+
+        assert answer == (503, {"status": "unavailable", "failed": ["database"]})
+        assert took < 0.8
+        assert not gave_up.is_set()
+        await asyncio.wait_for(gave_up.wait(), timeout=5)
 
     async def test_a_probe_gives_its_connection_back(self, one_connection: Store):
         # With one connection in the pool, a probe that kept it would make the next one time out.

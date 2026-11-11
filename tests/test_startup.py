@@ -4,6 +4,7 @@ import asyncio
 import logging
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import aiohttp
 import discord
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
@@ -426,22 +427,31 @@ class TestStartWebapp:
         assert (combines_match.status, devleague_match.status) == (200, 503)
         assert (combines_event.status, devleague_event.status) == (400, 400)
 
-    @pytest.mark.parametrize(("ready", "status", "failed"), [(True, 200, []), (False, 503, ["gateway"])])
-    async def test_healthz_reports_the_bots_own_gateway_and_database(self, ready, status, failed):
+    async def test_the_listener_serves_healthz_from_the_bots_gateway_and_database_and_only_logs_a_failing_probe(self, caplog):
         bot = MagicMock()
-        bot.is_ready.return_value = ready
+        bot.settings.web_host, bot.settings.web_port = "127.0.0.1", 0
+        bot.is_ready.return_value = True
         bot.store.ping = AsyncMock()
         cog = _create_cog(bot=bot, _web_runner=None, _web_site=None, _combines_runner=AsyncMock(), _devleague_runner=AsyncMock())
 
-        with patch("rsc.core.web.TCPSite", return_value=AsyncMock()):
+        with caplog.at_level(logging.INFO, logger="aiohttp.access"):
             await cog.start_webapp()
-        async with TestClient(TestServer(cog._web_app)) as client:
-            response = await client.get("/healthz")
-            body = await response.json()
-        await cog._web_runner.cleanup()
+            try:
+                host, port = cog._web_runner.addresses[0][:2]
+                async with aiohttp.ClientSession() as session:
+                    async with session.get(f"http://{host}:{port}/healthz") as passing:
+                        passed = await passing.json()
+                    bot.is_ready.return_value = False
+                    async with session.get(f"http://{host}:{port}/healthz") as failing:
+                        failed = await failing.json()
+            finally:
+                await cog._web_runner.cleanup()
 
-        assert (response.status, body["failed"]) == (status, failed)
-        bot.store.ping.assert_awaited_once()
+        assert (passing.status, passed) == (200, {"status": "ok", "failed": []})
+        assert (failing.status, failed) == (503, {"status": "unavailable", "failed": ["gateway"]})
+        assert bot.store.ping.await_count == 2
+        (logged,) = [record.getMessage() for record in caplog.records if record.name == "aiohttp.access"]
+        assert '"GET /healthz HTTP/1.1" 503' in logged
 
 
 class TestApplicationEmojis:
