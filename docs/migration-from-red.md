@@ -1,0 +1,752 @@
+# Move the production bot off Red-DiscordBot
+
+This page moves the production bot from the Red instance `rscbot2` to the bot that runs with `python -m rsc`, and back to Red if the new bot fails. Follow it top to bottom on the production host. Every command runs as the user that runs the bot today, in an SSH session on the host, unless the step says to run it in Discord. If `journalctl` prints no lines, put `sudo` in front of it, or add your user to the `systemd-journal` group.
+
+The steady state after the move is described in [Deployment](deployment.md) and [Operations](operations.md). This page links to them and does not repeat them.
+
+## What changes and what does not
+
+What changes on the host:
+
+- The bot runs from a new checkout, `~/repos/rsc-new`, with its own virtual environment, under the new systemd unit `rsc-bot.service`. Red's unit `red2@rscbot2.service` is stopped and disabled.
+- Settings and state move from Red's JSON file into PostgreSQL 17, which runs in the Docker container `rsc-bot-db-1`. The data is copied once by `scripts/import_red_settings.py`.
+- The bot token, the owner ID and the Sentry DSN move into `~/repos/rsc-new/.env`.
+- Logs go to `/var/log/rsc-bot` and the journal of `rsc-bot.service`, not to Red's log folder. Logger names lose the `red.` prefix.
+- The database gets its own backup, `scripts/db_backup.sh`, from cron.
+
+What does not change on the host:
+
+- `~/repos/rsc`, its `.venv`, Red's data folder and Red's instance registry are not modified. That is what makes the rollback to Red possible.
+- The other two Red instances, `RSCBot` and `RSC6Mans`, keep running. Nothing on this page starts, stops or edits them.
+- The bot keeps the same Discord application and token. It stays in the same servers.
+- The webhook listener stays on `localhost:8008`, and the website keeps posting to it.
+
+What members and staff notice:
+
+- The bot is offline for about 10 minutes during the switch. Combines and Dev League webhooks sent in that time fail.
+- Prefix commands such as `!help` and `!cog update` stop answering. The bot has slash commands only.
+- `/intenttoplay`, a stale entry that no code answers, leaves the command list. The owner gets `/dev`, which needs Administrator in the server to see.
+- Every other slash command, button and setting works as before. Buttons on messages posted before the switch keep working.
+- Scheduled DMs from `/admin directmessage send_at:` and any bulk DM batch still in its queue are lost, as they are at any restart.
+
+What the bot stores about members is listed in [Member data](member-data.md). That page replaces the data statement that Red showed with `!mydata`.
+
+A text you can post to staff a few days before:
+
+> On <date> at <time> the bot moves to a new framework. It will be offline for about 10 minutes. Afterwards every slash command works as before. Commands that start with `!` will no longer answer. Please don't start Combines or Dev League lobbies, or a mass DM, during that window.
+
+## Before the day
+
+1. Merge the `migrate-off-red` pull request to `master`, and wait for CI to pass. Production follows `master`, and `/dev update` follows the branch the host has checked out.
+
+2. From the merge on, do not run `!cog update` on the Red bot, and do not run `git pull` or `uv sync` in `~/repos/rsc`. Either one puts the new code into Red, and Red cannot run it. To guard against `!cog update`, pin the cog in Red now. Run this in a staff channel:
+
+   ```
+   !cog pin rsc
+   ```
+
+   Red replies that it pinned `rsc`.
+
+3. Run sections 1 to 11 of the [release test checklist](plans/red-migration/release-test-checklist.md) on the merged commit, on the dev bot or a staging bot.
+
+4. Run the rehearsal in section 12 of the checklist. It is this page, run on the dev box or a staging host against a copy of production's settings. Do not run the rehearsal on the production host. Its database would make the real import refuse to write.
+
+5. Post the staff announcement above.
+
+6. Pick a quiet time. It must not be a match night, a Combines night or a Dev League night, and it must leave a few hours to watch the bot before the next one. Keep the next match night as the end of the rollback window.
+
+7. Have these at hand:
+
+   - SSH to the host as the bot's user, and `sudo` there.
+   - The Discord developer portal page of the production application. You need it to check the intents. Do not reset the token there. Red's copy of the token is the one the new bot uses, and a reset breaks the rollback.
+   - A staff channel in each server where you can run owner commands. To see `/dev`, the owner needs Administrator in that server.
+   - The owner ID that production uses, `138778232802508801`.
+
+The token and the Sentry DSN do not need to be copied by hand. Step 3 of [Prepare without downtime](#prepare-without-downtime) moves both into `.env` without printing them.
+
+## Pre-flight on the host
+
+These steps change nothing. Run them on the day, or the day before. Keep the output, because some of it is compared later.
+
+1. Check that Red's unit runs and starts at boot.
+
+   ```sh
+   systemctl status red2@rscbot2.service --no-pager
+   systemctl is-enabled red2@rscbot2.service
+   ```
+
+   The first shows `active (running)`. The second prints `enabled`.
+
+2. Check how Red is started.
+
+   ```sh
+   systemctl show red2@rscbot2.service -p ExecStart --value
+   systemctl show red2@rscbot2.service -p Environment --value | grep -c 'SENTRY_DSN='
+   ```
+
+   The first line lists `--owner 138778232802508801`. If it also lists `--co-owner <ID>`, add each of those IDs to `OWNER_IDS` in step 3 of the next section. If it lists `--team-members-are-owners`, list each team member who should be an owner, because the new bot treats only `OWNER_IDS` as owners. The second command prints `1` when the drop-in sets the Sentry DSN, without printing the DSN.
+
+3. Check where Red keeps this instance's data.
+
+   ```sh
+   ~/repos/rsc/.venv/bin/python -I -c 'import json, pathlib; print(json.loads((pathlib.Path.home() / ".config/Red-DiscordBot/config.json").read_text())["rscbot2"])'
+   ls -l ~/.local/share/Red-DiscordBot/data/rscbot2/cogs/RSC/settings.json ~/.local/share/Red-DiscordBot/data/rscbot2/core/settings.json
+   ```
+
+   `DATA_PATH` ends in `Red-DiscordBot/data/rscbot2`, and `STORAGE_TYPE` is `JSON`. Both files exist. If the data path is different, use it wherever this page writes `~/.local/share/Red-DiscordBot/data/rscbot2`. If the storage type is not `JSON`, stop. The importer reads only Red's JSON files.
+
+4. Check which commit Red runs. Red loads the cog from Downloader's copy and its dependencies from `~/repos/rsc`, so check both.
+
+   ```sh
+   git -C ~/repos/rsc log -1 --format='%h %s'
+   ~/repos/rsc/.venv/bin/python -I -c 'import json, pathlib; d = json.loads((pathlib.Path.home() / ".local/share/Red-DiscordBot/data/rscbot2/cogs/Downloader/settings.json").read_text()); print(d["998240343"]["GLOBAL"]["installed_cogs"]["rscbot"]["rsc"])'
+   git -C ~/repos/rsc status --short
+   ```
+
+   The two commits match, and `pinned` is `True` after step 2 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
+
+5. Check the other two Red instances, so you can confirm later that they were not touched.
+
+   ```sh
+   systemctl is-active red@RSCBot.service red@RSC6Mans.service
+   ```
+
+   Note what it prints.
+
+6. Check the tools.
+
+   ```sh
+   docker --version
+   docker compose version
+   docker ps
+   git --version
+   command -v uv git
+   uv --version
+   systemctl --version | head -1
+   ```
+
+   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. `command -v` must print folders from this list: `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
+
+7. Check the ports.
+
+   ```sh
+   ss -ltnp 'sport = :5432'
+   ss -ltnp 'sport = :8008'
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update
+   ```
+
+   Nothing listens on 5432. If something does, choose a free port and use it for `POSTGRES_PORT` and in `DATABASE_URL` in step 3 of the next section. On 8008 the Red process listens on `127.0.0.1:8008`, and `curl` prints `501`. That route is a placeholder in both versions of the bot, so the probe changes nothing.
+
+8. Check that the host can fetch the repository with no password prompt, and that `gcloud` can write to the backup bucket.
+
+   ```sh
+   GIT_TERMINAL_PROMPT=0 git ls-remote https://github.com/RSC-NA/rsc.git refs/heads/master
+   gcloud storage ls gs://rsc-storage-bucket/
+   ```
+
+   The first prints the commit of `master`, which is the merge from step 1 of [Before the day](#before-the-day). The second lists the bucket, including `rsc_bot_backup.tar.gz`.
+
+9. Check the disk.
+
+   ```sh
+   df -h ~ /var/lib/docker
+   ```
+
+   Leave a few GB free on each. The PostgreSQL image, the new environment and the database need about 1 GB together.
+
+10. Take a fresh Red backup. It covers all three Red instances.
+
+    ```sh
+    ~/bin/bot_backup.sh > ~/backup/bot_backup-before-cutover.log 2>&1; echo "exit $?"
+    ls -l ~/backup/rsc_bot_backup.tar.gz
+    ```
+
+    It prints `exit 0`, and the archive has today's date.
+
+11. In the developer portal, open the application's **Bot** page. Check that the Presence Intent, the Server Members Intent and the Message Content Intent are on. Red asked for every intent, so they are most likely on already. The new bot refuses to start without all three.
+
+12. In a staff channel, run `!slash list`. It lists the commands Red sends to Discord when you sync from Red. Keep the output for the rollback.
+
+## Prepare without downtime
+
+Red keeps serving through this whole section. Do it on the day, or a few days before.
+
+Never start the new bot while Red runs. Both use one token, and two processes on one token answer every command twice. Every command in this section either builds files or talks to the database. None of them logs in to Discord.
+
+1. Clone the repository into a new folder and build its environment. `~/repos/rsc` stays as it is, because Red runs from its `.venv`, and `uv sync` on the new code removes Red from an environment.
+
+   ```sh
+   git clone https://github.com/RSC-NA/rsc.git ~/repos/rsc-new
+   cd ~/repos/rsc-new
+   git log -1 --oneline
+   uv sync --locked --no-dev
+   ```
+
+   `git log` shows the merge commit on `master`. `uv sync` ends with a list of installed packages.
+
+2. Check the code. This loads every command with no Discord login and no database.
+
+   ```sh
+   .venv/bin/python -m rsc --check
+   ```
+
+   It prints `Preflight passed. Every command loaded and the command lists match.` Anything else is a code problem. Stop and fix it on `master` first.
+
+3. Write `.env`. This command reads the token from Red's settings and the Sentry DSN from Red's unit, generates a database password, and writes the file with mode 0600. It prints the names of the values it wrote and no value. It refuses to overwrite an existing `.env`.
+
+   ```sh
+   systemctl show red2@rscbot2.service -p Environment --value | .venv/bin/python -I -c '
+   import json, os, pathlib, secrets, shlex, sys
+   core = pathlib.Path.home() / ".local/share/Red-DiscordBot/data/rscbot2/core/settings.json"
+   unit = dict(item.split("=", 1) for item in shlex.split(sys.stdin.read()))
+   password = secrets.token_hex(24)
+   values = {
+       "DISCORD_TOKEN": json.loads(core.read_text())["0"]["GLOBAL"]["token"],
+       "OWNER_IDS": "138778232802508801",
+       "POSTGRES_PASSWORD": password,
+       "DATABASE_URL": f"postgresql://rsc:{password}@127.0.0.1:5432/rsc",
+       "SENTRY_DSN": unit.get("SENTRY_DSN", ""),
+   }
+   with os.fdopen(os.open(".env", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w") as env:
+       env.writelines(f"{name}={value}\n" for name, value in values.items())
+   print("Wrote .env with", ", ".join(name for name, value in values.items() if value))
+   '
+   stat -c '%a %U' .env
+   ```
+
+   It prints `Wrote .env with DISCORD_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, DATABASE_URL, SENTRY_DSN`, then `600` and your user. If `SENTRY_DSN` is missing from the list, Red's unit has no DSN, and the bot reports no errors to Sentry.
+
+   Edit the file with `nano .env` or another editor only for these changes. Add co-owner IDs to `OWNER_IDS`, separated by commas. If port 5432 was taken in pre-flight, add `POSTGRES_PORT=<port>` and change `5432` in `DATABASE_URL` to the same port. [Configuration](configuration.md#process-settings) lists every variable.
+
+4. Start PostgreSQL. Check first that no database volume exists yet.
+
+   ```sh
+   docker volume ls | grep rsc-bot_pgdata
+   docker compose config | head -1
+   docker compose up -d db
+   docker compose ps db
+   docker compose exec -T db pg_isready -U rsc -d rsc
+   ```
+
+   The first command prints nothing. The second prints `name: rsc-bot`. The project name is fixed in `compose.yaml`, so the volume is `rsc-bot_pgdata` whatever the folder is called. `docker compose ps` shows `rsc-bot-db-1` as `Up` and, after about 10 seconds, `(healthy)`. `pg_isready` ends with `accepting connections`. If it says `no response`, wait a few seconds and run it again.
+
+   If the volume already exists, a database was started on this host before, for example by a rehearsal. Find out what is in it before you go on. The import in the cutover refuses a database that holds data.
+
+5. Create the schema. `alembic` reads `DATABASE_URL` from the environment and not from `.env`, so the command passes the line from the file without printing it.
+
+   ```sh
+   env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
+   env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic current
+   ```
+
+   `upgrade head` prints nothing and exits 0. `current` prints a revision followed by `(head)`.
+
+6. Run the importer on a copy of Red's live settings, as a dry run. This catches a stored key the importer does not know weeks before it would stop the cutover. A dry run reads only the file and prints key names and counts, never values.
+
+   ```sh
+   install -d -m 700 ~/rsc-cutover
+   install -m 600 ~/.local/share/Red-DiscordBot/data/rscbot2/cogs/RSC/settings.json ~/rsc-cutover/preview.json
+   .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/preview.json
+   ```
+
+   The report starts with these lines. The numbers in it change as Red stores more. On the 2026-11-04 export they were 552 keys, 546 imported, 4 default and 2 stale.
+
+   ```
+   leaf keys stored: <n>
+     imported  <n>
+     default   <n>
+     stale     2
+     anomaly   0
+     unaccounted 0
+   ```
+
+   Then come the rows each table would get, then the stale keys, and last `anomalies (0):`. The two stale keys are `LLM[<guild ID>].SimilarityCount` and `LLM[<guild ID>].SimilarityThreshold`, which no code reads.
+
+   If `unaccounted` is above 0, the command ends with `Some stored keys are unaccounted for. Nothing was written.` and exits 1. Red stores a key the importer does not know, most likely because Red runs a newer commit than the one the migration started from. Stop here and fix the importer on `master`. If `anomaly` is above 0, read each line under `anomalies`. It names the key and says what the importer drops or repairs. Decide whether that loss is acceptable before the day.
+
+7. Install the unit, edited for this host, and leave it disabled. The command writes the copy with the two lines that name the host already changed. The file in the checkout stays as it is, because `/dev update` refuses a checkout with uncommitted changes.
+
+   ```sh
+   sed -e "s|^User=EDIT-ME|User=$USER|" -e "s|^WorkingDirectory=.*|WorkingDirectory=$HOME/repos/rsc-new|" deploy/rsc-bot.service | sudo tee /etc/systemd/system/rsc-bot.service > /dev/null
+   grep -E '^(User|WorkingDirectory)=' /etc/systemd/system/rsc-bot.service
+   sudo systemd-analyze verify /etc/systemd/system/rsc-bot.service
+   sudo systemctl daemon-reload
+   systemctl is-enabled rsc-bot.service
+   git status --short
+   ```
+
+   `grep` shows your user and `/home/<user>/repos/rsc-new`. `systemd-analyze verify` exits 0 and prints no line that names `rsc-bot.service`. Lines about other units are not about this one. `is-enabled` prints `disabled`. `git status` prints nothing, because git ignores `.env`.
+
+   [Deployment](deployment.md#the-systemd-unit) says what each setting in the unit is for.
+
+If you prepared days before the cutover and `master` has moved since, bring the checkout up to date on the day. Do it before you stop Red.
+
+```sh
+cd ~/repos/rsc-new
+git pull --ff-only
+uv sync --locked --no-dev
+.venv/bin/python -m rsc --check
+env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
+```
+
+## The cutover
+
+Plan for 30 minutes. The bot is offline from step 2 to step 7, about 10 minutes if nothing goes wrong. Most of that is reading output. Red took 16 to 17 seconds from start to ready, and the new bot is expected to take about as long.
+
+If something in this section goes wrong, the way back is short. Stop the new bot with Ctrl+C or `sudo systemctl disable --now rsc-bot.service`, then follow [Roll back to Red](#roll-back-to-red). The new bot has run for minutes only, so almost nothing is lost.
+
+1. In each server, check that no lobby is being created, no Intent to Play or activity check DM run is still sending, and no `/admin directmessage send_at:` DM is waiting. Post in staff channels that the bot is going offline.
+
+2. Stop Red and keep it from starting at boot. Red must be stopped before the final copy, so that nothing writes to its JSON after the copy is read.
+
+   ```sh
+   sudo systemctl disable --now red2@rscbot2.service
+   systemctl is-active red2@rscbot2.service
+   ss -ltn 'sport = :8008'
+   systemctl is-active red@RSCBot.service red@RSC6Mans.service
+   ```
+
+   The first `is-active` prints `inactive`. `ss` shows no listener on 8008. The other two instances print what they printed in pre-flight.
+
+   `disable` matters. With Red only stopped, a reboot of the host would start Red and the new bot together on one token.
+
+3. Copy Red's final settings, and keep a snapshot of the whole instance folder.
+
+   ```sh
+   cd ~/repos/rsc-new
+   install -m 600 ~/.local/share/Red-DiscordBot/data/rscbot2/cogs/RSC/settings.json ~/rsc-cutover/settings.json
+   (umask 077 && tar -C ~/.local/share/Red-DiscordBot/data -czf ~/rsc-cutover/rscbot2-data.tar.gz rscbot2); echo "exit $?"
+   ```
+
+   It prints `exit 0`. The snapshot is for the record. The rollback does not need it, because nothing changes Red's folder.
+
+4. Run the dry run on the final copy.
+
+   ```sh
+   .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json
+   ```
+
+   Check the same things as in step 6 of [Prepare without downtime](#prepare-without-downtime): `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys under `stale`. The counts can be a little higher than in the preview. Note the number of rows for `lobbies`. Each one is a lobby open in Red right now, and the new bot takes it over.
+
+5. Import.
+
+   ```sh
+   env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json --apply
+   ```
+
+   The report from step 4 prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write`. On the 2026-11-04 export it was 499.
+
+   If the command ends with `The database already holds rows in ...`, see [The importer refuses to write](#the-importer-refuses-to-write).
+
+6. Start the new bot once by hand, with `--sync`. Discord has no `/dev` command until the new bot sends its command list. `--sync` is a command-line flag, and the unit starts the bot without it. So the first start is by hand, in the foreground, where you see every line.
+
+   ```sh
+   .venv/bin/python -m rsc --sync
+   ```
+
+   Within about 20 seconds the console shows these lines, among others.
+
+   - `Syncing the commands with Discord in the background.`
+   - `Synced 62 commands with Discord. Added: dev. Removed: intenttoplay.`
+   - `Finished preparing caches.`
+
+   If the `Synced` line names other added or removed commands, Discord's list was not what Red showed. The new list is right either way. Note the names. A warning that Discord has not answered the sync after 10 seconds is not an error. The bot is running, and the sync finishes when Discord takes it.
+
+   In a second SSH session, check the bot.
+
+   ```sh
+   curl -s -w ' %{http_code}\n' localhost:8008/healthz
+   ```
+
+   It prints `{"status": "ok", "failed": []} 200`. A `503` that names `gateway` means the bot is still connecting. Try again a few seconds later.
+
+   If instead the bot prints one line that starts `Cannot start the bot.` and exits, see [Troubleshooting](#troubleshooting). It names what to fix.
+
+   Stop the bot with Ctrl+C. It logs `Stop signal received. Closing the bot.` and exits.
+
+   This start wrote its logs to `logs/` and its state to `state/` in the checkout. Git ignores both, and the unit does not use them.
+
+7. Start the bot under systemd, now and at every boot.
+
+   ```sh
+   sudo systemctl enable --now rsc-bot.service
+   systemctl is-active rsc-bot.service
+   curl -s -w ' %{http_code}\n' localhost:8008/healthz
+   ```
+
+   `is-active` prints `active`. About 20 seconds after the start, `curl` prints `{"status": "ok", "failed": []} 200`.
+
+8. Schedule the database backup, and take the first one now. Edit the crontab with `crontab -e` and add this line. Keep the line for `~/bin/bot_backup.sh`.
+
+   ```
+   30 9 * * * $HOME/repos/rsc-new/scripts/db_backup.sh >> $HOME/backup/db_backup.log 2>&1
+   ```
+
+   Then run it once by hand.
+
+   ```sh
+   ~/repos/rsc-new/scripts/db_backup.sh; echo "exit $?"
+   ls -l ~/backup/rsc_bot_db.dump
+   ```
+
+   It prints `exit 0`, and the dump has mode `-rw-------`. [Deployment](deployment.md#back-up-and-restore) explains the backup and the restore.
+
+9. Post in staff channels that the bot is back.
+
+## Checks after the switch
+
+Run these in the first hour. They follow section 13 of the [release test checklist](plans/red-migration/release-test-checklist.md#13-on-production-after-the-cutover). Tick it as you go.
+
+1. The unit, the files and the listeners.
+
+   ```sh
+   cd ~/repos/rsc-new
+   systemctl status rsc-bot.service --no-pager
+   ls -ld /var/lib/rsc-bot /var/log/rsc-bot
+   ls -l /var/log/rsc-bot
+   ss -ltn | grep -E ':(8008|5432)\b'
+   docker compose ps db
+   ```
+
+   The unit is `active (running)` with a start time that does not move. Both folders belong to your user with mode `drwx------`. `rsc.log` and `llm-debug.log` have mode `-rw-------`. Every listener line starts with `127.0.0.1:` or `[::1]:`. The database is `Up` and `(healthy)`.
+
+2. The log of the start.
+
+   ```sh
+   journalctl -u rsc-bot.service -b --no-pager | grep -E 'Finished preparing caches|Setup Error|Unhandled error preparing guild|has no league configured|Unable to bind|failed to load'
+   ```
+
+   It shows `Finished preparing caches.` and none of the errors. One server logs that Ballchasing rejected its saved API key. That warning was there under Red too, and the migration does not change it.
+
+3. `/dev`. In a staff channel, run `/dev sync`. More than a minute has passed since the sync in step 6 of [The cutover](#the-cutover), so the reply is a green "Commands synced" card that says no commands were added or removed. This sync also records the command list in `/var/lib/rsc-bot`, so the reports of later updates can say whether a sync is needed. Then run `/dev update`. It replies `Already up to date.`, which shows that the unit's `PATH` reaches `git` and `uv`.
+
+4. One command per feature area, in each server. Each must answer without an error.
+
+   | Area | Command |
+   |---|---|
+   | API settings and the imported values | `/rsc settings` |
+   | Members and presence | `/userinfo` on yourself, `/serverinfo` |
+   | League data from the API | `/playerinfo` on a player |
+   | Admin settings | `/admin settings` |
+   | Transactions settings | `/transactions settings` |
+   | Welcome settings | `/welcome settings` |
+   | Ballchasing settings | `/ballchasing settings` |
+   | Combines and Dev League settings | `/combinemanager settings`, `/devleaguemanager settings` |
+   | Events feed | `/rsc events status`. The cursor continues from Red's, and old events are not posted again |
+   | Rules assistant | Mention the bot with a question. Then `/llm usage` counts it |
+   | Logs | `/logs tail` shows the end of `rsc.log` |
+
+   Compare two or three of the settings with what Red showed for the same server. A command that should ping a member still pings them. A staff-written message that contains `@everyone` does not ping everyone.
+
+5. The webhook listener. For each server, ask for the open lobbies. Use the server's ID.
+
+   ```sh
+   curl -s 'localhost:8008/combines_open?guild_id=<guild ID>'
+   curl -s 'localhost:8008/devleague_open?guild_id=<guild ID>'
+   ```
+
+   Each prints `{"lobbies": [...]}`. Together they list the lobbies the import wrote to `lobbies`, less any that have ended since. These routes are new, so the website does not call them. The first real Combines or Dev League lobby after the switch is the check that the website reaches the bot.
+
+6. Sentry. After the first error, open the bot's Sentry project and check that the event arrived and names a logger that starts with `rsc.`, not `red.rsc.`. Errors are rare, so this can take a few days.
+
+7. Prefix commands. `!help` gets no reply. That is expected.
+
+8. Watch the first match night. Keep the Red data folder, Red's unit file and `~/repos/rsc` until it has passed.
+
+## Roll back to Red
+
+Roll back when the new bot cannot serve a feature the next match night needs, and a fix on `master` with `/dev update` cannot be ready in time. Examples are a bot that does not reach `200` on `/healthz` and a cause that is not a line in `.env`, or commands that fail in every server. Fix forward for anything smaller.
+
+Decide early. The rollback restores Red's data as it was at step 2 of [The cutover](#the-cutover). Nothing written after that reaches Red, and there is no tool that copies data from PostgreSQL back into Red's JSON. The longer the new bot runs, the more is lost:
+
+- Settings changed with commands since the switch go back to their old values.
+- Free agent check-ins made since the switch are missing, and check-outs come back.
+- PermFA poll answers and deliveries since the switch are missing. A poll started since the switch does not exist in Red, and its DM buttons fail.
+- A lobby opened since the switch is unknown to Red. Its teardown does nothing, so its channels stay until the manager's `teardown` command removes them. A lobby that the new bot ended is still open in Red's records.
+- A trade the new bot announced can be announced again by Red. A substitute recorded since the switch does not expire under Red. Remove its roles by hand.
+- Dev League role grants and mass-DM runs since the switch are not recorded in Red.
+- LLM questions asked since the switch do not count against Red's daily caps. That costs at most a day of extra questions.
+- Red's events cursor is behind. Red posts again every league event the new bot already posted, unless you move the cursor as step 1 below says.
+
+The PostgreSQL database stays as it is. Nothing in the rollback deletes it.
+
+1. If the new bot still answers, read the events cursor first. In each server, run `/rsc events status` and note the cursor ID.
+
+2. Stop the new bot and keep it from starting at boot. If it is still running by hand from step 6 of the cutover, press Ctrl+C instead.
+
+   ```sh
+   sudo systemctl disable --now rsc-bot.service
+   pgrep -af 'python -m rsc'
+   ss -ltn 'sport = :8008'
+   ```
+
+   `pgrep` prints nothing, and nothing listens on 8008. Never start Red while the new bot runs.
+
+3. Start Red and enable it at boot again.
+
+   ```sh
+   sudo systemctl enable --now red2@rscbot2.service
+   journalctl -u red2@rscbot2.service -f
+   ```
+
+   Wait for `Finished preparing caches.`, then press Ctrl+C to stop following the journal. Red has not changed since you stopped it, and it runs the commit you noted in pre-flight.
+
+4. Check the listener.
+
+   ```sh
+   curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update
+   ```
+
+   It prints `501`, as in pre-flight.
+
+5. Send Red's command list to Discord. In a staff channel, run this:
+
+   ```
+   !slash sync
+   ```
+
+   Red replies `Synced <n> commands.` `/dev` leaves Discord, and the list is the one `!slash list` showed in pre-flight. If the new bot synced less than a minute ago, Red's reply comes when Discord takes the sync.
+
+6. If you noted cursor IDs in step 1, set Red's cursor in each server with `/rsc events cursor` and that ID.
+
+7. Check that the other two Red instances still run.
+
+   ```sh
+   systemctl is-active red@RSCBot.service red@RSC6Mans.service
+   ```
+
+8. Tell staff the bot is back on the old version, and that check-ins, poll answers and setting changes made since the switch need to be made again.
+
+9. Remove the `db_backup.sh` line from the crontab with `crontab -e`, or leave it to keep backing up the database for the next attempt.
+
+To try the cutover again later, start from [The cutover](#the-cutover). The import refuses the database, because it holds the first import and whatever the bot wrote. See [The importer refuses to write](#the-importer-refuses-to-write) for how to empty it first.
+
+## After the rollback window
+
+Do this once the first match night after the switch has passed without a rollback. From step 2 on, Red can no longer run this instance.
+
+### Move the bot to `~/repos/rsc`
+
+[Deployment](deployment.md) and the cron lines it gives assume the checkout is `~/repos/rsc`. This moves the bot there. The bot is offline only for the restart in step 5.
+
+1. Check that no update is in progress and that the old checkout is clean.
+
+   ```sh
+   ls /var/lib/rsc-bot
+   git -C ~/repos/rsc status --short
+   git -C ~/repos/rsc branch --show-current
+   ```
+
+   The state folder holds no `pending_update.json`. `git status` prints nothing. The branch is `master`.
+
+2. Bring the old checkout to the new code. This replaces Red in `~/repos/rsc/.venv`. The bot keeps running from `~/repos/rsc-new` meanwhile.
+
+   ```sh
+   cd ~/repos/rsc
+   git pull --ff-only
+   uv sync --locked --no-dev
+   .venv/bin/python -m rsc --check
+   ```
+
+   The check prints `Preflight passed. Every command loaded and the command lists match.`
+
+3. Copy the settings file. `install` keeps it private and prints nothing.
+
+   ```sh
+   install -m 600 ~/repos/rsc-new/.env ~/repos/rsc/.env
+   ```
+
+4. Point the unit at the old checkout.
+
+   ```sh
+   sudo sed -i "s|^WorkingDirectory=.*|WorkingDirectory=$HOME/repos/rsc|" /etc/systemd/system/rsc-bot.service
+   grep '^WorkingDirectory=' /etc/systemd/system/rsc-bot.service
+   sudo systemctl daemon-reload
+   ```
+
+5. Restart the bot and check it.
+
+   ```sh
+   sudo systemctl restart rsc-bot.service
+   curl -s -w ' %{http_code}\n' localhost:8008/healthz
+   ```
+
+   About 20 seconds after the restart, `curl` prints `{"status": "ok", "failed": []} 200`. Then run `/dev update` in Discord. It replies `Already up to date.` and names `master`.
+
+6. Change the backup line in the crontab with `crontab -e`. Replace `$HOME/repos/rsc-new/scripts/db_backup.sh` with `$HOME/repos/rsc/scripts/db_backup.sh`.
+
+7. Remove the temporary checkout and the cutover copies. The copies hold every server's API keys.
+
+   ```sh
+   \rm -rf ~/repos/rsc-new ~/rsc-cutover
+   ```
+
+   Keep `~/rsc-cutover/rscbot2-data.tar.gz` somewhere private first if you want a record of Red's last state.
+
+### Keep the Red backup for the other two instances
+
+`~/bin/bot_backup.sh` archives Red's whole data root, so it is also the backup of `RSCBot` and `RSC6Mans`. Keep its cron line while they run. It is a symlink into `~/repos/rsc/scripts`, and the script is marked Red only, so it may leave the repository. Replace the symlink with a copy now.
+
+```sh
+readlink ~/bin/bot_backup.sh
+\cp --remove-destination ~/repos/rsc/scripts/bot_backup.sh ~/bin/bot_backup.sh
+```
+
+`readlink` prints the path into `~/repos/rsc` before the copy. After the copy `~/bin/bot_backup.sh` is a file of its own.
+
+### Retire this Red instance
+
+Only `rscbot2` is retired. `RSCBot` and `RSC6Mans` use the `red@` template and the same data root, and must keep running.
+
+1. Check that the `red2@` template serves only `rscbot2`.
+
+   ```sh
+   systemctl list-units --all --no-pager 'red2@*'
+   ls /etc/systemd/system/*.wants/ | grep 'red2@'
+   ```
+
+   Neither lists any instance other than `rscbot2`. `red2@rscbot2.service` shows as `inactive`, and the second command prints nothing, because the cutover disabled it.
+
+2. Remove the unit's drop-in, and the template if nothing else uses it.
+
+   ```sh
+   sudo \rm -r /etc/systemd/system/red2@rscbot2.service.d
+   sudo \rm /etc/systemd/system/red2@.service
+   sudo systemctl daemon-reload
+   ```
+
+3. Archive the instance's data, then remove it. The data path is the `DATA_PATH` from step 3 of pre-flight.
+
+   ```sh
+   (umask 077 && tar -C ~/.local/share/Red-DiscordBot/data -czf ~/backup/redv3_rscbot2_final.tar.gz rscbot2); echo "exit $?"
+   \rm -rf ~/.local/share/Red-DiscordBot/data/rscbot2
+   ```
+
+   Keep the archive wherever you keep secrets. It holds the bot token and every server's API keys.
+
+4. Leave the `rscbot2` entry in `~/.config/Red-DiscordBot/config.json`. Red reads an entry only to start that instance. Never run `redbot-setup` on this host to remove it. It rewrites the registry that the other two instances depend on.
+
+5. Check the other two instances.
+
+   ```sh
+   systemctl is-active red@RSCBot.service red@RSC6Mans.service
+   ```
+
+## Troubleshooting
+
+### The bot prints one line that starts `Cannot start the bot.` and exits with code 2
+
+A restart cannot fix any of these, so the unit stays stopped. `systemctl status rsc-bot.service` shows `status=2`, and `journalctl -u rsc-bot.service -n 20` has the line. Fix the cause, then run `sudo systemctl start rsc-bot.service`.
+
+| The line says | Fix |
+|---|---|
+| `DISCORD_TOKEN, DATABASE_URL and OWNER_IDS are not set`, or names some of them | The bot did not find `.env`, or the values are empty. Check that `.env` is in the folder named by `WorkingDirectory=`, and check the names with `cut -d= -f1 .env` |
+| `<NAME> is invalid` | Correct that value in `.env`. `OWNER_IDS` takes numbers separated by commas |
+| `Discord rejected DISCORD_TOKEN` | The token in `.env` is not the bot's current token. If someone reset it in the developer portal, Red's copy is out of date too. Put the new token in `.env` with an editor, and do not paste it into the terminal |
+| `Discord refused the privileged intents` | Turn on the Presence, Server Members and Message Content intents on the application's **Bot** page in the developer portal |
+| `The database schema is at` | The database lacks a migration. Run `env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head` from the checkout |
+| `The log folder ... cannot be written` | Under the unit, systemd creates `/var/log/rsc-bot`. A start by hand writes to `logs/` in the checkout, which must belong to your user |
+
+### The unit restarts every 5 seconds
+
+The bot exits with code 1. Read the reason with `journalctl -u rsc-bot.service -n 50`. The most common cause is a database that does not accept connections. See [The database is down](#the-database-is-down).
+
+### The importer reports keys it cannot account for
+
+The report has `unaccounted` above 0, ends with `Some stored keys are unaccounted for. Nothing was written.`, and exits 1. Red stores a key the importer does not know. If this happens during the cutover, roll back. Red has not changed and starts as before. Fix the importer on `master`, then try again.
+
+### The importer refuses to write
+
+The import ends with `The database already holds rows in <tables>. Nothing was written.` and exits 1. The database is not empty. During the cutover this means an earlier `--apply` ran. If it was the same final copy a minute ago, the data is already there, and you can go on to step 6.
+
+If the database holds anything else, such as a rehearsal or a first attempt that was rolled back, empty it and import again. Do this only while the new bot is stopped, because it deletes everything in the database.
+
+```sh
+cd ~/repos/rsc-new
+docker compose exec -T db dropdb -U rsc rsc
+docker compose exec -T db createdb -U rsc rsc
+env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
+env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json --apply
+```
+
+`--apply --force` also imports over the rows, but it keeps rows that the export does not have, such as LLM usage counted by the bot. Prefer an empty database.
+
+### The sync seems to hang
+
+The log says `Discord has not answered the command sync after 10 s.` Discord accepts one replacement of the command list a minute, and holds a second one back until the minute is up. The bot answers commands meanwhile. Wait for the `Synced` line. Do not restart with `--sync` again, which makes the wait longer.
+
+`/dev sync` inside that minute shows a "Waiting for Discord" card that counts down and then becomes the result.
+
+### `/dev` does not appear
+
+- The first sync has not finished. Wait for the `Synced` line in the log.
+- Your Discord client still shows the old list. Reload it with Ctrl+R.
+- `/dev` is shown only to members with Administrator in that server.
+
+### A member gets `Command not found.`
+
+Their client still lists a command that the bot no longer has, such as `/intenttoplay`. It clears when the client reloads.
+
+### Every command is answered twice
+
+Red and the new bot both run on the token. Stop one at once.
+
+```sh
+systemctl is-active red2@rscbot2.service rsc-bot.service
+pgrep -af 'redbot|python -m rsc'
+```
+
+### `Unable to bind web app to localhost:8008`
+
+Another process holds the port, most likely Red. `ss -ltnp 'sport = :8008'` names it. The bot keeps running without the webhooks. Stop the other process, then restart the bot.
+
+### `/dev update` refuses
+
+Every refusal leaves the bot running on its current commit. The [table in Operations](operations.md#replies-that-mean-nothing-was-changed) lists each reply and its fix. The two that a new host is most likely to show:
+
+- `Not updated. The checkout has changes that are not committed`. A file in the checkout was edited, or a file git does not ignore was left there. The unit file is the usual one. Edit the copy in `/etc/systemd/system`, never `deploy/rsc-bot.service`. Run `git status` in the checkout, and remove or restore what it lists.
+- ``Not updated. `uv` is not on the bot's `PATH` ``. `uv` is in a folder the unit leaves out. Install it to `~/.local/bin`, or link it there.
+
+### A rollback after `/dev update` did not finish
+
+The journal repeats a line like `rsc update guard: The update to <new> is not rolled back yet.` with the output of `git reset --hard` or `uv sync --locked`. The bot stays down on purpose, so it never runs old code with the new build's dependencies. systemd starts it every 5 seconds, and each start tries the rollback again.
+
+1. Stop the retries.
+
+   ```sh
+   sudo systemctl stop rsc-bot.service
+   journalctl -u rsc-bot.service -n 50 --no-pager | grep 'rsc update guard'
+   ```
+
+2. Fix what the output names. Typical causes are a full disk (`df -h ~`), no network to PyPI or GitHub, or a file in the checkout that git cannot overwrite.
+
+3. Run the two steps of the rollback yourself, to see them pass. The old commit is `old_sha` in the update record. Run these from the checkout the unit names.
+
+   ```sh
+   grep old_sha /var/lib/rsc-bot/pending_update.json
+   git reset --hard <old_sha>
+   UV_NO_DEV=1 uv sync --locked
+   ```
+
+4. Start the unit. The guard finds the checkout at the old commit, finishes the rollback, and exits. systemd then starts the old build, which posts the rollback report in the channel where `/dev update` ran.
+
+   ```sh
+   sudo systemctl start rsc-bot.service
+   ```
+
+Do not delete `pending_update.json` to make the bot start. Without it, nothing finishes the rollback, and the bot may start on code that does not match its environment. [Operations](operations.md#when-the-new-build-does-not-start) describes the guard.
+
+### The database is down
+
+`/healthz` prints a `503` that names `database`, or the bot exits at start because it cannot connect. With the database down, settings still read from memory, but lobbies, polls and check-ins fail.
+
+```sh
+cd ~/repos/rsc-new
+docker compose ps db
+docker compose logs --tail 50 db
+docker compose up -d db
+```
+
+After the window, run these from `~/repos/rsc`. The running bot reconnects by itself when the database is back. A bot that exited at start is started again by systemd 5 seconds later.
+
+A full disk stops PostgreSQL from writing. Check with `df -h ~ /var/lib/docker`.
