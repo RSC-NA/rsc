@@ -15,6 +15,9 @@ fail() {
 
 docker run --rm "$image" python -m rsc --check
 
+# The bot container migrates before it starts. This needs alembic.ini and the migrations, and no database.
+docker run --rm "$image" alembic heads | grep -q '(head)' || fail "alembic cannot read the migrations in the image"
+
 uid="$(docker run --rm "$image" id -u)"
 [ "$uid" != "0" ] || fail "the image runs as root"
 
