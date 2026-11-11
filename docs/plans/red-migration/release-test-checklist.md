@@ -214,15 +214,34 @@ The bot in a container. Run these on staging with the unit stopped, never beside
 
 ## 12. Cutover rehearsal
 
-To be filled in when Phase 6 is reviewed. At least the following.
+Run [Move the production bot off Red-DiscordBot](../../migration-from-red.md) once from top to bottom, then its rollback, on the dev box or a staging host. Never on the production host, because the rehearsal's database would make the real import refuse to write. Use the staging or dev token and a Red instance that runs `master` from before the merge. Replace `rscbot2`, its data path, its unit and the `!` prefix with the rehearsal instance's own. The dev instance is `rsc` and its prefix is `?`. Each item names the part of the guide it rehearses.
 
-- [ ] The whole cutover guide has been run once from top to bottom on staging or the dev box.
-- [ ] The rollback to Red in the guide has been run once and the Red bot answered again.
-- [ ] On a dev bot that was synced by the new code, `!slash sync` on Red brings the Red command list back.
+The import, with production's data. The guild IDs in production's export are not the staging bot's servers, so these run against a throwaway database and no bot:
+
+- [ ] Extract `cogs/RSC/settings.json` from a fresh production backup into a folder with mode 0700. Run "Prepare without downtime" step 6 on it. The dry run reports `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys as stale.
+- [ ] "Prepare without downtime" steps 4 and 5 on a throwaway compose project (`docker compose -p <name>` with its own `POSTGRES_PORT`). The database is healthy, and `alembic current` prints the head revision.
+- [ ] "The cutover" step 5. `--apply` prints `applied. rows changed:` with the sum of the rows to write. A second `--apply` is refused and names the tables.
+- [ ] "The importer refuses to write". The `dropdb`, `createdb`, `alembic` and `--apply` lines leave a database that imports cleanly.
+
+The whole procedure, with the rehearsal instance's data:
+
+- [ ] "Before the day" step 2. `?cog pin rsc` pins the cog, and `?cog update` then leaves it at its commit.
+- [ ] "Pre-flight on the host". Every step prints what the guide says it prints. Note each place where it does not.
+- [ ] "Prepare without downtime" step 3. The `.env` one-liner prints the five names and no value, `.env` has mode 600, and `grep -c '<the first characters of the token>' .env` prints 1.
+- [ ] "Prepare without downtime" step 7. The edited unit passes `systemd-analyze verify`, `is-enabled` prints `disabled`, and `git status` is empty.
+- [ ] "The cutover" step 2. Red is `inactive` and disabled, nothing listens on 8008, and any other Red instance on the machine is still active.
+- [ ] "The cutover" step 6. The `--sync` start logs `Synced <n> commands with Discord.` with `dev` added, and `/healthz` prints `200`. Ctrl+C logs "Stop signal received. Closing the bot."
+- [ ] "The cutover" steps 7 and 8. The unit is `active`, `/healthz` prints `200`, and `db_backup.sh` exits 0. Time the outage from step 2 to step 7.
+- [ ] "Checks after the switch". Every step passes. `/dev sync` says no commands were added or removed, and `/dev update` says "Already up to date."
+- [ ] "Roll back to Red". The new bot is stopped and disabled, Red starts and answers a prefix command, and `?slash sync` replies `Synced <n> commands.` Discord then lists Red's commands again, without `/dev`. Record `<n>`.
+- [ ] "Roll back to Red" step 6. `/rsc events cursor` on Red takes the ID that `/rsc events status` showed on the new bot.
+- [ ] Start the cutover again after the rollback. "The importer refuses to write" empties the database, and the second cutover ends like the first.
+- [ ] "After the rollback window". The unit runs from the original checkout, `/dev update` says "Already up to date.", the temporary checkout is gone, and the `~/bin` backup script is a file and not a symlink.
+- [ ] "A rollback after `/dev update` did not finish". Run a `/dev update` to a build that crashes on every start, and rename `uv` as soon as the bot says it is restarting. The journal repeats the guard's line. Follow the steps, with renaming `uv` back as the fix. The bot ends on the old commit and posts the rollback report.
 
 ## 13. On production, after the cutover
 
-- [ ] Both servers log "Finished preparing caches." with no setup error. The Ballchasing key warning for one server is known and was there under Red.
+- [ ] The start logs "Finished preparing caches." with no setup error for either server. The Ballchasing key warning for one server is known and was there under Red.
 - [ ] One command per feature area answers in each server.
 - [ ] The website's webhook reaches the bot.
 - [ ] Sentry receives events from the new process.

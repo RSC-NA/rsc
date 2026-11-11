@@ -2,7 +2,7 @@
 
 How the production bot is installed, started, updated, backed up and restored. The bot runs from a uv virtual environment under systemd, and PostgreSQL runs in a Docker container beside it. A Dockerfile and a compose service for the bot also ship in the repo, for a later move into a container. [Operations](operations.md) covers the day-to-day work once the bot is running.
 
-Moving a host from the Red-DiscordBot deployment to this one is a one-time job. Its guide, `docs/migration-from-red.md`, is to be written.
+Moving a host from the Red-DiscordBot deployment to this one is a one-time job. [Move the production bot off Red-DiscordBot](migration-from-red.md) is its guide, with the rollback to Red.
 
 ## What production consists of
 

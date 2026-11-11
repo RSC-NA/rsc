@@ -16,7 +16,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 3b. The bot-owned API service | Done. `ApiService` in `rsc/api.py` |
 | 4. Self-update from Discord | Done. `/dev update`, the update guard, the report after the restart. See [What Phase 4 settled](#what-phase-4-settled) |
 | 5. Deployment files | Done. `deploy/rsc-bot.service`, `compose.yaml`, `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz`, the schema check at startup. See [What Phase 5 settled](#what-phase-5-settled) |
-| 6. Cutover guide | Not started |
+| 6. Cutover guide | Done. [docs/migration-from-red.md](../../migration-from-red.md) and [docs/member-data.md](../../member-data.md). Not yet run on a host |
 
 The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red in the code, and `--gate` has exited 0 since Phase 3a. The migration is done when production has been cut over with the guide from Phase 6.
 
@@ -165,6 +165,18 @@ Phase 5 did all four steps and both checks pass. It also added a schema check at
 ## Phase 6. Cutover guide
 
 Write `docs/migration-from-red.md`, a how-to the operator follows on the host. It covers the pre-flight checks, the staging run, the export and import, the cutover, the checks after cutover, and the rollback to Red.
+
+Phase 6 wrote the guide and [docs/member-data.md](../../member-data.md), the data statement that replaces Red's `info.json`. Section 12 of the [release test checklist](release-test-checklist.md) maps each rehearsal step to a step of the guide. The guide's import, schema, `.env` and unit commands ran on the dev box against a throwaway database and a copy of the 2026-11-04 export. Nothing in it has run on the production host.
+
+### What Phase 6 settled
+
+- **The cutover clones into `~/repos/rsc-new`.** `~/repos/rsc` and its `.venv` stay as Red needs them until the rollback window has passed. Then the guide brings `~/repos/rsc` to the new code, points the unit at it, and deletes `~/repos/rsc-new`, so the steady state matches [docs/deployment.md](../../deployment.md).
+- **The first start is by hand with `--sync`.** `/dev` is not in Discord until the first sync, and the unit has no `--sync`. A `/dev sync` under the unit afterwards records the command list in `/var/lib/rsc-bot`.
+- **Red is disabled, not only stopped.** A reboot would otherwise start both bots on one token.
+- **The token and the Sentry DSN move without being printed.** A Python one-liner reads Red's `core/settings.json` and the old unit's `Environment=` and writes `.env` with mode 0600.
+- **There is no export from PostgreSQL back to Red.** A rollback loses what the new bot wrote. The guide lists what that means, and moves Red's events cursor so old events are not posted twice.
+- **`bot_backup.sh` stays after the window.** It is also the backup of `RSCBot` and `RSC6Mans`. The guide replaces the `~/bin` symlink with a copy.
+- **`!cog pin rsc` before the merge.** It stops a stray `!cog update` from loading the new code into Red.
 
 ## Out of scope
 

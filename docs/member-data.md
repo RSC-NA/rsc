@@ -21,7 +21,7 @@ Each row belongs to one server. The tables are defined in [rsc/db/tables.py](../
 | `lobby_dms` | The DM channel and message IDs of each lobby's DMs | With its lobby |
 | `dm_runs` | The member ID of the staff member who started the last Intent to Play or activity check DM run, with the season and the time | When the next run of the same kind replaces it |
 
-`guild_settings` holds each server's settings: channel and role IDs, API keys, and texts that staff wrote, such as the welcome message. `announced_trades` holds RSC transaction IDs, and `event_cursors` holds the position in the league events feed. None of the three holds member data.
+`guild_settings` holds each server's settings, which are channel and role IDs, API keys, and texts that staff wrote, such as the welcome message. `announced_trades` holds RSC transaction IDs, and `event_cursors` holds the position in the league events feed. None of the three holds member data.
 
 The questions members ask the rules assistant are not stored in the database.
 

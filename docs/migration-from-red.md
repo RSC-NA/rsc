@@ -125,7 +125,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    systemctl --version | head -1
    ```
 
-   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. `command -v` must print folders from this list: `~/.local/bin`, `/usr/local/bin`, `/usr/bin`, `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
+   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. Each path that `command -v` prints must be in `~/.local/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
 
 7. Check the ports.
 
@@ -326,7 +326,7 @@ If something in this section goes wrong, the way back is short. Stop the new bot
    .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json
    ```
 
-   Check the same things as in step 6 of [Prepare without downtime](#prepare-without-downtime): `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys under `stale`. The counts can be a little higher than in the preview. Note the number of rows for `lobbies`. Each one is a lobby open in Red right now, and the new bot takes it over.
+   As in step 6 of [Prepare without downtime](#prepare-without-downtime), check for `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys under `stale`. The counts can be a little higher than in the preview. Note the number of rows for `lobbies`. Each one is a lobby open in Red right now, and the new bot takes it over.
 
 5. Import.
 
@@ -709,7 +709,7 @@ Every refusal leaves the bot running on its current commit. The [table in Operat
 
 ### A rollback after `/dev update` did not finish
 
-The journal repeats a line like `rsc update guard: The update to <new> is not rolled back yet.` with the output of `git reset --hard` or `uv sync --locked`. The bot stays down on purpose, so it never runs old code with the new build's dependencies. systemd starts it every 5 seconds, and each start tries the rollback again.
+The journal repeats a line that starts `rsc update guard: The update to <new>` and says the update is not rolled back yet or cannot be rolled back. The line gives the reason, such as the output of `git reset --hard` or `uv sync --locked`, or a program missing from `PATH`. The bot stays down on purpose, so it never runs old code with the new build's dependencies. systemd starts it every 5 seconds, and each start tries the rollback again.
 
 1. Stop the retries.
 

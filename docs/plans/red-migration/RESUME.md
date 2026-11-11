@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`) and Phase 5 (the deployment files). Phase 6, the cutover guide, has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`) and Phase 5 (the deployment files). Phase 6, the cutover guide, is written ([docs/migration-from-red.md](../../migration-from-red.md)) and has not run on a host. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -41,7 +41,7 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 3b. The bot-owned API service | Done, 5 commits. `ApiService` (`rsc/api.py`) is `bot.api`. It reads each guild's url, key and league from the settings cache on every call and holds the one long-lived client per guild. `_api_conf`, `_api_clients`, `_league`, `api_client`, `close_api_clients`, `prepare_api`, `prepare_league` and the `apicall` decorator are gone. The codemod is `tools/codemod_api_service.py` |
 | 4. Self-update from Discord | Done. Owner-only `/dev update` (`rsc/dev.py`, `rsc/update.py`), the update guard that runs before the bot is imported (`rsc/bootguard.py`, `rsc/__main__.py`, `rsc/launch.py`), the report after the restart, the `STATE_DIRECTORY` setting, and a wider expand-only migration lint. Three startup fixes from the operator's live test went in beside it. See "What Phase 4 left" below |
 | 5. Deployment files | Done. The systemd unit (`deploy/rsc-bot.service`), the named compose project with a `bot` service behind a profile (`compose.yaml`), the `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz` (`rsc/health.py`), the schema check at startup (`rsc/db/schema.py`), and the rewritten [docs/deployment.md](../../deployment.md). See "What Phase 5 left" below |
-| 6. Cutover guide | Not started |
+| 6. Cutover guide | Done. [docs/migration-from-red.md](../../migration-from-red.md) and [docs/member-data.md](../../member-data.md). See "What Phase 6 left" below |
 
 The decision trail is [decisions.tsv](decisions.tsv). Render it with `column -s$'\t' -t docs/plans/red-migration/decisions.tsv | less -S`.
 
@@ -76,7 +76,7 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
    - `rsc/__init__.py` imports the whole cog and Red. So every `alembic` run loads Red and takes about 2.3 s until Phase 3 replaces that file.
 4. **Phase 4: `/dev update`.** Done. [plan.md](plan.md) has "What Phase 4 settled" and "What Phase 5 must provide for `/dev update`". The operator's steps are in [docs/operations.md](../../operations.md#updating-with-dev-update). Run `/dev update` from Discord on the staging token as part of the live check in item 2. It needs a service manager or a manual start after the bot stops.
 5. **Phase 5: deployment files.** Done. [plan.md](plan.md) has "What Phase 5 settled", and [docs/deployment.md](../../deployment.md) is the operator's guide.
-6. **Phase 6: the cutover guide**, `docs/migration-from-red.md`. It covers pre-flight, a staging run, export and import, cutover, checks after cutover, and rollback to Red.
+6. **Phase 6: the cutover guide.** Done. [docs/migration-from-red.md](../../migration-from-red.md). Next is the rehearsal in section 12 of the [release test checklist](release-test-checklist.md), then the cutover itself.
 
 ## What Phase 4 left
 
@@ -93,6 +93,13 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 - **The dev box's databases keep their old volumes.** `compose.yaml` now names the project `rsc-bot`. The live-test database is the project `rsc-migrate-off-red`, and `docker compose` in the worktree no longer finds it by default. Add `COMPOSE_PROJECT_NAME=rsc-migrate-off-red` to that checkout's `.env`, or pass `-p rsc-migrate-off-red`.
 - **Rerun the proof.** `python3 -I docs/plans/red-migration/tools/mutate_deploy.py` breaks the deployment files and the new checks one behaviour at a time, in about six minutes. `--image` adds the Dockerfile's mutations and a minute more. `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot` checks the image.
 - **Three things for the cutover guide.** Copy the unit before editing it, because an edited `deploy/rsc-bot.service` makes the checkout dirty and `/dev update` refuses it. Move `SENTRY_DSN` from the old unit's drop-in into `.env`. Replace the weekly `bot_backup.sh` cron line only after the rollback window, and add the `db_backup.sh` line at cutover.
+
+## What Phase 6 left
+
+- **Nothing ran on the production host.** The `.env` one-liner, the importer, `alembic`, the compose commands and the edited unit ran on the dev box against a throwaway compose project and a copy of the 2026-11-04 export. Every command that needs the host, `sudo`, the token or Discord is unrun until the rehearsal.
+- **Red's `!slash sync` after a rollback is inferred.** Red syncs the commands its tree holds, which leaves out the stale `intenttoplay` and the new `/dev`. Section 12 of the checklist checks it.
+- **A rollback loses what the new bot wrote.** No tool copies data from PostgreSQL back to Red's JSON. The guide says to decide early.
+- **`bot_backup.sh` is the backup of the other two Red instances.** It cannot leave the repo without the operator moving it, which the guide does with a copy into `~/bin`.
 
 ## Decided on 2026-11-10
 
