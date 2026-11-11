@@ -1,8 +1,11 @@
-"""Phase 4 mutation check: break one behaviour of `/dev update` at a time and show which tests notice.
+"""Phase 4 mutation check: break one behaviour of the owner commands or the entry point at a time and show which tests notice.
 
-    python3 -I docs/plans/red-migration/tools/mutate_dev_update.py
+    python3 -I docs/plans/red-migration/tools/mutate_dev_update.py [text]
 
-Each mutation edits one source file, runs the tests that cover the update path, and puts the file
+It covers `/dev update`, `/dev sync`, the console log, `--debug` and `/userinfo`. With `text`, only
+the mutations whose name contains it are run.
+
+Each mutation edits one source file, runs the tests that cover that code, and puts the file
 back. It prints the tests that failed. A mutation no test notices is printed as SURVIVED, and the
 exit code is then 1. Run it on a clean tree, because it rewrites files under rsc/ while it runs.
 The tests it runs use throwaway git repositories, so a broken updater never touches this one.
@@ -14,7 +17,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-TESTS = ["tests/test_bootguard.py", "tests/test_update.py", "tests/test_dev_update.py", "tests/test_entrypoint.py", "tests/test_bot.py"]
+TESTS = [
+    "tests/test_bootguard.py", "tests/test_update.py", "tests/test_dev_update.py", "tests/test_entrypoint.py", "tests/test_bot.py",
+    "tests/test_logsetup.py", "tests/test_utils_userinfo.py",
+]
 
 MUTATIONS = [
     ("a start of the new build is not counted", "rsc/bootguard.py",
@@ -75,8 +81,8 @@ MUTATIONS = [
     ("the record of a rolled-back update is kept after the reply", "rsc/update.py",
      "            await asyncio.to_thread(bootguard.delete_pending, self.state_dir)\n", "            pass\n"),
     ("the record is dropped only after the report is posted", "rsc/update.py",
-     "    bootguard.delete_pending(state_dir)\n    try:\n        await send(pending.channel_id, text)\n",
-     "    try:\n        await send(pending.channel_id, text)\n        bootguard.delete_pending(state_dir)\n"),
+     "    bootguard.delete_pending(state_dir)\n    try:\n        await send(found)\n",
+     "    try:\n        await send(found)\n        bootguard.delete_pending(state_dir)\n"),
     ("a rolled-back update is reported as a success", "rsc/update.py",
      "    if pending.state is UpdateState.ROLLED_BACK:\n", "    if False:\n"),
     ("the report never asks for a sync", "rsc/update.py",
@@ -92,7 +98,7 @@ MUTATIONS = [
     ("the bot keeps running after a successful update", "rsc/dev.py",
      "                await self.bot.close()\n", ""),
     ("a result is lost when the interaction has expired", "rsc/dev.py",
-     "                await self.bot.get_partial_messageable(channel_id).send(text)\n", "                pass\n"),
+     "                await self.bot.get_partial_messageable(channel_id).send(view=card)\n", "                pass\n"),
     ("a cog that fails on the updated code waits for more starts", "rsc/bot.py",
      "            if await self._roll_back_update(exc):\n", "            if False:\n"),
     ("a sync is not recorded", "rsc/bot.py",
@@ -108,14 +114,67 @@ MUTATIONS = [
      "    if args.check:\n", "    if args.check and not bootguard.guard_start(bootguard.state_directory(), checkout):\n"),
     ("the guard does not run at start", "rsc/__main__.py",
      "    if bootguard.guard_start(state_dir, checkout):\n", "    if False:\n"),
+    ("a sync does not read Discord's list first", "rsc/bot.py",
+     "        before = {command.name for command in await self.tree.fetch_commands()}\n", "        before: set[str] = set()\n"),
+    ("a refused sync is a green card", "rsc/dev.py",
+     "            return _card(\"Not synced\", str(exc), colour=discord.Colour.red())\n",
+     "            return _card(\"Not synced\", str(exc), colour=discord.Colour.green())\n"),
+    ("a sync Discord rejects is an error in the command", "rsc/dev.py",
+     "        except discord.HTTPException as exc:\n            log.exception(\"Discord rejected the command sync.\")\n",
+     "        except discord.LoginFailure as exc:\n            log.exception(\"Discord rejected the command sync.\")\n"),
+    ("the waiting card is never turned into the result", "rsc/dev.py",
+     "                await waiting.edit(view=await sync)\n", "                await sync\n"),
+    ("a second sync runs beside the first", "rsc/dev.py",
+     "        if self._syncing.locked():\n", "        if False:\n"),
+    ("a slow sync shows nothing until Discord answers", "rsc/dev.py",
+     "                await asyncio.wait({sync}, timeout=SLOW_SYNC_SECONDS)\n", "                await asyncio.wait({sync})\n"),
+    ("a sync is never counted as a recent one", "rsc/bot.py",
+     "        self._last_sync = datetime.now(UTC)\n", "        pass\n"),
+    ("a sync counts as recent for ever", "rsc/bot.py",
+     "        return ready if ready > datetime.now(UTC) else None\n", "        return ready\n"),
+    ("--debug is ignored", "rsc/launch.py",
+     "\"DEBUG\" if debug else settings.log_level", "settings.log_level"),
+    ("a pipe gets the rich console", "rsc/logsetup.py",
+     "    if not sys.stdout.isatty():\n", "    if False:\n"),
+    ("a terminal gets the plain console", "rsc/logsetup.py",
+     "    if not sys.stdout.isatty():\n", "    if True:\n"),
+    ("a terminal traceback shows local variables", "rsc/logsetup.py",
+     "        tracebacks_show_locals=False,\n", "        tracebacks_show_locals=True,\n"),
+    ("square brackets in a message are read as style tags", "rsc/logsetup.py",
+     "        markup=False,\n", "        markup=True,\n"),
+    ("a terminal leaves out a repeated time", "rsc/logsetup.py",
+     "        omit_repeated_times=False,\n", "        omit_repeated_times=True,\n"),
+    ("a change of Python version is updated anyway", "rsc/update.py",
+     "        if PYTHON_VERSION_FILE in changed:\n", "        if False:\n"),
+    ("a rolled-back update is reported on a green card", "rsc/update.py",
+     "        return Report(pending.channel_id, pending.requested_by, \"\\n\".join(lines), Status.FAILED)\n",
+     "        return Report(pending.channel_id, pending.requested_by, \"\\n\".join(lines), Status.OK)\n"),
+    ("a refusal and a failed step are shown on a green card", "rsc/update.py",
+     "    return Status.FAILED\n", "    return Status.OK\n"),
+    ("the plan is shown as finished", "rsc/update.py",
+     "        case Change():\n            return Status.IN_PROGRESS\n", "        case Change():\n            return Status.OK\n"),
+    ("the report cannot notify the owner it mentions", "rsc/dev.py",
+     "allowed_mentions=discord.AllowedMentions(users=[discord.Object(report.requested_by)]),",
+     "allowed_mentions=discord.AllowedMentions.none(),"),
+    ("the report may notify anyone it names", "rsc/dev.py",
+     "allowed_mentions=discord.AllowedMentions(users=[discord.Object(report.requested_by)]),",
+     "allowed_mentions=discord.AllowedMentions(users=True),"),
+    ("an update reply is private", "rsc/dev.py",
+     "            await interaction.followup.send(view=card)\n", "            await interaction.followup.send(view=card, ephemeral=True)\n"),
+    ("/userinfo reads the status from the member the interaction carries", "rsc/utils/utils.py",
+     "        member = guild.get_member(member.id) or member\n", ""),
+    ("LLM payloads reach the console", "rsc/logsetup.py",
+     "    for handler in (_console_handler(formatter), main):\n        handler.addFilter(shared_filter)\n",
+     "    for handler in (_console_handler(formatter), main):\n        main.addFilter(shared_filter)\n"),
 ]
 
 for name, rel, old, _ in MUTATIONS:
     found = (ROOT / rel).read_text().count(old)
     assert found == 1, f"{name}: the text to replace appears {found} times in {rel}"
 
+chosen = [mutation for mutation in MUTATIONS if all(text in mutation[0] for text in sys.argv[1:])]
 survived = 0
-for name, rel, old, new in MUTATIONS:
+for name, rel, old, new in chosen:
     path = ROOT / rel
     original = path.read_text()
     assert original.count(old) == 1, (name, original.count(old))
@@ -139,5 +198,5 @@ for name, rel, old, new in MUTATIONS:
         print(f"    {test}", flush=True)
     if not failed:
         print(run.stdout[-400:], flush=True)
-print(f"{len(MUTATIONS) - survived}/{len(MUTATIONS)} caught")
+print(f"{len(chosen) - survived}/{len(chosen)} caught")
 sys.exit(1 if survived else 0)
