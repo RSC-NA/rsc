@@ -1,6 +1,9 @@
 import asyncio
+import itertools
 import os
+import subprocess
 import sys
+import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -22,6 +25,7 @@ from rscapi import Configuration
 
 from .postgres import database_url, migrated_template, migrated_url, postgres_server, second_store, store  # noqa: F401
 from .memory_store import MemoryStore
+from .update_repos import checkout  # noqa: F401
 from .utils import random_string, generate_discord_id
 
 # Add the project root to the path so we can import the modules
@@ -57,6 +61,35 @@ TRANSPORT_ERRORS = (aiohttp.ClientError, asyncio.TimeoutError)
 @pytest.fixture(scope="session", autouse=True)
 def load_env():
     load_dotenv()
+
+
+def _runs_in_the_project(args, cwd) -> bool:
+    """Whether a subprocess is git or uv acting on the project itself, by its working directory or by `git -C`."""
+    argv = [os.fspath(part) for part in ([args] if isinstance(args, str | bytes | os.PathLike) else args)]
+    if not argv or Path(os.fsdecode(argv[0])).name not in {"git", "uv"}:
+        return False
+    folders = [cwd or Path.cwd(), *(folder for flag, folder in itertools.pairwise(argv) if flag == "-C")]
+    return any(Path(os.fsdecode(folder)).resolve() == project_root.resolve() for folder in folders)
+
+
+@pytest.fixture(autouse=True)
+def keep_the_updater_off_the_project(monkeypatch, tmp_path_factory):
+    """`/dev update` ends in `git reset --hard`. No test may run it, or any git or uv command, on the project itself.
+
+    Updater tests build throwaway repositories under `tmp_path`. This fails the test that forgets to.
+    It also points the bot's state directory at a folder of the test's own, so a bot built with
+    default settings never writes `state/` into the project.
+    """
+    start = subprocess.Popen.__init__
+
+    def guarded(self, args, *rest, **kwargs):
+        if _runs_in_the_project(args, kwargs.get("cwd")):
+            raise AssertionError(f"A test ran {args!r} in the project root. Point it at a throwaway repository under tmp_path.")
+        start(self, args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
+    # Named, not created. Only a test that writes state makes the folder.
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path_factory.getbasetemp() / f"state-{uuid.uuid4().hex}"))
 
 
 def pytest_collection_modifyitems(config, items):

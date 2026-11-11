@@ -15,6 +15,7 @@ The bot reads these once at startup, from the environment or from a git-ignored 
 | `OWNER_IDS` | Yes | | Discord user IDs of the bot owners, separated by commas or spaces. Only these users pass the bot owner checks. Members of the application's team are not owners unless listed |
 | `LOG_DIR` | No | `logs` | Folder for the log files, created if missing. See [Operations: logs](operations.md#logs) |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
+| `STATE_DIRECTORY` | No | `state` | Folder for the bot's small state files, created if missing. See [State directory](#state-directory) |
 | `WEB_HOST` | No | `localhost` | Address the webhook listener binds |
 | `WEB_PORT` | No | `8008` | Port the webhook listener binds |
 | `SENTRY_DSN` | No | | Turns on error reporting. See [External services: Sentry](external-services.md#sentry) |
@@ -24,6 +25,21 @@ The bot reads these once at startup, from the environment or from a git-ignored 
 A missing or invalid value stops startup with one line that names the variable, and exit code 2. An empty value counts as missing. The token and the database URL are never written to a log.
 
 A token that Discord rejects stops the bot the same way, with one line that says `DISCORD_TOKEN` was rejected and exit code 2. So does a privileged intent that is not switched on. The line names the Presence, Server Members and Message Content intents, which are turned on for the application in the Discord developer portal. A restart fixes none of these, so a service manager should not retry exit code 2.
+
+### State directory
+
+`STATE_DIRECTORY` names the folder where the bot keeps two small files between restarts.
+
+| File | What |
+|---|---|
+| `pending_update.json` | The update that `/dev update` is applying or that the bot is restarting into. It is deleted once the report is posted. See [Operations: updating](operations.md#updating-with-dev-update) |
+| `synced_commands.sha256` | A hash of the command list last sent to Discord, written by every successful sync. The update report compares it with the loaded commands |
+
+Both are written to a temporary file and then renamed, so a crash never leaves half a file. Both are readable only by the user the bot runs as, and so is the folder when the bot creates it.
+
+A systemd unit with `StateDirectory=` creates the folder and sets `STATE_DIRECTORY` itself, so production needs no line for it. When systemd lists several folders, the bot uses the first. Without the variable the folder is `state/` in the folder the bot starts in, which git ignores.
+
+This one variable is read before the rest of the settings, by code that uses only the standard library ([rsc/bootguard.py](../rsc/bootguard.py)). In `.env` write it as a plain `STATE_DIRECTORY=/path` line.
 
 ## 1. Connect the server to the RSC API
 

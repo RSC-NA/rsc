@@ -1,6 +1,9 @@
 .env
 # The bot's log files (LOG_DIR defaults to logs)
 logs/
+# The bot's state files (STATE_DIRECTORY defaults to state). /dev update refuses a checkout with untracked files.
+# Anchored to the root, because rsc/db/state/ is code.
+/state/
 .pytest_cache/
 htmlcov/
 .mypy_cache/

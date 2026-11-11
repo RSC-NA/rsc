@@ -10,6 +10,8 @@ from typing import Annotated, Literal, Self
 from pydantic import Field, SecretStr, ValidationError, field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from rsc import bootguard
+
 LogLevelName = Literal["CRITICAL", "ERROR", "WARNING", "INFO", "DEBUG"]
 
 
@@ -28,6 +30,9 @@ class BotSettings(BaseSettings):
     owner_ids: Annotated[frozenset[int], NoDecode]
 
     log_dir: Path = Path("logs")
+    # Small files the bot keeps between restarts: the update in progress and the last command sync.
+    # systemd sets STATE_DIRECTORY for a unit with `StateDirectory=`.
+    state_directory: Path = bootguard.DEFAULT_STATE_DIRECTORY
     log_level: LogLevelName = "INFO"
     web_host: str = "localhost"
     web_port: int = Field(default=8008, ge=0, le=65535)
@@ -59,8 +64,11 @@ class BotSettings(BaseSettings):
     @classmethod
     def load(cls, env_file: str | None = ".env") -> Self:
         """Read the environment and `env_file`. Raises `SettingsError` naming each variable that is missing or invalid."""
+        # The update guard reads this one value before pydantic is imported. Taking it from the same
+        # function means the guard and the bot cannot disagree about where the state files are.
+        state_directory = bootguard.state_directory(env_file=Path(env_file) if env_file else None)
         try:
-            return cls(_env_file=env_file)
+            return cls(_env_file=env_file, state_directory=state_directory)
         except ValidationError as exc:
             raise SettingsError(_describe(exc)) from None
 
