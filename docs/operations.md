@@ -14,11 +14,13 @@ logs/
     llm-debug.log.1 … .5   older parts. Each part is up to 10 MB
 ```
 
+When stdout is a terminal, [rich](https://rich.readthedocs.io/) draws the console lines. The time, a coloured level and the message sit in columns, the message starts with the logger name, and a traceback is boxed and leaves out local variables. When stdout is a pipe, a file or the journal of a service, the console lines are the same plain text as the lines in `rsc.log`. The files are always plain.
+
 `rsc.log` keeps up to 55 MB, several times what the Red deployment kept (1 MB in each of 9 parts, about a month). Both files are created readable only by the user the bot runs as, because they hold member messages. A restart does not start a new file.
 
 Every line from the bot comes from a logger named `rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep rsc.transactions` narrows things quickly. Under Red these loggers were named `red.rsc.<module>`, so saved searches need the prefix dropped.
 
-`LOG_LEVEL` sets the level at startup (default `INFO`). Change it at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors.
+`LOG_LEVEL` sets the level at startup (default `INFO`). `python -m rsc --debug` starts the bot at DEBUG whatever `LOG_LEVEL` says, and can be combined with `--sync`. Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors.
 
 The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, whatever the level elsewhere. That file has each full OpenAI request, including the member's question, tool call arguments and tool results. It is the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `rsc.llm.usage`). Those DEBUG records never reach stdout, `rsc.log` or Sentry, so the file is the one place that holds them. Treat it as sensitive and keep it on the host.
 
@@ -37,7 +39,7 @@ The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, wha
 
 ### Slash commands are missing or out of date
 
-The commands weren't synced after a change. Run `/dev sync` (bot owner only), which replies with the commands Discord now lists. If `/dev` itself is missing, start the bot once with `python -m rsc --sync`. A command that still doesn't appear may be one the bot keeps out of Discord on purpose, listed in `UNPUBLISHED_COMMANDS` in [rsc/tree.py](../rsc/tree.py). Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
+The commands weren't synced after a change. Run `/dev sync` (bot owner only). It replies with a card that says how many commands Discord now lists and names the ones added and removed. Discord takes one sync a minute, so a sync sent sooner shows a "Waiting for Discord" card that counts down and then becomes the result. If `/dev` itself is missing, start the bot once with `python -m rsc --sync`. A command that still doesn't appear may be one the bot keeps out of Discord on purpose, listed in `UNPUBLISHED_COMMANDS` in [rsc/tree.py](../rsc/tree.py). Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
 
 A member who runs a command Discord still lists but the bot no longer has is told "Command not found." Sync to clear it.
 
@@ -88,7 +90,7 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 ### Update the bot
 
 1. Merge the change to the branch the host follows, and wait for CI.
-2. Run `/dev update` in a staff channel. The replies and the report are posted there, visible to the channel.
+2. Run `/dev update` in a staff channel. The replies and the report are posted there as cards titled "Bot update", visible to the channel. A green stripe is good news, a blurple one means the update is in progress, and a red one means nothing was changed or the update was undone.
 3. Read the first reply. It lists the commits, links the comparison on GitHub, and says whether dependencies or the database schema change.
 4. Wait for the second reply. `Every step passed. Restarting on <commit> now.` means the bot is about to stop. The service manager starts it again.
 5. Wait for the report in the same channel. It mentions you, names the range, and says how long the restart took.
@@ -120,6 +122,7 @@ Each step has a time limit. `uv sync --locked` gets 10 minutes and the others 5 
 | `Not updated. The checkout has changes that are not committed` | A tracked file was edited on the host, or an untracked file is in the checkout | Commit, remove or git-ignore the listed files on the host |
 | `Not updated. The checkout is on a detached HEAD` | A commit is checked out, not a branch | `git checkout <branch>` on the host |
 | `Not updated. History diverged.` | The checkout has a commit that `origin` does not, or the branch was force-pushed | Fix the checkout on the host |
+| ``Not updated. `origin/<branch>` at `<commit>` changes `.python-version` `` | A new commit changes the Python version, and `uv sync` would rebuild the virtual environment the bot is running from | Update on the host. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot |
 | ``Not updated. `git fetch` failed`` | The host cannot reach `origin` | Read the output in the reply |
 | ``Not updated. `uv` is not on the bot's `PATH` `` | The service's `PATH` lacks `git` or `uv` | Add the folder to `PATH` in the service unit |
 
@@ -155,7 +158,7 @@ A rollback returns the code to the old commit and leaves the database migrated. 
 
 On a development machine with no service manager, a successful `/dev update` stops the bot and nothing starts it again. Start it by hand. The report is posted when it connects.
 
-Do one kind of update by hand. A change to `.python-version` makes `uv sync` rebuild the virtual environment under the running bot. Stop the bot, pull, run `uv sync --locked`, and start it.
+Do one kind of update by hand. `/dev update` refuses commits that change `.python-version`, because `uv sync` would rebuild the virtual environment the bot is running from. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot.
 
 ## Routine tasks
 

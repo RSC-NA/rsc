@@ -14,7 +14,7 @@ The bot reads these once at startup, from the environment or from a git-ignored 
 | `DATABASE_URL` | Yes | | PostgreSQL URL, such as `postgresql://rsc:<password>@127.0.0.1:5432/rsc` |
 | `OWNER_IDS` | Yes | | Discord user IDs of the bot owners, separated by commas or spaces. Only these users pass the bot owner checks. Members of the application's team are not owners unless listed |
 | `LOG_DIR` | No | `logs` | Folder for the log files, created if missing. See [Operations: logs](operations.md#logs) |
-| `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
+| `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. A start with `python -m rsc --debug` uses `DEBUG` whatever this says. See [Operations: logs](operations.md#logs) |
 | `STATE_DIRECTORY` | No | `state` | Folder for the bot's small state files, created if missing. See [State directory](#state-directory) |
 | `WEB_HOST` | No | `localhost` | Address the webhook listener binds |
 | `WEB_PORT` | No | `8008` | Port the webhook listener binds |

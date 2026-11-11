@@ -39,7 +39,7 @@ The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/de
 
 ### Slash command sync
 
-The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, in the background so the bot connects without waiting for Discord, and `/dev sync` (bot owner only) does it from Discord and replies with the list. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
+The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, in the background so the bot connects without waiting for Discord, and `/dev sync` (bot owner only) does it from Discord and replies with the commands added and removed. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
 
 A sync replaces Discord's whole command list. So `RSCBot.sync_commands()` refuses to run while any command in `SYNCED_COMMANDS` is not loaded, which is the case when the cog failed to load. Without that, a sync from a half-started bot would delete every command but `/dev` for every member.
 
@@ -212,7 +212,7 @@ Buttons that must keep working after a restart (Intent to Play DMs, activity che
 
 Loggers are named `rsc.<module>` and wrapped in `GuildLogAdapter` ([rsc/logs.py](../rsc/logs.py)), which prefixes `[Guild Name]` and `[Match id]` when you pass `guild=` or `match=`.
 
-Only the entry point configures logging, through `configure_logging()` in [rsc/logsetup.py](../rsc/logsetup.py). Nothing calls `logging.basicConfig()` at import. Records go to stdout and to a rotating `rsc.log` in `LOG_DIR`. The root logger sits at `LOG_LEVEL`, the `discord` logger at INFO, and `/rsc loglevel` changes `rsc` and `ballchasing` at runtime.
+Only the entry point configures logging, through `configure_logging()` in [rsc/logsetup.py](../rsc/logsetup.py). Nothing calls `logging.basicConfig()` at import. Records go to stdout and to a rotating `rsc.log` in `LOG_DIR`. The stdout handler is rich's when stdout is a terminal and a plain one otherwise. The root logger sits at `LOG_LEVEL`, or at DEBUG with `--debug`, the `discord` logger at INFO, and `/rsc loglevel` changes `rsc` and `ballchasing` at runtime.
 
 The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBUG and also write to a second rotating file, `llm-debug.log`. Their DEBUG records hold whole questions and API request payloads, so a filter keeps them out of stdout, `rsc.log` and `/logs traceback`, and Sentry ignores everything below INFO. Their INFO and higher records reach the shared outputs like any other logger's. Both files are created readable by the bot's user only. See [Operations](operations.md#logs).
 
@@ -220,7 +220,7 @@ The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBU
 
 | Path | Contents |
 |---|---|
-| [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`. Runs the update guard before it imports the bot |
+| [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`, `--debug`. Runs the update guard before it imports the bot |
 | [rsc/launch.py](../rsc/launch.py) | Reads the settings, runs the bot until it stops, handles the signals, and holds the preflight behind `--check` |
 | [rsc/bootguard.py](../rsc/bootguard.py) | The state directory, the pending-update record, the update guard and the subprocess runner. It imports only the standard library |
 | [rsc/update.py](../rsc/update.py) | `Updater` behind `/dev update`, and the reply and report texts |

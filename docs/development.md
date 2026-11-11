@@ -56,15 +56,51 @@ The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program start
 
    `--sync` is for the first start of a bot account. Leave it off on every later start. The bot never registers commands on a normal start. After you change a command's name, options, choices or description, run `/dev sync` in Discord (bot owner only).
 
-   Do not restart with `--sync` again and again. Discord slows down repeated syncs. In a live test the second and third `--sync` starts within two minutes waited 46 s and 32 s for Discord to answer, where the first took under a second. The sync runs in the background, so the bot connects and answers commands meanwhile. The log says `Syncing the commands with Discord in the background.` when it starts, warns after 10 s if Discord has not answered, and says `Synced 62 commands with Discord` when it ends.
+   Do not restart with `--sync` again and again. Discord slows down repeated syncs. In a live test the second and third `--sync` starts within two minutes waited 46 s and 32 s for Discord to answer, where the first took under a second. The sync runs in the background, so the bot connects and answers commands meanwhile. The log says `Syncing the commands with Discord in the background.` when it starts, warns after 10 s if Discord has not answered, and says `Synced 62 commands with Discord`, with the names it added and removed, when it ends. For the same reason `/dev sync` inside a minute of another sync shows a "Waiting for Discord" card until Discord takes it.
 
 5. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which is whoever `OWNER_IDS` names.
 
-To debug in VS Code, launch the module `rsc` with the repo root as the working folder. Only one process may use a bot token at a time, so stop one copy before you start another. Two copies answer every command twice.
+Add `--debug` to log at DEBUG whatever `LOG_LEVEL` says. It can be combined with `--sync`. In a terminal the console log is drawn by rich, with coloured levels and boxed tracebacks. Piped to a file or another program, it is plain text. [Operations: logs](operations.md#logs) has the details.
+
+Only one process may use a bot token at a time, so stop one copy before you start another. Two copies answer every command twice.
 
 After editing code, restart the bot. Ctrl+C or SIGTERM closes it cleanly. The cog's `cog_unload()` stops the task loops, the DM queue and the web listener, and then the database pool closes. See [Architecture: lifecycle](architecture.md#lifecycle).
 
 `uv run python -m rsc --check` loads every command without logging in to Discord or connecting to the database, and exits non-zero with the reason if something is wrong. CI runs it against an environment that has only the runtime dependencies. Run it after changing imports, dependencies or the command lists.
+
+### Debug in VS Code
+
+`.vscode/` is git-ignored, so the launch configuration is not in the repository. Create `.vscode/launch.json` with this content:
+
+```json
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "RSC bot",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "rsc",
+      "args": ["--debug"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "RSC bot: sync commands, then run",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/bin/python",
+      "module": "rsc",
+      "args": ["--debug", "--sync"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ]
+}
+```
+
+Both entries need the Python Debugger extension, which provides the `debugpy` type. They run the bot from the checkout's own `.venv`, at DEBUG, in the integrated terminal, so the console log keeps its rich layout. Press F5 to start "RSC bot". Use the second entry only for the first start of a bot account, as with `--sync` on the command line.
 
 ### Adding a migration
 

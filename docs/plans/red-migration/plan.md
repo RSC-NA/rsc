@@ -93,7 +93,7 @@ What Phase 3b settled:
 
 1. Add owner-only `/dev update` outside the `rsc` cog. It runs `git fetch`, `git pull --ff-only`, `uv sync --locked`, an import check in a subprocess, and `alembic upgrade head`. If a step fails, it resets to the old commit and posts the error. The running bot keeps serving.
 2. On success it writes a pending-update file and closes the bot, and systemd restarts it. The first `on_ready` posts the commit range, a compare link, and whether dependencies, migrations or the command tree changed.
-3. A boot counter in the pending-update file rolls back to the previous commit after 3 failed starts.
+3. A boot counter in the pending-update file gives an updated build two start attempts, and rolls back to the previous commit on the third start.
 4. Migrations follow an expand-only rule, so the previous commit still runs against the new schema.
 
 Check: on the dev box, `/dev update` from an older commit to a newer one restarts the bot and posts the report. A deliberately broken commit rolls back.
@@ -112,10 +112,10 @@ Phase 4 did all four steps. The check passes with no Discord connection. `tools/
 - There is no `/dev rollback`. A bad build that starts is fixed by a revert on GitHub and another `/dev update`.
 - The expand-only lint in `tests/test_migrations.py` now also refuses new constraints on existing tables, `SET NOT NULL`, dropped defaults, and dropped types and sequences. It reads the schema operations of a revision. It cannot judge a data change, such as an `UPDATE` that rewrites rows the old code reads, so that stays a review question.
 - `tools/mutate_dev_update.py` breaks the update path one behaviour at a time and checks that a test fails each time.
+- `/dev update` refuses commits that change `.python-version`, with the outcome `PythonVersionChanged`. `uv sync` would rebuild the virtual environment under the running bot, and an interrupted rebuild can remove the interpreter the guard runs on. The reply tells the operator to stop the bot, run `git pull` and `uv sync --locked`, and start the bot.
 
 Left open by Phase 4:
 
-- An update that changes `.python-version` makes `uv sync` rebuild the virtual environment under the running bot. If that rebuild is interrupted, the interpreter the guard runs on may be gone, and then nothing in the bot can repair it. The docs tell the operator to do this one update by hand. The command does not refuse it.
 - Two failed starts in a row roll an update back whatever the cause, so a Discord outage at the moment of the restart can roll back a good build. The rollback is safe, and the operator runs `/dev update` again.
 - A pending-update file that cannot be parsed is ignored at start and deleted once the bot is ready. An update whose record is lost that way is not rolled back if it fails to start.
 
