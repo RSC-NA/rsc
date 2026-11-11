@@ -38,6 +38,10 @@ def bot_intents() -> discord.Intents:
 
 class RSCBot(commands.AutoShardedBot):
     def __init__(self, settings: BotSettings, *, log_files: LogFiles | None = None, sync_on_start: bool = False) -> None:
+        # The bot has no voice features. discord.py reads these two switches in Client.__init__ and
+        # otherwise warns on every start that PyNaCl and davey are missing.
+        discord.VoiceClient.warn_nacl = False
+        discord.VoiceClient.warn_dave = False
         super().__init__(
             # Never consulted, because on_message() below does not parse commands. It is a required argument.
             command_prefix=commands.when_mentioned,

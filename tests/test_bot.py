@@ -90,6 +90,17 @@ class TestConstruction:
         assert bot.intents.voice_states
         assert bot.intents.guilds
 
+    async def test_building_the_bot_logs_no_voice_warning(self, monkeypatch, caplog):
+        """discord.py warns once per process that PyNaCl and davey are missing. The bot has no voice features."""
+        monkeypatch.setattr(discord.VoiceClient, "warn_nacl", True)
+        monkeypatch.setattr(discord.VoiceClient, "warn_dave", True)
+
+        with caplog.at_level(logging.WARNING):
+            async with RSCBot(_settings()):
+                pass
+
+        assert [record.getMessage() for record in caplog.records if "voice" in record.getMessage()] == []
+
     async def test_only_the_configured_ids_are_owners(self, bot, monkeypatch):
         """discord.py would ask Discord who owns the application and accept every team member."""
         application_info = AsyncMock(side_effect=AssertionError("asked Discord for the application owner"))
