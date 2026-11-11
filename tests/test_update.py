@@ -20,6 +20,7 @@ from rsc.update import (
     DirtyCheckout,
     Diverged,
     MissingTools,
+    PythonVersionChanged,
     Restarting,
     Step,
     StepFailed,
@@ -112,7 +113,6 @@ class TestPlan:
         [
             ("uv.lock", True, False),
             ("pyproject.toml", True, False),
-            (".python-version", True, False),
             ("rsc/db/migrations/versions/0002_more.py", False, True),
             ("rsc/db/migrations/env.py", False, False),
             ("docs/uv.lock", False, False),
@@ -124,6 +124,25 @@ class TestPlan:
         plan = await _planned(_updater(checkout))
 
         assert (plan.dependencies_changed, plan.schema_changed) == (dependencies, schema)
+
+    async def test_a_change_of_python_version_is_refused_because_uv_would_rebuild_the_running_environment(self, checkout: Checkout):
+        old = checkout.head()
+        checkout.push({"rsc/feature.py": "x = 1\n"}, "Add a feature")
+        checkout.push({".python-version": "3.12.1\n"}, "Move to Python 3.12")
+        new = checkout.push({"rsc/feature.py": "x = 2\n"}, "Fix the feature")
+
+        plan = await _updater(checkout).plan()
+
+        assert plan == PythonVersionChanged("master", new)
+        assert describe(plan) == (
+            f"Not updated. `origin/master` at `{new[:7]}` changes `.python-version`, and `uv sync` would rebuild the "
+            "virtual environment the bot is running from. Update on the host instead. Stop the bot, run `git pull` and "
+            "`uv sync --locked`, then start the bot."
+        )
+        assert checkout.head() == old
+        assert checkout.status() == ""
+        assert checkout.calls() == []
+        assert checkout.recorded() is None
 
     async def test_merge_commits_are_left_out_of_the_list(self, checkout: Checkout):
         git(checkout.upstream, "checkout", "-b", "side")

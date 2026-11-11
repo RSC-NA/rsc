@@ -152,6 +152,24 @@ class TestDevUpdate:
         assert not bot.is_closed()
         assert checkout.calls() == []
 
+    async def test_a_change_of_python_version_is_refused_before_anything_runs(self, bot, checkout: Checkout, monkeypatch):
+        old = checkout.head()
+        new = checkout.push({".python-version": "3.12.1\n", "uv.lock": "lock two\n"}, "Move to Python 3.12")
+        wire = connect_wire(bot, monkeypatch)
+
+        await deliver_interaction(bot, _update())
+
+        (reply,) = _replies(wire)
+        assert reply == (
+            f"Not updated. `origin/master` at `{new[:7]}` changes `.python-version`, and `uv sync` would rebuild the "
+            "virtual environment the bot is running from. Update on the host instead. Stop the bot, run `git pull` and "
+            "`uv sync --locked`, then start the bot."
+        )
+        assert checkout.head() == old
+        assert checkout.calls() == []
+        assert checkout.recorded() is None
+        assert not bot.is_closed()
+
     async def test_a_failed_step_is_reported_with_its_output_and_the_bot_keeps_running(self, bot, checkout: Checkout, monkeypatch):
         old = checkout.head()
         checkout.push({"rsc/feature.py": "x = (\n"})

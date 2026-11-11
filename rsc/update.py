@@ -29,7 +29,9 @@ from rsc.config import BotSettings
 
 log = logging.getLogger("rsc.update")
 
-DEPENDENCY_FILES = frozenset({"uv.lock", "pyproject.toml", ".python-version"})
+DEPENDENCY_FILES = frozenset({"uv.lock", "pyproject.toml"})
+# A change to this file makes `uv sync` build a new virtual environment in place of the one the bot runs from.
+PYTHON_VERSION_FILE = ".python-version"
 MIGRATIONS_FOLDER = "rsc/db/migrations/versions/"
 
 REDACTED = "[redacted]"
@@ -110,6 +112,13 @@ class Diverged:
 
 
 @dataclass(frozen=True)
+class PythonVersionChanged:
+    branch: str
+    # The commit on origin that the update would have moved to.
+    new: str
+
+
+@dataclass(frozen=True)
 class StepFailed:
     step: Step
     # The end of the program's output, with secrets removed.
@@ -125,7 +134,7 @@ class Restarting:
     change: Change
 
 
-Refusal = MissingTools | DetachedHead | DirtyCheckout | AlreadyCurrent | Diverged | StepFailed
+Refusal = MissingTools | DetachedHead | DirtyCheckout | AlreadyCurrent | Diverged | PythonVersionChanged | StepFailed
 Outcome = Change | Refusal | Restarting
 
 
@@ -223,6 +232,8 @@ class Updater:
 
         subjects = await self._git(tools, Step.COMPARE, "log", "--oneline", "--no-merges", f"{old}..{new}")
         changed = set((await self._git(tools, Step.COMPARE, "diff", "--name-only", old, new)).splitlines())
+        if PYTHON_VERSION_FILE in changed:
+            return PythonVersionChanged(branch, new)
         # The URL as the operator wrote it. `git remote get-url` would apply any `insteadOf` rewrite first.
         remote = await self._run(Step.COMPARE, [tools.git, "config", "--get", "remote.origin.url"])
         return Change(
@@ -350,6 +361,12 @@ def describe(outcome: Outcome) -> str:
             return (
                 f"Not updated. History diverged. `{branch}` is at `{_short(local)}`, which `origin/{branch}` at `{_short(remote)}` "
                 "does not contain, so it cannot be fast-forwarded. Fix the checkout on the host."
+            )
+        case PythonVersionChanged(branch, new):
+            return (
+                f"Not updated. `origin/{branch}` at `{_short(new)}` changes `.python-version`, and `uv sync` would rebuild the "
+                "virtual environment the bot is running from. Update on the host instead. Stop the bot, run `git pull` and "
+                "`uv sync --locked`, then start the bot."
             )
         case Change(branch=branch, old=old, new=new, subjects=subjects):
             hidden = len(subjects) - SHOWN_COMMITS
