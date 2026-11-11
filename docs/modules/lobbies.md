@@ -43,6 +43,7 @@ None of its own. The runner reads and writes each system's saved lobby cards thr
 | `GET /combines_open?guild_id=<id>` | combines `LobbyRunner.list_open` |
 | `GET /devleague_open?guild_id=<id>` | Dev League `LobbyRunner.list_open` |
 | `POST /league_player_update` | `league_player_update_handler` in [leagues](./leagues.md) (returns 501) |
+| `GET /healthz` | `healthz` in [rsc/health.py](../../rsc/health.py). See [Architecture: web server](../architecture.md#web-server) |
 
 The server starts once in `setup()` (re-running on reconnect is a no-op) and is cleaned up in `cog_unload()`. If the port cannot be bound the bot logs "Unable to bind web app to localhost:8008" and carries on without webhooks.
 

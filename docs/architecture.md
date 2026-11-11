@@ -182,7 +182,11 @@ Other timers: PermFA polls arm one-shot close timers from the database at startu
 | `POST /combines_event` | Combines lobby runner: game finished, tear down |
 | `POST /devleague_match` | Dev League lobby runner: create |
 | `POST /devleague_event` | Dev League lobby runner: tear down |
+| `GET /combines_open`, `GET /devleague_open` | The lobby runner's open lobbies for `?guild_id=<id>` |
 | `POST /league_player_update` | Placeholder, always `501`. League player changes arrive through the events poller instead |
+| `GET /healthz` | [rsc/health.py](../rsc/health.py). `200` when the gateway is ready and the database answers `SELECT 1` within 2 seconds, `503` otherwise |
+
+`/healthz` answers with `{"status": "ok", "failed": []}` or, for example, `{"status": "unavailable", "failed": ["gateway", "database"]}`. The body names the failed checks and nothing else. It holds no guild names, IDs or counts, because any local process can ask. The database check borrows a pooled connection for the one query. If every pooled connection stays busy for 2 seconds, the check reports the database as failed.
 
 If the port is taken, the bot logs `Unable to bind web app to <host>:<port>` and carries on without the webhooks. See [lobbies](modules/lobbies.md), [combines](modules/combines.md) and [devleague](modules/devleague.md).
 

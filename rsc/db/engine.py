@@ -4,6 +4,7 @@ from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
+from sqlalchemy import text
 from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
@@ -61,6 +62,11 @@ class Database:
         """
         async with self._engine.begin() as conn:
             yield conn
+
+    async def ping(self) -> None:
+        """Raise unless the database answers a trivial query. The connection is back in the pool when this returns."""
+        async with self._engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
 
     async def close(self) -> None:
         await self._engine.dispose()

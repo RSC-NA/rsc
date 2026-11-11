@@ -426,6 +426,23 @@ class TestStartWebapp:
         assert (combines_match.status, devleague_match.status) == (200, 503)
         assert (combines_event.status, devleague_event.status) == (400, 400)
 
+    @pytest.mark.parametrize(("ready", "status", "failed"), [(True, 200, []), (False, 503, ["gateway"])])
+    async def test_healthz_reports_the_bots_own_gateway_and_database(self, ready, status, failed):
+        bot = MagicMock()
+        bot.is_ready.return_value = ready
+        bot.store.ping = AsyncMock()
+        cog = _create_cog(bot=bot, _web_runner=None, _web_site=None, _combines_runner=AsyncMock(), _devleague_runner=AsyncMock())
+
+        with patch("rsc.core.web.TCPSite", return_value=AsyncMock()):
+            await cog.start_webapp()
+        async with TestClient(TestServer(cog._web_app)) as client:
+            response = await client.get("/healthz")
+            body = await response.json()
+        await cog._web_runner.cleanup()
+
+        assert (response.status, body["failed"]) == (status, failed)
+        bot.store.ping.assert_awaited_once()
+
 
 class TestApplicationEmojis:
     """The LIVE dot is cosmetic, so resolving it must never fail setup."""

@@ -73,6 +73,10 @@ class Store:
             await self._db.close()
             raise
 
+    async def ping(self) -> None:
+        """Raise unless the database answers. `/healthz` calls this."""
+        await self._db.ping()
+
     def lobby_book(self, kind: LobbyKind, card_type: type[C]) -> LobbyBook[C]:
         return LobbyBook(self._db, kind, card_type)
 
