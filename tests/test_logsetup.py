@@ -154,8 +154,10 @@ def _console_output(tmp_path, *, terminal: bool) -> str:
         return subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True, check=True).stdout
     reader, writer = pty.openpty()
     try:
-        subprocess.run(argv, cwd=tmp_path, env=env, stdout=writer, stderr=subprocess.PIPE, check=True)
-        os.close(writer)
+        try:
+            subprocess.run(argv, cwd=tmp_path, env=env, stdout=writer, stderr=subprocess.PIPE, check=True)
+        finally:
+            os.close(writer)
         printed = b""
         # Reading a pseudo-terminal whose other end is closed ends in EIO on Linux, not in an empty read.
         try:
