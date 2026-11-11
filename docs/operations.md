@@ -4,7 +4,7 @@ Running the bot day to day: where to look when something breaks, and how to fix 
 
 ## Logs
 
-The bot writes every record to stdout and to rotating files in `LOG_DIR` (default `logs/` in the folder the bot starts in):
+The bot writes every record to stdout and to rotating files in `LOG_DIR`. The default is `logs/` in the folder the bot starts in. Under the production unit the folder is `/var/log/rsc-bot`, and stdout goes to the journal (`journalctl -u rsc-bot.service`). The folder holds these files:
 
 ```
 logs/
@@ -38,13 +38,13 @@ The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, wha
 
 ## Common problems
 
-### The bot stops with `The database schema is at ... and this code needs ...`
+### The bot stops and says to run `alembic upgrade head`
 
-The code has a migration that the database does not. This happens after a `git pull` by hand with no `alembic upgrade head`, or when `DATABASE_URL` points at a new, empty database. The bot checks at every start, prints that one line, and exits with code 2, so the service does not restart it. Run the migration from the checkout, then start the bot.
+The line begins `Cannot start the bot. The database schema is at`. The code has a migration that the database does not. This happens after a `git pull` by hand with no `alembic upgrade head`, or when `DATABASE_URL` points at a new, empty database. The bot checks at every start, prints that one line, and exits with code 2, so the service does not restart it. Run the migration from the checkout, then start the bot.
 
 ```sh
 cd ~/repos/rsc
-DATABASE_URL=postgresql://rsc:<password>@127.0.0.1:5432/rsc .venv/bin/alembic upgrade head
+env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
 sudo systemctl start rsc-bot.service
 ```
 
@@ -166,6 +166,8 @@ A rollback returns the code to the old commit and leaves the database migrated. 
 
 ### What the host must provide
 
+The unit in [deploy/rsc-bot.service](../deploy/rsc-bot.service) provides all of these. [Deployment](deployment.md#the-systemd-unit) says which setting does what.
+
 - `git` and `uv` on the `PATH` of the bot's process.
 - The bot started with `python -m rsc` from the checkout's own `.venv`, which is what `uv sync` maintains.
 - A service manager that restarts the bot whenever it exits, with a few seconds between starts. Exit code 0 is the normal end of an update. Exit code 2 should not be retried.
@@ -180,8 +182,10 @@ Do one kind of update by hand. `/dev update` refuses commits that change `.pytho
 
 | Task | How |
 |---|---|
-| Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). Production on Red still follows [Deployment: updating](deployment.md#updating) until the cutover |
-| Back up | [scripts/bot_backup.sh](../scripts/bot_backup.sh), see [Deployment: backups](deployment.md#backups) |
+| Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). The steps for an update by hand are in [Deployment](deployment.md#update) |
+| Start, stop or restart the bot | `sudo systemctl start rsc-bot.service`, and the same with `stop` or `restart`. See [Deployment](deployment.md#start-stop-and-read-the-logs) |
+| Back up and restore | [scripts/db_backup.sh](../scripts/db_backup.sh) runs from cron. See [Deployment](deployment.md#back-up-and-restore) |
+| Check before a match night | The table in [Deployment](deployment.md#check-before-a-match-night) |
 | Update the rulebook the assistant uses | [llm: rulebooks](modules/llm.md) |
 | Add a new RSC server | Invite the bot, then configure it as in [Configuration](configuration.md) |
 | Start of season | See the [staff guide](staff-guide.md#season-calendar) |
@@ -189,4 +193,4 @@ Do one kind of update by hand. `/dev update` refuses commits that change `.pytho
 
 ## Getting the bot's attention in an emergency
 
-- Stop the service. SIGTERM closes the bot cleanly. The task loops, the webhook listener and the DM queue stop, and then the database pool closes. There is no command that unloads the features and leaves the bot online.
+- Stop the service with `sudo systemctl stop rsc-bot.service`. SIGTERM closes the bot cleanly. The task loops, the webhook listener and the DM queue stop, and then the database pool closes. There is no command that unloads the features and leaves the bot online.

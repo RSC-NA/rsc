@@ -1,8 +1,9 @@
 # The RSC Discord bot as a systemd system unit. docs/deployment.md explains each setting.
 #
 # Install:
-#   1. Edit the two lines marked EDIT below.
-#   2. sudo cp deploy/rsc-bot.service /etc/systemd/system/rsc-bot.service
+#   1. sudo cp deploy/rsc-bot.service /etc/systemd/system/rsc-bot.service
+#   2. Edit the two lines marked EDIT in the copy. Leave this file as it is, because /dev update
+#      refuses a checkout that has uncommitted changes.
 #   3. sudo systemctl daemon-reload && sudo systemctl enable --now rsc-bot.service
 #
 # The bot token, the database URL and the owner IDs are not in this file. The bot reads them from

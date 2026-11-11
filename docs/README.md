@@ -21,7 +21,7 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 
 **Running the bot**
 
-- [Deployment](deployment.md): installing on the VPS, updating, the webhook server, secrets, backups, and the planned Docker move.
+- [Deployment](deployment.md): installing on the VPS, the systemd unit, updating, backups and restore, the bot in a container, the network, secrets, and what to check before a match night.
 - [Operations](operations.md): logs, health checks, and fixes for common problems.
 - [External services](external-services.md): the RSC API, the Dev League site, ballchasing.com and OpenAI.
 - [Scripts](scripts.md): the one-off utilities in `scripts/`.
@@ -39,6 +39,6 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 
 ## Conventions in these docs
 
-- Commands are written as Discord shows them, for example `/transactions sign`. The bot has no text-prefix commands. [Deployment](deployment.md) still shows `[p]` commands, which belong to the Red-DiscordBot setup production runs until the cutover.
+- Commands are written as Discord shows them, for example `/transactions sign`. The bot has no text-prefix commands.
 - "Manage Server" and similar refer to Discord permissions. "Bot owner" means a user listed in the bot's `OWNER_IDS` setting.
 - Code links are relative to the repo. The code is the source of truth; if a page disagrees with it, fix the page.

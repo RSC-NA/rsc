@@ -28,7 +28,7 @@ uv run python -m rsc --sync     # register the slash commands once, and run the 
 
 Start it with `uv run python -m rsc` from then on. [Development](docs/development.md) has the full walk-through and [Configuration](docs/configuration.md) lists every setting.
 
-The production bot still runs on Red-DiscordBot until the cutover described in [docs/plans/red-migration/](docs/plans/red-migration/plan.md), and [Deployment](docs/deployment.md) still describes that setup.
+[Deployment](docs/deployment.md) describes the production setup, with the systemd unit, the PostgreSQL container and the backups. The production bot still runs on Red-DiscordBot until the cutover described in [docs/plans/red-migration/](docs/plans/red-migration/plan.md).
 
 ## Configuration
 

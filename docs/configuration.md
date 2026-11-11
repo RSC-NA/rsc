@@ -13,20 +13,22 @@ The bot reads these once at startup, from the environment or from a git-ignored 
 | `DISCORD_TOKEN` | Yes | | The bot token |
 | `DATABASE_URL` | Yes | | PostgreSQL URL, such as `postgresql://rsc:<password>@127.0.0.1:5432/rsc` |
 | `OWNER_IDS` | Yes | | Discord user IDs of the bot owners, separated by commas or spaces. Only these users pass the bot owner checks. Members of the application's team are not owners unless listed |
-| `LOG_DIR` | No | `logs` | Folder for the log files, created if missing. See [Operations: logs](operations.md#logs) |
+| `LOG_DIR` | No | `logs` | Folder for the log files, created if missing. The production unit sets it to `/var/log/rsc-bot`. See [Operations: logs](operations.md#logs) |
 | `LOG_LEVEL` | No | `INFO` | `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. A start with `python -m rsc --debug` uses `DEBUG` whatever this says. See [Operations: logs](operations.md#logs) |
 | `STATE_DIRECTORY` | No | `state` | Folder for the bot's small state files, created if missing. See [State directory](#state-directory) |
-| `WEB_HOST` | No | `localhost` | Address the webhook listener binds |
-| `WEB_PORT` | No | `8008` | Port the webhook listener binds |
+| `WEB_HOST` | No | `localhost` | Address the webhook listener binds. Leave it at `localhost` on a host, because the webhook routes do not authenticate their caller. See [Deployment: network](deployment.md#network) |
+| `WEB_PORT` | No | `8008` | Port the webhook listener binds. For the bot in a container, the value in `.env` sets the port published on the host's loopback, and the listener inside the container stays on 8008 |
 | `SENTRY_DSN` | No | | Turns on error reporting. See [External services: Sentry](external-services.md#sentry) |
 | `SENTRY_ENVIRONMENT` | No | `production` | Environment name on Sentry events |
 | `SENTRY_RELEASE` | No | | Release name on Sentry events |
+
+`.env` holds the bot token, so keep it readable only by the bot's user (`chmod 600 .env`). Docker Compose reads the same file for `POSTGRES_PASSWORD` and `POSTGRES_PORT`, which the bot itself ignores. When the environment and `.env` both set a variable, the environment wins, so a value the systemd unit sets, such as `LOG_DIR`, cannot be changed from `.env`.
 
 A missing or invalid value stops startup with one line that names the variable, and exit code 2. An empty value counts as missing. The token and the database URL are never written to a log.
 
 A token that Discord rejects stops the bot the same way, with one line that says `DISCORD_TOKEN` was rejected and exit code 2. So does a privileged intent that is not switched on. The line names the Presence, Server Members and Message Content intents, which are turned on for the application in the Discord developer portal. A restart fixes none of these, so a service manager should not retry exit code 2.
 
-The bot also exits with code 2 when the database lacks a migration that the code has. The line says to run `alembic upgrade head`. See [Operations](operations.md#the-bot-stops-with-the-database-schema-is-at--and-this-code-needs-).
+The bot also exits with code 2 when the database lacks a migration that the code has. The line says to run `alembic upgrade head`. See [Operations](operations.md#the-bot-stops-and-says-to-run-alembic-upgrade-head).
 
 ### State directory
 
@@ -39,7 +41,7 @@ The bot also exits with code 2 when the database lacks a migration that the code
 
 Both are written to a temporary file and then renamed, so a crash never leaves half a file. Both are readable only by the user the bot runs as, and so is the folder when the bot creates it.
 
-A systemd unit with `StateDirectory=` creates the folder and sets `STATE_DIRECTORY` itself, so production needs no line for it. When systemd lists several folders, the bot uses the first. Without the variable the folder is `state/` in the folder the bot starts in, which git ignores.
+A systemd unit with `StateDirectory=` creates the folder and sets `STATE_DIRECTORY` itself, so production needs no line for it. The production unit's folder is `/var/lib/rsc-bot`. When systemd lists several folders, the bot uses the first. Without the variable the folder is `state/` in the folder the bot starts in, which git ignores.
 
 This one variable is read before the rest of the settings, by code that uses only the standard library ([rsc/bootguard.py](../rsc/bootguard.py)). In `.env` write it as a plain `STATE_DIRECTORY=/path` line.
 

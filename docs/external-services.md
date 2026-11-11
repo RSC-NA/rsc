@@ -24,7 +24,7 @@ Everything the bot talks to besides Discord, what it uses each one for, and wher
 
 Combines and Dev League run on `devleague.rscna.com`, a separate site from the main RSC website.
 
-- **Into the bot:** when a lobby starts or a game finishes, the site posts to the bot's web server: `/combines_match`, `/combines_event`, `/devleague_match`, `/devleague_event` on `localhost:8008`. These routes have no authentication, so the port must not be exposed publicly. See [lobbies](modules/lobbies.md) and [Deployment: network](deployment.md#network-and-the-webhook-server).
+- **Into the bot:** when a lobby starts or a game finishes, the site posts to the bot's web server: `/combines_match`, `/combines_event`, `/devleague_match`, `/devleague_event` on `localhost:8008`. These routes have no authentication, so the port must not be exposed publicly. See [lobbies](modules/lobbies.md) and [Deployment: network](deployment.md#network).
 - **From the bot:** Combines calls `check_in`, `check_out`, `active` and `lobby/<id>` on the URL set with `/combinemanager api`. Dev League calls `/api/status`, `/api/check_in` and `/api/check_out` on the hard-coded `https://devleague.rscna.com`.
 - Sample webhook payloads for testing are in [data/combines/](../data/combines/) and [data/devleague/](../data/devleague/).
 

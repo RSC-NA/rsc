@@ -42,6 +42,8 @@ The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program start
 
    If another PostgreSQL already listens on 5432, add `POSTGRES_PORT=5433` in front of the compose command and use that port in `DATABASE_URL`. Compose also reads both variables from `.env`.
 
+   The compose project is named `rsc-bot` in `compose.yaml`, so the container is `rsc-bot-db-1` and the data is in the volume `rsc-bot_pgdata`, whatever the checkout folder is called. Two checkouts on one machine therefore share one database. A database that was started before the name was fixed is still in a volume named after its folder, such as `rsc_pgdata`. To keep using it, set `COMPOSE_PROJECT_NAME=<that folder's name>` in that checkout's `.env`, which overrides the name in the file.
+
    To start from settings a Red instance stored, import them with [scripts/import_red_settings.py](../scripts/import_red_settings.py), see [Scripts](scripts.md).
 
 2. Copy [.env.example](../.env.example) to `.env` and fill in the three required values: `DISCORD_TOKEN` for your **test** bot, `DATABASE_URL`, and `OWNER_IDS` with your own Discord user ID. [Configuration: process settings](configuration.md#process-settings) lists every variable. The bot stops at startup with one line naming any that is missing.
