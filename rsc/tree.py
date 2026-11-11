@@ -1,5 +1,7 @@
 """The bot's slash command tree. It decides which commands Discord gets and what a failed command replies."""
 
+import hashlib
+import json
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
@@ -97,6 +99,12 @@ def command_list_problems(defined: set[str]) -> list[str]:
     ]
     problems += [f"/{name} is in both SYNCED_COMMANDS and UNPUBLISHED_COMMANDS." for name in sorted(SYNCED_COMMANDS & UNPUBLISHED_COMMANDS)]
     return problems
+
+
+def command_list_hash(tree: app_commands.CommandTree[Any]) -> str:
+    """A hash of what a sync would send Discord: every command with its options, descriptions and permissions."""
+    payload = sorted((command.to_dict(tree) for command in tree.get_commands()), key=lambda command: command["name"])
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _permission_list(permissions: list[str]) -> str:

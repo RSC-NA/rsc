@@ -14,14 +14,29 @@ import pytest
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
+import rsc.launch
 import rsc.tree
-from rsc.__main__ import main, serve
+from rsc.__main__ import main
+from rsc.bootguard import UpdateState
 from rsc.bot import RSCBot
 from rsc.config import BotSettings
+from rsc.launch import Stopped, serve
 from rsc.sentry import init_sentry
 
+from .update_repos import Checkout
+
 REPO = Path(__file__).resolve().parent.parent
-BOT_VARIABLES = ("DISCORD_TOKEN", "DATABASE_URL", "OWNER_IDS", "LOG_DIR", "LOG_LEVEL", "WEB_HOST", "WEB_PORT", "SENTRY_DSN")
+BOT_VARIABLES = (
+    "DISCORD_TOKEN",
+    "DATABASE_URL",
+    "OWNER_IDS",
+    "LOG_DIR",
+    "LOG_LEVEL",
+    "WEB_HOST",
+    "WEB_PORT",
+    "SENTRY_DSN",
+    "STATE_DIRECTORY",
+)
 
 # Each of these starts a Python process that imports the whole bot.
 pytestmark = pytest.mark.timeout(60)
@@ -80,6 +95,19 @@ class TestImportWeight:
 
         assert result.returncode == 0, result.stderr
 
+    def test_the_update_guard_runs_before_anything_outside_the_standard_library_is_imported(self, tmp_path):
+        """A build whose dependencies cannot be imported must still be counted and rolled back."""
+        code = (
+            "import sys, rsc.__main__, rsc.bootguard\n"
+            "print(sorted({name.split('.')[0] for name, module in sys.modules.items()\n"
+            "    if 'site-packages' in (getattr(module, '__file__', None) or '')}))\n"
+        )
+
+        result = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=_clean_env(), capture_output=True, text=True, check=False)
+
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == "[]"
+
 
 class TestStopSignals:
     @pytest.mark.parametrize("signum", [signal.SIGTERM, signal.SIGINT])
@@ -136,8 +164,8 @@ class TestFailedStart:
             raise error
 
         with caplog.at_level(logging.CRITICAL, logger="rsc.main"):
-            code = await serve(RSCBot(settings), connect)
-        return code, [record for record in caplog.records if record.name == "rsc.main"]
+            stopped = await serve(RSCBot(settings), connect)
+        return stopped.code, [record for record in caplog.records if record.name == "rsc.main"]
 
     async def test_a_missing_privileged_intent_is_one_line_naming_the_three_intents_and_is_not_retried(self, caplog):
         code, records = await self._serve(discord.PrivilegedIntentsRequired(None), caplog)
@@ -176,8 +204,206 @@ class TestFailedStart:
         async def connect() -> None:
             return None
 
-        assert await serve(RSCBot(settings), connect) == 0
+        assert (await serve(RSCBot(settings), connect)).code == 0
         assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
+
+
+async def _run_offline_bot(*args: str, cwd: Path, stop_after: str, **env: str) -> tuple[int | None, str]:
+    """Start tests/offline_bot.py, wait for a line containing `stop_after`, send SIGTERM, and return the exit code and the output.
+
+    A process that exits by itself is returned as it ended.
+    """
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(REPO / "tests" / "offline_bot.py"),
+        *args,
+        cwd=cwd,
+        env=_clean_env(**env),
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+    )
+    assert process.stdout is not None
+    output = ""
+    try:
+        while stop_after not in output:
+            line = await asyncio.wait_for(process.stdout.readline(), timeout=30)
+            if not line:
+                break
+            output += line.decode()
+        if process.returncode is None and stop_after in output:
+            process.send_signal(signal.SIGTERM)
+        rest, _ = await asyncio.wait_for(process.communicate(), timeout=20)
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+    return process.returncode, output + rest.decode()
+
+
+class TestUpdateAcrossARestart:
+    """The process that starts after `/dev update`, run for real with no Discord connection."""
+
+    def _env(self, checkout: Checkout) -> dict[str, str]:
+        return {"STATE_DIRECTORY": str(checkout.state), "PATH": f"{checkout.bin}{os.pathsep}{os.environ['PATH']}"}
+
+    async def test_the_start_after_an_update_is_counted_and_reports_once_ready(self, checkout: Checkout, migrated_url: URL, tmp_path):
+        dsn = migrated_url.set(drivername="postgresql").render_as_string(hide_password=False)
+        new = checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        pending = checkout.pending(commits=4, dependencies_changed=True)
+
+        code, output = await _run_offline_bot(
+            dsn, str(tmp_path / "logs"), str(checkout.repo), cwd=tmp_path, stop_after="REPORTED", **self._env(checkout)
+        )
+
+        assert "READY cog_loaded=True" in output
+        assert "POSTED https://discord.com/api/v10/channels/11/messages" in output
+        assert f"<@1001> Updated `{pending.old_sha[:7]}..{new[:7]}`, 4 commits. The restart took " in output
+        assert "Dependencies changed and were installed. No migration ran." in output
+        assert code == 0
+        assert checkout.recorded() is None
+        assert checkout.head() == new
+
+    async def test_the_third_start_restores_the_old_commit_and_exits_before_the_bot_is_built(self, checkout: Checkout, tmp_path):
+        old = checkout.head()
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending(boot_attempts=2)
+
+        code, output = await _run_offline_bot(
+            "postgresql://never.invalid/used",
+            str(tmp_path / "logs"),
+            str(checkout.repo),
+            cwd=tmp_path,
+            stop_after="READY",
+            **self._env(checkout),
+        )
+
+        assert code == 1
+        assert f"rsc update guard: The update to {checkout.recorded_or_fail().new_sha[:7]} was rolled back to {old[:7]}." in output
+        assert "READY" not in output
+        assert not (tmp_path / "logs").exists()
+        assert checkout.head() == old
+        assert checkout.status() == ""
+        assert checkout.recorded_or_fail().state is UpdateState.ROLLED_BACK
+
+
+class TestGuardInMain:
+    """`main()` with an update waiting on the start. The checkout is a throwaway one, passed in."""
+
+    @pytest.fixture
+    def start(self, checkout: Checkout, monkeypatch, tmp_path):
+        """Call `main()` as the process does: programs from PATH, the state directory from the environment, no `.env`."""
+        for name in BOT_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("PATH", f"{checkout.bin}{os.pathsep}{os.environ['PATH']}")
+        monkeypatch.setenv("STATE_DIRECTORY", str(checkout.state))
+        monkeypatch.chdir(tmp_path)
+        return lambda *argv: main(argv, checkout=checkout.repo)
+
+    def _valid_settings(self, monkeypatch, tmp_path) -> None:
+        for name, value in {"DISCORD_TOKEN": "the-token", "DATABASE_URL": "postgresql://offline.invalid/rsc", "OWNER_IDS": "1"}.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+        # The bot itself is replaced in these tests, so the process-wide logging and Sentry setup is left out too.
+        monkeypatch.setattr(rsc.launch, "configure_logging", MagicMock())
+        monkeypatch.setattr(rsc.launch, "init_sentry", MagicMock())
+
+    def _stops_with(self, monkeypatch, stopped: Stopped) -> None:
+        async def _run(*args, **kwargs) -> Stopped:
+            return stopped
+
+        monkeypatch.setattr(rsc.launch, "_run", _run)
+
+    def test_the_third_start_rolls_back_and_exits_without_running_the_bot(self, start, checkout: Checkout, monkeypatch):
+        old = checkout.head()
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending(boot_attempts=2)
+        monkeypatch.setattr(rsc.launch, "run", MagicMock(side_effect=AssertionError("the bot was started")))
+
+        assert start() == 1
+
+        assert checkout.head() == old
+        assert checkout.recorded_or_fail().state is UpdateState.ROLLED_BACK
+
+    def test_the_preflight_never_counts_as_a_start(self, start, checkout: Checkout):
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        before = checkout.pending(boot_attempts=2)
+
+        assert start("--check") == 0
+
+        assert checkout.recorded() == before
+
+    def test_settings_the_new_build_cannot_start_with_roll_it_back_at_once_and_ask_for_a_restart(self, start, checkout: Checkout, capsys):
+        """Exit code 2 tells the service manager not to retry. With an update waiting, the old build is what should start."""
+        old = checkout.head()
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending()
+
+        assert start() == 1
+
+        assert checkout.head() == old
+        recorded = checkout.recorded_or_fail()
+        assert (recorded.state, recorded.boot_attempts) == (UpdateState.ROLLED_BACK, 1)
+        assert recorded.reason is not None and recorded.reason.startswith(
+            "Cannot start the bot. DISCORD_TOKEN, DATABASE_URL and OWNER_IDS are not set."
+        )
+        assert "Cannot start the bot." in capsys.readouterr().err
+
+    def test_missing_settings_with_no_update_waiting_still_exit_with_the_do_not_retry_code(self, start, checkout: Checkout):
+        head = checkout.move_to({"rsc/feature.py": "x = 1\n"})
+
+        assert start() == 2
+
+        assert checkout.head() == head
+        assert checkout.calls() == []
+
+    def test_a_login_discord_refuses_rolls_the_update_back_at_once(self, start, checkout: Checkout, monkeypatch, tmp_path):
+        old = checkout.head()
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending()
+        self._valid_settings(monkeypatch, tmp_path)
+        self._stops_with(monkeypatch, Stopped(2, "Cannot start the bot. Discord refused the privileged intents."))
+
+        assert start() == 1
+
+        assert checkout.head() == old
+        assert checkout.recorded_or_fail().reason == "Cannot start the bot. Discord refused the privileged intents."
+
+    def test_a_crash_is_kept_for_the_report_and_the_new_build_gets_another_start(self, start, checkout: Checkout, monkeypatch, tmp_path):
+        new = checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending()
+        self._valid_settings(monkeypatch, tmp_path)
+        self._stops_with(monkeypatch, Stopped(1, "OSError: the database refused the connection"))
+
+        assert start() == 1
+
+        assert checkout.head() == new
+        recorded = checkout.recorded_or_fail()
+        assert (recorded.state, recorded.boot_attempts) == (UpdateState.RESTARTING, 1)
+        assert recorded.last_error == "OSError: the database refused the connection"
+
+    def test_a_build_that_cannot_even_be_imported_is_counted_and_its_error_kept(self, start, checkout: Checkout, monkeypatch):
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending()
+        # Python raises ImportError for a module whose entry is None, which is what a broken import in the new build does.
+        monkeypatch.setitem(sys.modules, "rsc.launch", None)
+
+        with pytest.raises(ImportError):
+            start()
+
+        recorded = checkout.recorded_or_fail()
+        assert recorded.boot_attempts == 1
+        assert recorded.last_error == "ModuleNotFoundError: import of rsc.launch halted; None in sys.modules"
+
+    def test_a_clean_stop_leaves_the_record_as_it_was_counted(self, start, checkout: Checkout, monkeypatch, tmp_path):
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending()
+        self._valid_settings(monkeypatch, tmp_path)
+        self._stops_with(monkeypatch, Stopped(0))
+
+        assert start() == 0
+
+        recorded = checkout.recorded_or_fail()
+        assert (recorded.state, recorded.boot_attempts, recorded.last_error) == (UpdateState.RESTARTING, 1, None)
 
 
 class TestSentry:

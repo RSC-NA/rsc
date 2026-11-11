@@ -6,11 +6,13 @@ import logging
 import discord
 from discord.ext import commands
 
+from rsc import bootguard
 from rsc.api import ApiService
 from rsc.config import BotSettings
 from rsc.db import DatabaseConfig, Store
 from rsc.logsetup import LogFiles
-from rsc.tree import SYNCED_COMMANDS, RSCTree
+from rsc.tree import SYNCED_COMMANDS, RSCTree, command_list_hash
+from rsc.update import SyncRecord, Updater, scrub
 
 log = logging.getLogger("rsc.bot")
 
@@ -20,6 +22,8 @@ DEV_EXTENSION = "rsc.dev"
 COG_EXTENSION = "rsc.cog"
 # How long a startup sync may wait on Discord before the log says so.
 SYNC_SLOW_AFTER = 10.0
+# Holds the hash of the command list Discord was last sent, in the state directory.
+SYNCED_HASH_FILE = "synced_commands.sha256"
 
 
 class SyncRefusedError(Exception):
@@ -40,7 +44,14 @@ def bot_intents() -> discord.Intents:
 
 
 class RSCBot(commands.AutoShardedBot):
-    def __init__(self, settings: BotSettings, *, log_files: LogFiles | None = None, sync_on_start: bool = False) -> None:
+    def __init__(
+        self,
+        settings: BotSettings,
+        *,
+        log_files: LogFiles | None = None,
+        sync_on_start: bool = False,
+        updater: Updater | None = None,
+    ) -> None:
         # The bot has no voice features. discord.py reads these two switches in Client.__init__ and
         # otherwise warns on every start that PyNaCl and davey are missing.
         discord.VoiceClient.warn_nacl = False
@@ -59,6 +70,9 @@ class RSCBot(commands.AutoShardedBot):
         self.settings = settings
         # None when the process runs without log files, as tests and the preflight do.
         self.log_files = log_files
+        # None when the process may not change the code it runs from, as in tests and the preflight.
+        # Only `python -m rsc` passes one, for the checkout it started from.
+        self.updater = updater
         self.store = Store.create(DatabaseConfig(settings.database_url.get_secret_value()))
         self.api = ApiService(self.store.settings)
         self._sync_on_start = sync_on_start
@@ -69,14 +83,26 @@ class RSCBot(commands.AutoShardedBot):
         await self.store.start()
         try:
             await self.load_commands()
-        except commands.ExtensionError:
+        except commands.ExtensionError as exc:
             if DEV_EXTENSION not in self.extensions:
+                raise
+            if await self._roll_back_update(exc):
+                log.exception("The RSC cog failed to load on the updated code. The update was rolled back and the bot is stopping.")
                 raise
             # Red also stayed up without the cog. The owner can then fix it from Discord.
             log.exception("The RSC cog failed to load. The bot is running with only the /dev commands.")
         if self._sync_on_start:
             # Not awaited. Discord can take most of a minute to answer, and the bot connects meanwhile.
             self.startup_sync = asyncio.create_task(self._sync_at_startup(), name="rsc-startup-sync")
+
+    async def _roll_back_update(self, error: commands.ExtensionError) -> bool:
+        """Undo the update this start belongs to, if there is one. The cog loaded before it, so waiting for more starts is pointless."""
+        if self.updater is None:
+            return False
+        reason = scrub(f"The RSC cog failed to load. {error}", self.updater.secrets)
+        return await asyncio.to_thread(
+            bootguard.roll_back_failed_start, self.updater.state_dir, self.updater.repo, reason, self.updater.find_tools
+        )
 
     async def _sync_at_startup(self) -> None:
         log.info("Syncing the commands with Discord in the background.")
@@ -114,7 +140,19 @@ class RSCBot(commands.AutoShardedBot):
             )
         names = sorted(command.name for command in await self.tree.sync())
         log.info(f"Synced {len(names)} commands with Discord: {', '.join(names)}")
+        try:
+            bootguard.write_private(self.settings.state_directory / SYNCED_HASH_FILE, command_list_hash(self.tree))
+        except OSError as exc:
+            log.warning(f"The sync could not be recorded in {self.settings.state_directory} ({exc.strerror}).")
         return names
+
+    def sync_record(self) -> SyncRecord:
+        """Whether the commands loaded now are the ones Discord was last sent."""
+        try:
+            synced = (self.settings.state_directory / SYNCED_HASH_FILE).read_text(encoding="utf-8").strip()
+        except OSError:
+            return SyncRecord.UNKNOWN
+        return SyncRecord.CURRENT if synced == command_list_hash(self.tree) else SyncRecord.STALE
 
     async def is_owner(self, user: discord.abc.User | discord.User | discord.Member, /) -> bool:
         """Whether `user` is in `OWNER_IDS`. Discord is never asked, so a member of the application's team is not an owner."""
