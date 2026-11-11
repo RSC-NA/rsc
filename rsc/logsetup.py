@@ -1,8 +1,9 @@
 """Process logging, configured once by the entry point (`python -m rsc`).
 
-Records go to stdout and to `rsc.log` in the log folder. The LLM loggers also write everything,
-DEBUG included, to `llm-debug.log`. Their DEBUG records hold whole questions and API payloads,
-so they reach that one file and nothing else.
+Records go to stdout and to `rsc.log` in the log folder. Stdout gets coloured columns when it is a
+terminal and plain lines when it is not. The files are always plain. The LLM loggers also write
+everything, DEBUG included, to `llm-debug.log`. Their DEBUG records hold whole questions and API
+payloads, so they reach that one file and nothing else.
 """
 
 import logging
@@ -12,6 +13,9 @@ from dataclasses import dataclass
 from io import TextIOWrapper
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
+
+from rich.console import Console
+from rich.logging import RichHandler
 
 MAIN_LOG_NAME = "rsc.log"
 LLM_LOG_NAME = "llm-debug.log"
@@ -60,6 +64,28 @@ class SharedOutputFilter(logging.Filter):
         return record.levelno >= max(logging.INFO, parent.getEffectiveLevel())
 
 
+def _console_handler(plain: logging.Formatter) -> logging.Handler:
+    """The stdout handler. Coloured columns in a terminal, plain lines for a service's journal, a pipe or a file."""
+    if not sys.stdout.isatty():
+        handler = logging.StreamHandler(sys.stdout)
+        handler.setFormatter(plain)
+        return handler
+    # Markup is off, so square brackets in a message are printed and never read as style tags.
+    # Locals stay out of tracebacks, because they can hold API keys.
+    rich = RichHandler(
+        # The stream is named, so the handler writes to the one that was just checked.
+        console=Console(file=sys.stdout),
+        show_path=False,
+        markup=False,
+        rich_tracebacks=True,
+        tracebacks_show_locals=False,
+        log_time_format=LOG_DATE_FORMAT,
+        omit_repeated_times=False,
+    )
+    rich.setFormatter(logging.Formatter("{name}: {message}", style="{"))
+    return rich
+
+
 @dataclass(frozen=True, slots=True)
 class LogFiles:
     """The file handlers `configure_logging()` installed. `/logs tail` reads `main`."""
@@ -80,8 +106,8 @@ def configure_logging(log_dir: Path, level: str) -> LogFiles:
     logging.getLogger("discord").setLevel(logging.INFO)
 
     main = PrivateRotatingFileHandler(log_dir / MAIN_LOG_NAME, maxBytes=MAIN_MAX_BYTES, backupCount=MAIN_BACKUPS, encoding="utf-8")
-    for handler in (logging.StreamHandler(sys.stdout), main):
-        handler.setFormatter(formatter)
+    main.setFormatter(formatter)
+    for handler in (_console_handler(formatter), main):
         handler.addFilter(shared_filter)
         root.addHandler(handler)
 
