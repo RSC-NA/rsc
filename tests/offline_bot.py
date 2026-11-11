@@ -7,7 +7,7 @@ prints what it found after the bot closed.
 
 With a checkout it also does what `python -m rsc` does around an update. The update guard runs
 first, on the state directory the environment names. After setup the bot is told it is ready, and
-the report it would post to Discord is printed after a POSTED line.
+the title and text of the report card it would post to Discord are printed after a POSTED line.
 """
 
 import asyncio
@@ -27,7 +27,7 @@ from rsc.const import RSC_COG_NAME
 from rsc.launch import run_until_stopped
 from rsc.logsetup import configure_logging
 from rsc.update import Updater
-from tests.discord_wire import MESSAGE
+from tests.discord_wire import MESSAGE, Sent
 
 
 async def main(database_url: str, log_dir: str, checkout: Path | None) -> None:
@@ -43,7 +43,8 @@ async def main(database_url: str, log_dir: str, checkout: Path | None) -> None:
     bot = RSCBot(settings, log_files=configure_logging(Path(log_dir), "INFO"), updater=updater)
 
     async def post(route: Any, **kwargs: Any) -> Any:
-        print(f"POSTED {route.url}\n{kwargs['json']['content']}", flush=True)
+        card = Sent(route.method, route.url, kwargs["json"]).card
+        print("\n".join([f"POSTED {route.url}", card.title, *card.body]), flush=True)
         return MESSAGE
 
     async def connect() -> None:

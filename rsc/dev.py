@@ -9,7 +9,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from rsc.bot import RSCBot, SyncRefusedError, SyncResult
-from rsc.update import Change, Restarting, describe, report_pending_update
+from rsc.update import Change, Outcome, Report, Restarting, Status, describe, report_pending_update, status_of
 
 log = logging.getLogger("rsc.dev")
 
@@ -55,6 +55,14 @@ def _waiting_card(held_until: datetime | None) -> discord.ui.LayoutView:
     else:
         detail = f"Discord takes one command sync a minute. This one goes through {discord.utils.format_dt(held_until, 'R')}."
     return _card("Waiting for Discord", detail, "-# This message changes when the sync is done.", colour=discord.Colour.blurple())
+
+
+STRIPES = {Status.OK: discord.Colour.green(), Status.IN_PROGRESS: discord.Colour.blurple(), Status.FAILED: discord.Colour.red()}
+
+
+def _update_card(text: str, status: Status) -> discord.ui.LayoutView:
+    """A reply to `/dev update`, or the report after the restart."""
+    return _card("Bot update", text, colour=STRIPES[status])
 
 
 class Dev(commands.Cog):
@@ -124,26 +132,35 @@ class Dev(commands.Cog):
         async with self._updating:
             await interaction.response.defer()
             plan = await updater.plan()
-            await self._say(interaction, channel_id, describe(plan))
+            await self._say(interaction, channel_id, plan)
             if not isinstance(plan, Change):
                 return
             outcome = await updater.apply(plan, channel_id=channel_id, requested_by=interaction.user.id)
-            await self._say(interaction, channel_id, describe(outcome))
+            await self._say(interaction, channel_id, outcome)
             if isinstance(outcome, Restarting):
                 log.info(f"Update to {plan.new} applied by user {interaction.user.id}. Closing the bot so the service manager restarts it.")
                 # The process then exits with code 0. What starts it again is the service manager, not the bot.
                 await self.bot.close()
 
-    async def _say(self, interaction: discord.Interaction, channel_id: int, text: str) -> None:
+    async def _say(self, interaction: discord.Interaction, channel_id: int, outcome: Outcome) -> None:
         """Send a step's result. An update can outlast the 15 minutes an interaction stays valid, so fall back to the channel."""
+        text = describe(outcome)
+        card = _update_card(text, status_of(outcome))
         try:
-            await interaction.followup.send(text)
+            await interaction.followup.send(view=card)
         except discord.HTTPException:
             log.warning("The interaction can no longer be answered. Sending the update's result to the channel instead.")
             try:
-                await self.bot.get_partial_messageable(channel_id).send(text)
+                await self.bot.get_partial_messageable(channel_id).send(view=card)
             except discord.HTTPException:
                 log.exception(f"The update's result could not be sent. It said:\n{text}")
+
+    async def _post_report(self, report: Report) -> None:
+        await self.bot.get_partial_messageable(report.channel_id).send(
+            view=_update_card(report.text, report.status),
+            # The report mentions the owner who ran the update. A mention in a card notifies like one in a plain message.
+            allowed_mentions=discord.AllowedMentions(users=[discord.Object(report.requested_by)]),
+        )
 
     @commands.Cog.listener()
     async def on_ready(self) -> None:
@@ -151,11 +168,7 @@ class Dev(commands.Cog):
         if self._reported:
             return
         self._reported = True
-        await report_pending_update(
-            self.bot.settings.state_directory,
-            lambda channel_id, text: self.bot.get_partial_messageable(channel_id).send(text),
-            self.bot.sync_record(),
-        )
+        await report_pending_update(self.bot.settings.state_directory, self._post_report, self.bot.sync_record())
 
 
 async def setup(bot: RSCBot) -> None:

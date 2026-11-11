@@ -1,9 +1,9 @@
 """`/dev update`: move the checkout to the newest commit on its branch, prove it starts, and hand over to a restart.
 
 `Updater.plan()` looks and changes nothing. `Updater.apply()` runs the steps in `Updater._steps()`,
-and puts the old commit back when one fails. Each returns an outcome, and `describe()` turns an
-outcome into the reply. After the restart, `report()` turns the record the update left into the
-message posted in the channel.
+and puts the old commit back when one fails. Each returns an outcome. `describe()` turns an outcome
+into the text of the reply, and `status_of()` says how it went. After the restart, `report()` turns
+the record the update left into the message posted in the channel.
 
 Nothing here is given a URL, a branch or a commit by the caller. The update follows `origin` on the
 branch that is checked out, so it can only deploy what is already there.
@@ -344,8 +344,26 @@ def _effects(dependencies: bool, schema: bool, *, done: bool) -> str:
     return " ".join(parts)
 
 
+class Status(enum.Enum):
+    """How an update stands when a message about it is sent. The message shows it as a colour."""
+
+    OK = "ok"
+    IN_PROGRESS = "in progress"
+    FAILED = "failed"
+
+
+def status_of(outcome: Outcome) -> Status:
+    """How an outcome went. One that is not named here is a refusal or a failure."""
+    match outcome:
+        case AlreadyCurrent() | Restarting():
+            return Status.OK
+        case Change():
+            return Status.IN_PROGRESS
+    return Status.FAILED
+
+
 def describe(outcome: Outcome) -> str:
-    """The reply for an outcome."""
+    """The text of the reply for an outcome."""
     match outcome:
         case MissingTools(names):
             listed = " and ".join(f"`{name}`" for name in names)
@@ -403,7 +421,19 @@ class SyncRecord(enum.Enum):
     UNKNOWN = "unknown"
 
 
-def report(pending: PendingUpdate, *, now: float, sync: SyncRecord) -> str | None:
+@dataclass(frozen=True)
+class Report:
+    """The message for the channel once the bot is back."""
+
+    channel_id: int
+    # The user `text` mentions, who is the one user the message should notify.
+    requested_by: int
+    text: str
+    # FAILED when the update was rolled back.
+    status: Status
+
+
+def report(pending: PendingUpdate, *, now: float, sync: SyncRecord) -> Report | None:
     """The message for the channel once the bot is back. None while the update is still in progress."""
     mention = f"<@{pending.requested_by}>"
     old, new = _short(pending.old_sha), _short(pending.new_sha)
@@ -414,7 +444,7 @@ def report(pending: PendingUpdate, *, now: float, sync: SyncRecord) -> str | Non
             lines.append(f"Reason: {pending.reason}")
         if pending.last_error:
             lines.append(f"Last error: `{pending.last_error.replace('`', ' ')}`")
-        return "\n".join(lines)
+        return Report(pending.channel_id, pending.requested_by, "\n".join(lines), Status.FAILED)
     if pending.state is not UpdateState.RESTARTING:
         return None
     seconds = max(0, round(now - pending.started_at))
@@ -428,11 +458,11 @@ def report(pending: PendingUpdate, *, now: float, sync: SyncRecord) -> str | Non
         lines.append("There is no record of a command sync. Run `/dev sync` if a command changed.")
     else:
         lines.append("The command list matches the last sync.")
-    return "\n".join(lines)
+    return Report(pending.channel_id, pending.requested_by, "\n".join(lines), Status.OK)
 
 
-async def report_pending_update(state_dir: Path, send: Callable[[int, str], Awaitable[object]], sync: SyncRecord) -> None:
-    """Drop the record of the update this start finished, and post its result with `send(channel_id, text)`.
+async def report_pending_update(state_dir: Path, send: Callable[[Report], Awaitable[object]], sync: SyncRecord) -> None:
+    """Drop the record of the update this start finished, and post its result with `send(report)`.
 
     The record goes first. A report is then never posted twice, and a bot that is stopped while it
     posts does not have its next start counted against an update that already came up.
@@ -445,12 +475,12 @@ async def report_pending_update(state_dir: Path, send: Callable[[int, str], Awai
         return
     if pending is None:
         return
-    text = report(pending, now=time.time(), sync=sync)
-    if text is None:
+    found = report(pending, now=time.time(), sync=sync)
+    if found is None:
         return
     bootguard.delete_pending(state_dir)
     try:
-        await send(pending.channel_id, text)
-        log.info(f"Posted the update report to channel {pending.channel_id}.")
+        await send(found)
+        log.info(f"Posted the update report to channel {found.channel_id}.")
     except Exception:
-        log.exception(f"The update report could not be posted to channel {pending.channel_id}. It said:\n{text}")
+        log.exception(f"The update report could not be posted to channel {found.channel_id}. It said:\n{found.text}")

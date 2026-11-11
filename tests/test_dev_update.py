@@ -25,7 +25,7 @@ from rsc.launch import Stopped, serve
 from rsc.tree import command_list_hash
 from rsc.update import SyncRecord, Updater, secrets_of
 
-from .discord_wire import CHANNEL_ID, connect_wire, deliver_interaction, running_commands, slash_command
+from .discord_wire import CHANNEL_ID, Card, connect_wire, deliver_interaction, running_commands, slash_command
 from .postgres import REPO
 from .update_repos import Checkout
 
@@ -69,12 +69,20 @@ def _update(user_id: int = OWNER_ID):
     return slash_command("dev", "update", user_id=user_id) | {"channel": {"id": str(CHANNEL_ID), "type": 1, "recipients": []}}
 
 
-def _replies(wire) -> list[str]:
-    return [request.message["content"] for request in wire.to("/webhooks/")]
+GREEN, BLURPLE, RED = discord.Colour.green(), discord.Colour.blurple(), discord.Colour.red()
 
 
-def _channel_messages(wire) -> list[str]:
-    return [request.body["content"] for request in wire.to(f"/channels/{CHANNEL_ID}/messages")]
+def _card(text: str, colour: discord.Colour) -> Card:
+    """A message about an update as the channel sees it: the one title, the text, a stripe, and never private."""
+    return Card(title="Bot update", body=(text,), colour=colour, ephemeral=False)
+
+
+def _replies(wire) -> list[Card]:
+    return [request.card for request in wire.to("/webhooks/")]
+
+
+def _channel_messages(wire) -> list[Card]:
+    return [request.card for request in wire.to(f"/channels/{CHANNEL_ID}/messages")]
 
 
 async def _ready(bot: RSCBot) -> None:
@@ -103,13 +111,13 @@ class TestDevUpdate:
         await deliver_interaction(bot, _update())
 
         plan, restarting = _replies(wire)
-        assert plan == (
+        assert plan == _card(
             f"Updating `master` from `{old[:7]}` to `{new[:7]}`, 1 commit.\n```\n{new[:7]} Add a feature\n```\n"
             "No dependency changes. The database schema does not change.\n"
-            "Installing, checking and migrating now. The bot restarts when every step passes."
+            "Installing, checking and migrating now. The bot restarts when every step passes.",
+            BLURPLE,
         )
-        assert restarting == f"Every step passed. Restarting on `{new[:7]}` now. The report follows in this channel."
-        assert all("flags" not in request.message for request in wire.to("/webhooks/"))
+        assert restarting == _card(f"Every step passed. Restarting on `{new[:7]}` now. The report follows in this channel.", GREEN)
         assert checkout.head() == new
         assert bot.is_closed()
         recorded = checkout.recorded()
@@ -140,7 +148,7 @@ class TestDevUpdate:
         stopped = await asyncio.wait_for(serve(bot, connect), timeout=20)
 
         assert stopped == Stopped(0)
-        assert _replies(wire)[-1] == f"Every step passed. Restarting on `{new[:7]}` now. The report follows in this channel."
+        assert _replies(wire)[-1] == _card(f"Every step passed. Restarting on `{new[:7]}` now. The report follows in this channel.", GREEN)
         assert checkout.recorded_or_fail().state is UpdateState.RESTARTING
 
     async def test_a_checkout_that_is_level_with_origin_says_so_and_keeps_running(self, bot, checkout: Checkout, monkeypatch):
@@ -148,7 +156,7 @@ class TestDevUpdate:
 
         await deliver_interaction(bot, _update())
 
-        assert _replies(wire) == [f"Already up to date. `master` is at `{checkout.head()[:7]}`."]
+        assert _replies(wire) == [_card(f"Already up to date. `master` is at `{checkout.head()[:7]}`.", GREEN)]
         assert not bot.is_closed()
         assert checkout.calls() == []
 
@@ -160,10 +168,11 @@ class TestDevUpdate:
         await deliver_interaction(bot, _update())
 
         (reply,) = _replies(wire)
-        assert reply == (
+        assert reply == _card(
             f"Not updated. `origin/master` at `{new[:7]}` changes `.python-version`, and `uv sync` would rebuild the "
             "virtual environment the bot is running from. Update on the host instead. Stop the bot, run `git pull` and "
-            "`uv sync --locked`, then start the bot."
+            "`uv sync --locked`, then start the bot.",
+            RED,
         )
         assert checkout.head() == old
         assert checkout.calls() == []
@@ -178,9 +187,10 @@ class TestDevUpdate:
 
         await deliver_interaction(bot, _update())
 
-        assert _replies(wire)[1] == (
+        assert _replies(wire)[1] == _card(
             f"The update failed at `python -m rsc --check` and was rolled back to `{old[:7]}`. The bot is still running the code it had.\n"
-            "```\nThe commands failed to load. SyntaxError: '(' was never closed\n```"
+            "```\nThe commands failed to load. SyntaxError: '(' was never closed\n```",
+            RED,
         )
         assert checkout.head() == old
         assert checkout.status() == ""
@@ -265,7 +275,7 @@ class TestDevUpdate:
 
         await deliver_interaction(bot, _update())
 
-        assert _channel_messages(wire) == [f"Already up to date. `master` is at `{checkout.head()[:7]}`."]
+        assert _channel_messages(wire) == [_card(f"Already up to date. `master` is at `{checkout.head()[:7]}`.", GREEN)]
 
 
 class TestReportAfterRestart:
@@ -279,9 +289,23 @@ class TestReportAfterRestart:
         await _ready(bot)
 
         (message,) = _channel_messages(wire)
-        assert message.startswith(f"<@{OWNER_ID}> Updated `{pending.old_sha[:7]}..{pending.new_sha[:7]}`, 2 commits. The restart took ")
-        assert "No dependency changed. No migration ran." in message
+        assert (message.title, message.colour, message.ephemeral) == ("Bot update", GREEN, False)
+        (text,) = message.body
+        assert text.startswith(f"<@{OWNER_ID}> Updated `{pending.old_sha[:7]}..{pending.new_sha[:7]}`, 2 commits. The restart took ")
+        assert "No dependency changed. No migration ran." in text
         assert checkout.recorded() is None
+
+    async def test_the_report_may_notify_the_owner_it_mentions_and_nobody_else(self, bot, checkout: Checkout, monkeypatch):
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending(boot_attempts=1)
+        wire = connect_wire(bot, monkeypatch)
+
+        await _ready(bot)
+
+        (request,) = wire.to(f"/channels/{CHANNEL_ID}/messages")
+        assert request.card.body[0].startswith(f"<@{OWNER_ID}> ")
+        allowed = request.message["allowed_mentions"]
+        assert (allowed["users"], allowed["parse"]) == ([OWNER_ID], [])
 
     async def test_a_later_ready_in_the_same_process_posts_nothing(self, bot, checkout: Checkout, monkeypatch):
         """Discord sends READY again after a reconnect. A record written by then belongs to the next restart."""
@@ -351,9 +375,10 @@ class TestReportAfterRestart:
         await _ready(bot)
 
         (message,) = _channel_messages(wire)
-        assert message == (
+        assert message == _card(
             f"<@{OWNER_ID}> The update to `{pending.new_sha[:7]}` failed to start and was rolled back to `{pending.old_sha[:7]}`.\n"
-            "Reason: It did not come up in 2 starts."
+            "Reason: It did not come up in 2 starts.",
+            RED,
         )
         assert checkout.recorded() is None
 
@@ -388,7 +413,7 @@ class TestReportAfterRestart:
         await _ready(bot)
 
         (message,) = _channel_messages(wire)
-        assert message.splitlines()[-1] == line
+        assert message.body[0].splitlines()[-1] == line
 
 
 def _dsn(url: URL) -> str:

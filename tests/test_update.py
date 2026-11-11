@@ -21,7 +21,9 @@ from rsc.update import (
     Diverged,
     MissingTools,
     PythonVersionChanged,
+    Report,
     Restarting,
+    Status,
     Step,
     StepFailed,
     SyncRecord,
@@ -32,6 +34,7 @@ from rsc.update import (
     report,
     scrub,
     secrets_of,
+    status_of,
     tail,
 )
 
@@ -482,36 +485,42 @@ class TestReportText:
     def test_a_finished_update_says_what_changed_and_how_long_the_restart_took(self):
         pending = _pending(dependencies_changed=True, schema_changed=True, compare_url="https://github.com/RSC-NA/rsc/compare/a...b")
 
-        text = report(pending, now=1_800_000_021.4, sync=SyncRecord.CURRENT)
+        found = report(pending, now=1_800_000_021.4, sync=SyncRecord.CURRENT)
 
-        assert text == (
-            "<@1001> Updated `aaaaaaa..bbbbbbb`, 3 commits. The restart took 21 s.\n"
-            "<https://github.com/RSC-NA/rsc/compare/a...b>\n"
-            "Dependencies changed and were installed. A database migration ran.\n"
-            "The command list matches the last sync."
+        assert found == Report(
+            channel_id=CHANNEL,
+            requested_by=OWNER,
+            text=(
+                "<@1001> Updated `aaaaaaa..bbbbbbb`, 3 commits. The restart took 21 s.\n"
+                "<https://github.com/RSC-NA/rsc/compare/a...b>\n"
+                "Dependencies changed and were installed. A database migration ran.\n"
+                "The command list matches the last sync."
+            ),
+            status=Status.OK,
         )
 
     def test_one_commit_is_singular_and_no_link_is_shown_without_one(self):
-        text = report(_pending(commits=1), now=1_800_000_005.0, sync=SyncRecord.CURRENT)
+        found = report(_pending(commits=1), now=1_800_000_005.0, sync=SyncRecord.CURRENT)
 
-        assert text is not None
-        assert text.splitlines() == [
+        assert found is not None
+        assert found.text.splitlines() == [
             "<@1001> Updated `aaaaaaa..bbbbbbb`, 1 commit. The restart took 5 s.",
             "No dependency changed. No migration ran.",
             "The command list matches the last sync.",
         ]
 
     def test_a_changed_command_list_asks_for_a_sync(self):
-        text = report(_pending(), now=1_800_000_005.0, sync=SyncRecord.STALE)
+        found = report(_pending(), now=1_800_000_005.0, sync=SyncRecord.STALE)
 
-        assert text is not None
-        assert text.splitlines()[-1] == "The command list differs from the last sync. Run `/dev sync`."
+        assert found is not None
+        assert found.text.splitlines()[-1] == "The command list differs from the last sync. Run `/dev sync`."
+        assert found.status is Status.OK
 
     def test_with_no_sync_on_record_it_says_so(self):
-        text = report(_pending(), now=1_800_000_005.0, sync=SyncRecord.UNKNOWN)
+        found = report(_pending(), now=1_800_000_005.0, sync=SyncRecord.UNKNOWN)
 
-        assert text is not None
-        assert text.splitlines()[-1] == "There is no record of a command sync. Run `/dev sync` if a command changed."
+        assert found is not None
+        assert found.text.splitlines()[-1] == "There is no record of a command sync. Run `/dev sync` if a command changed."
 
     def test_a_build_that_would_not_start_is_reported_as_rolled_back_with_the_reason(self):
         pending = _pending(
@@ -521,27 +530,62 @@ class TestReportText:
             last_error="OSError: `connection` refused",
         )
 
-        text = report(pending, now=1_800_000_060.0, sync=SyncRecord.STALE)
+        found = report(pending, now=1_800_000_060.0, sync=SyncRecord.STALE)
 
-        assert text == (
-            "<@1001> The update to `bbbbbbb` failed to start and was rolled back to `aaaaaaa`.\n"
-            "Reason: It did not come up in 2 starts.\n"
-            "Last error: `OSError:  connection  refused`"
+        assert found == Report(
+            channel_id=CHANNEL,
+            requested_by=OWNER,
+            text=(
+                "<@1001> The update to `bbbbbbb` failed to start and was rolled back to `aaaaaaa`.\n"
+                "Reason: It did not come up in 2 starts.\n"
+                "Last error: `OSError:  connection  refused`"
+            ),
+            status=Status.FAILED,
         )
 
     def test_an_update_that_never_reached_a_start_did_not_finish(self):
         pending = _pending(state=UpdateState.ROLLED_BACK, boot_attempts=0, reason="The bot stopped while the update was being applied.")
 
-        text = report(pending, now=1_800_000_060.0, sync=SyncRecord.CURRENT)
+        found = report(pending, now=1_800_000_060.0, sync=SyncRecord.CURRENT)
 
-        assert text == (
+        assert found is not None
+        assert found.text == (
             "<@1001> The update to `bbbbbbb` did not finish and was rolled back to `aaaaaaa`.\n"
             "Reason: The bot stopped while the update was being applied."
         )
+        assert found.status is Status.FAILED
 
     @pytest.mark.parametrize("state", [UpdateState.APPLYING, UpdateState.ROLLING_BACK])
     def test_an_update_still_in_progress_has_no_report(self, state):
         assert report(_pending(state=state), now=1_800_000_060.0, sync=SyncRecord.CURRENT) is None
+
+
+CHANGE = Change("master", "a" * 40, "b" * 40, ("bbbbbbb Fix the feature",), False, False, None)
+
+
+class TestStatus:
+    @pytest.mark.parametrize("outcome", [AlreadyCurrent("master", "a" * 40), Restarting(CHANGE)])
+    def test_up_to_date_and_restarting_are_good_news(self, outcome):
+        assert status_of(outcome) is Status.OK
+
+    def test_a_plan_is_still_in_progress(self):
+        assert status_of(CHANGE) is Status.IN_PROGRESS
+
+    @pytest.mark.parametrize(
+        "outcome",
+        [
+            MissingTools(("uv",)),
+            DetachedHead(),
+            DirtyCheckout((" M rsc/core.py",)),
+            Diverged("master", "a" * 40, "b" * 40),
+            PythonVersionChanged("master", "b" * 40),
+            StepFailed(Step.FETCH, "fatal: unable to access"),
+            StepFailed(Step.PREFLIGHT, "SyntaxError", restored_to="a" * 40),
+            StepFailed(Step.SYNC, "error", restored_to="a" * 40, restore_problem="git reset failed"),
+        ],
+    )
+    def test_every_refusal_and_failed_step_is_a_failure(self, outcome):
+        assert status_of(outcome) is Status.FAILED
 
 
 class TestPlanText:
