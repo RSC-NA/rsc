@@ -103,7 +103,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git -C ~/repos/rsc status --short
    ```
 
-   The two commits match, and `pinned` is `True` after step 2 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
+   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 2 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
 
 5. Check the other two Red instances, so you can confirm later that they were not touched.
 
@@ -216,7 +216,20 @@ Never start the new bot while Red runs. Both use one token, and two processes on
 
    It prints `Wrote .env with DISCORD_TOKEN, OWNER_IDS, POSTGRES_PASSWORD, DATABASE_URL, SENTRY_DSN`, then `600` and your user. If `SENTRY_DSN` is missing from the list, Red's unit has no DSN, and the bot reports no errors to Sentry.
 
-   Edit the file with `nano .env` or another editor only for these changes. Add co-owner IDs to `OWNER_IDS`, separated by commas. If port 5432 was taken in pre-flight, add `POSTGRES_PORT=<port>` and change `5432` in `DATABASE_URL` to the same port. [Configuration](configuration.md#process-settings) lists every variable.
+   Two changes may be needed. Both commands keep the file's mode and print nothing. If pre-flight step 2 found co-owners, list them after the owner.
+
+   ```sh
+   sed -i 's/^OWNER_IDS=.*/OWNER_IDS=138778232802508801,<co-owner ID>/' .env
+   ```
+
+   If pre-flight step 7 found port 5432 taken, move the database to a free port.
+
+   ```sh
+   sed -i 's|@127.0.0.1:5432/|@127.0.0.1:<port>/|' .env
+   echo 'POSTGRES_PORT=<port>' >> .env
+   ```
+
+   Do not open `.env` in an editor while someone can see your screen. It holds the token. [Configuration](configuration.md#process-settings) lists every variable.
 
 4. Start PostgreSQL. Check first that no database volume exists yet.
 
@@ -575,13 +588,11 @@ Do this once the first match night after the switch has passed without a rollbac
 
 6. Change the backup line in the crontab with `crontab -e`. Replace `$HOME/repos/rsc-new/scripts/db_backup.sh` with `$HOME/repos/rsc/scripts/db_backup.sh`.
 
-7. Remove the temporary checkout and the cutover copies. The copies hold every server's API keys.
+7. Remove the temporary checkout and the cutover copies. The copies hold every server's API keys. If you want a record of Red's last state, move `~/rsc-cutover/rscbot2-data.tar.gz` somewhere private first.
 
    ```sh
    \rm -rf ~/repos/rsc-new ~/rsc-cutover
    ```
-
-   Keep `~/rsc-cutover/rscbot2-data.tar.gz` somewhere private first if you want a record of Red's last state.
 
 ### Keep the Red backup for the other two instances
 
@@ -642,7 +653,7 @@ A restart cannot fix any of these, so the unit stays stopped. `systemctl status 
 |---|---|
 | `DISCORD_TOKEN, DATABASE_URL and OWNER_IDS are not set`, or names some of them | The bot did not find `.env`, or the values are empty. Check that `.env` is in the folder named by `WorkingDirectory=`, and check the names with `cut -d= -f1 .env` |
 | `<NAME> is invalid` | Correct that value in `.env`. `OWNER_IDS` takes numbers separated by commas |
-| `Discord rejected DISCORD_TOKEN` | The token in `.env` is not the bot's current token. If someone reset it in the developer portal, Red's copy is out of date too. Put the new token in `.env` with an editor, and do not paste it into the terminal |
+| `Discord rejected DISCORD_TOKEN` | The token in `.env` is not the bot's current token. If someone reset it in the developer portal, Red's copy is out of date too. Replace the `DISCORD_TOKEN=` line in `.env` with an editor. Do not type the token on a command line, where the shell history keeps it |
 | `Discord refused the privileged intents` | Turn on the Presence, Server Members and Message Content intents on the application's **Bot** page in the developer portal |
 | `The database schema is at` | The database lacks a migration. Run `env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head` from the checkout |
 | `The log folder ... cannot be written` | Under the unit, systemd creates `/var/log/rsc-bot`. A start by hand writes to `logs/` in the checkout, which must belong to your user |

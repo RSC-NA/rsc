@@ -9,7 +9,7 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 | League staff or a player wanting to know what the bot does | [Staff guide](staff-guide.md) |
 | Setting up the bot in a server | [Configuration](configuration.md) |
 | Running the production bot | [Deployment](deployment.md), then [Operations](operations.md) |
-| Moving production off Red-DiscordBot | [Migration from Red](migration-from-red.md) |
+| Moving production off Red-DiscordBot | [Move the production bot off Red-DiscordBot](migration-from-red.md) |
 | A developer new to the codebase | [Development](development.md), then [Architecture](architecture.md) |
 | Looking for one feature | [Modules](modules/README.md) |
 
@@ -24,7 +24,7 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 
 - [Deployment](deployment.md): installing on the VPS, the systemd unit, updating, backups and restore, the bot in a container, the network, secrets, and what to check before a match night.
 - [Operations](operations.md): logs, health checks, and fixes for common problems.
-- [Migration from Red](migration-from-red.md): the one-time move of the production bot off Red-DiscordBot, the checks after it, and the rollback to Red.
+- [Move the production bot off Red-DiscordBot](migration-from-red.md): the one-time move of the production bot off Red-DiscordBot, the checks after it, and the rollback to Red.
 - [Member data](member-data.md): what the bot stores about members, where, and for how long.
 - [External services](external-services.md): the RSC API, the Dev League site, ballchasing.com and OpenAI.
 - [Scripts](scripts.md): the one-off utilities in `scripts/`.
