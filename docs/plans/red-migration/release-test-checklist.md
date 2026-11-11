@@ -2,7 +2,7 @@
 
 Everything to test on the final build before the bot is cut over from Red. This is a running list. Items are added as the migration finds things worth checking, and nothing is ticked until it has passed on the final build, even if it was seen working earlier.
 
-Run sections 1 to 11 on the dev bot or a staging bot. Sections 12 and 13 need the production host. Where an item was already seen working during development, the note says when and on what.
+Run sections 1 to 11 on the dev bot or a staging bot. Section 11 also needs a machine with systemd and `sudo`. Sections 12 and 13 need the production host. Where an item was already seen working during development, the note says when and on what.
 
 ## 1. Automated gates, on a clean checkout of the release commit
 
@@ -147,15 +147,70 @@ Builds that do not start. The old build posts a red card that mentions the owner
 
 ## 11. Deployment files
 
-To be filled in when Phase 5 is reviewed. At least the following.
+The automated tests cover the unit file as text, the compose file as Docker resolves it, the backup script with stand-ins for `docker` and `gcloud`, `/healthz` and the schema check. None of them starts a real systemd unit, uploads to the bucket or logs in to Discord. The checks below are the first that do. Run the unit checks on a machine with systemd where you have `sudo`. A staging host or a virtual machine is enough. [docs/deployment.md](../../deployment.md) has every command.
 
-- [ ] The systemd unit starts the bot after PostgreSQL and restarts it after a crash.
-- [ ] A missing setting (exit code 2) does not put the unit into a restart loop.
-- [ ] The unit sets `UV_NO_DEV=1`, so `/dev update` keeps the virtual environment free of the dev group, as production's is today.
-- [ ] After a host reboot, PostgreSQL and the bot both come back by themselves.
-- [ ] With PostgreSQL stopped, settings still read, and the bot recovers by itself when the database returns.
-- [ ] The backup job produces a dump, and the dump restores into a scratch database.
-- [ ] The Docker image builds and the bot container starts with `--check`.
+Automated, on the release commit:
+
+- [ ] `python3 -I docs/plans/red-migration/tools/mutate_deploy.py --image` reports every mutation as caught.
+- [ ] `systemd-analyze verify deploy/rsc-bot.service` exits 0 and prints no line that names `rsc-bot.service`.
+- [ ] `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot` ends with `check_image: rsc-bot passed`.
+- [ ] The `image` job is green in CI.
+
+The systemd unit:
+
+- [ ] Following "Install from nothing" in the deployment guide from step 1 on a clean user account ends with a running bot.
+- [ ] After `sudo cp` and the two edits, `git status` in the checkout is clean.
+- [ ] `systemctl is-active rsc-bot.service` prints `active`, and `systemctl show rsc-bot.service -p MainPID` names a `python -m rsc` process that runs as the bot's user.
+- [ ] `/var/lib/rsc-bot` and `/var/log/rsc-bot` exist, belong to the bot's user and have mode 0700. `rsc.log` and `llm-debug.log` are in the log folder, with mode 0600.
+- [ ] `journalctl -u rsc-bot.service` shows the same lines as `rsc.log`, as plain text.
+- [ ] `sudo systemctl stop rsc-bot.service` logs "Stop signal received. Closing the bot." and the unit ends as inactive, not failed.
+- [ ] `sudo kill -9` on the bot's process is followed by a new start about 5 seconds later.
+- [ ] With `DISCORD_TOKEN` removed from `.env`, a start prints the one line that names it and the unit stays stopped, with no restart loop. `systemctl status` shows exit code 2.
+- [ ] `/dev update` with nothing new replies "Already up to date." This proves the unit's `PATH` reaches `git` and `uv`. A reply that names `uv` means `${HOME}` in `ExecStart=` did not resolve to the user's home.
+- [ ] A `/dev update` with new commits restarts the bot under systemd and posts the report, and `.venv/bin/python -c "import pytest"` still fails afterwards, which shows `UV_NO_DEV=1` reached `uv sync`.
+- [ ] A `/dev update` to a build that crashes on every start is rolled back on the third start, and the unit is active on the old commit afterwards, not failed. This is the check that no start limit stops the rollback.
+- [ ] `sudo systemctl restart rsc-bot.service` five times in ten seconds leaves the unit active.
+- [ ] After a host reboot, the database container and the bot both come back by themselves. The journal may show one or two failed starts before PostgreSQL accepts connections.
+
+The schema check:
+
+- [ ] With the bot stopped, pointing `DATABASE_URL` at an empty database and starting the unit prints one line that says to run `alembic upgrade head`, and the unit stays stopped with exit code 2.
+- [ ] After `alembic upgrade head`, the unit starts.
+- [ ] After a `/dev update` that adds a migration is rolled back, the old build starts and logs one line that begins "The database schema is at".
+
+`/healthz`:
+
+- [ ] `curl -s -w ' %{http_code}\n' localhost:8008/healthz` prints `{"status": "ok", "failed": []} 200` once the bot is connected.
+- [ ] In the first seconds after a start it prints a `503` that names `gateway`.
+- [ ] With `docker compose stop db`, it prints a `503` that names `database` within about 2 seconds. Settings commands still answer. After `docker compose start db` it prints `200` again with no restart of the bot.
+- [ ] The reply holds no guild name, ID or count.
+
+The database container and the network:
+
+- [ ] `docker compose up -d db` starts only `rsc-bot-db-1`. `docker compose config --services` lists only `db`.
+- [ ] `docker volume ls` shows `rsc-bot_pgdata`. In a copy of the checkout under another folder name, `docker compose config` still begins with `name: rsc-bot`.
+- [ ] `ss -ltn | grep -E ':(8008|5432)\b'` shows only `127.0.0.1:` and `[::1]:` addresses.
+- [ ] From another machine, `curl http://<host address>:8008/healthz` and a connection to port 5432 are both refused.
+- [ ] `stat -c '%a %U' ~/repos/rsc/.env` prints `600` and the bot's user.
+
+Backups:
+
+- [ ] `scripts/db_backup.sh` exits 0, writes `~/backup/rsc_bot_db.dump` with mode 0600, and uploads it. `gcloud storage ls -l gs://rsc-storage-bucket/rsc_bot_db.dump` shows the new object. The upload was never run during development, because the dev box has no `gcloud`.
+- [ ] The cron line runs it, and `~/backup/db_backup.log` shows the run.
+- [ ] With the database container stopped, the script exits non-zero and the previous dump is unchanged (compare `sha256sum` before and after).
+- [ ] "Check that a dump restores" in the deployment guide loads the dump into `rsc_restore`, and the settings rows are there.
+- [ ] The full restore in the guide, run on staging, brings back a setting that was changed after the dump to its dumped value.
+- [ ] The Red backup, `scripts/bot_backup.sh`, still runs from its own cron line.
+
+The bot in a container. Run these on staging with the unit stopped, never beside a running bot on the same token:
+
+- [ ] `docker compose --profile bot up -d --build` starts `rsc-bot-bot-1`, and `docker compose --profile bot ps` shows it `healthy` once the bot is connected.
+- [ ] Against an empty database, the container migrates it and then starts.
+- [ ] `docker compose --profile bot exec bot id` shows uid 10001, not root.
+- [ ] `ss -ltn` on the host shows the bot's port on `127.0.0.1` only, and the website's webhook still reaches it.
+- [ ] `/dev update` in Discord replies that the bot is not running from a git checkout and is updated with a new image.
+- [ ] `docker compose --profile bot stop bot` logs "Stop signal received. Closing the bot." and the container exits with code 0.
+- [ ] After `docker compose --profile bot up -d --force-recreate bot`, `/logs tail` still shows lines from before, which shows that the log volume persists.
 
 ## 12. Cutover rehearsal
 

@@ -15,7 +15,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 3a. Replace the Red runner | Done. `RSCBot`, `python -m rsc`, `BotSettings`, `RSCTree`, logging, the codemod, the command allowlist and `/dev sync`. Red is removed and `scripts/red_remaining.py --gate` exits 0 |
 | 3b. The bot-owned API service | Done. `ApiService` in `rsc/api.py` |
 | 4. Self-update from Discord | Done. `/dev update`, the update guard, the report after the restart. See [What Phase 4 settled](#what-phase-4-settled) |
-| 5. Deployment files | Not started |
+| 5. Deployment files | Done. `deploy/rsc-bot.service`, `compose.yaml`, `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz`, the schema check at startup. See [What Phase 5 settled](#what-phase-5-settled) |
 | 6. Cutover guide | Not started |
 
 The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red in the code, and `--gate` has exited 0 since Phase 3a. The migration is done when production has been cut over with the guide from Phase 6.
@@ -133,7 +133,7 @@ The systemd unit decides whether the update and the rollback work. It needs:
 - A user that owns the checkout, `.venv` and uv's cache, and can fetch `origin` with no password prompt. Any `ProtectSystem=` or `ReadOnlyPaths=` hardening has to leave those writable.
 - The default `KillMode=control-group`, so a stop during an update also ends the step that is running. The next start then restores the old commit.
 
-The bot container gets none of this. An image holds no git checkout, so `/dev update` there replies that nothing was changed. The compose docs should say that a container is updated by pulling a new image.
+The bot container gets none of this. An image holds no git checkout, so `/dev update` there replies that the bot is not running from a git checkout and is updated with a new image.
 
 ## Phase 5. Deployment files
 
@@ -143,6 +143,24 @@ The bot container gets none of this. An image holds no git checkout, so `/dev up
 4. `GET /healthz` on the web app.
 
 Check: the image builds in CI. The unit file passes `systemd-analyze verify`.
+
+Phase 5 did all four steps and both checks pass. It also added a schema check at startup. The operator's guide is [docs/deployment.md](../../deployment.md). Nothing was installed on a host, so the unit has not run under a real systemd yet. Section 11 of the [release test checklist](release-test-checklist.md) lists what to check there.
+
+### What Phase 5 settled
+
+- **The unit is edited in two places.** `User=` and `WorkingDirectory=` are the only lines that name the host. `ExecStart=` runs `/usr/bin/env PATH=${HOME}/.local/bin:... .venv/bin/python -m rsc`, so the interpreter is named relative to the checkout and `PATH` takes the home directory from the `HOME` that systemd sets for `User=`. `systemd-analyze verify` passes on the file as shipped, with no placeholder to replace.
+- **`systemd-analyze verify` exits 0 on an unknown key.** It only prints a warning. `tests/test_deploy_unit.py` fails on any output line that names the unit, and also checks each setting that `/dev update` needs.
+- **No start limit.** The unit sets `StartLimitIntervalSec=0`. With `RestartSec=5` the default limit is never reached by the bot alone, but a few `systemctl restart` runs by hand during a rollback would reach it.
+- **Hardening stops short of the home directory.** `ProtectSystem=full`, `PrivateTmp=`, `PrivateDevices=`, `NoNewPrivileges=` and four kernel protections. `ProtectSystem=strict` and `ProtectHome=` would stop `/dev update` from writing the checkout, `.venv` and uv's cache.
+- **The compose project is named `rsc-bot`.** The database volume is `rsc-bot_pgdata` whatever the checkout folder is called. A database that was started under a folder name stays in its old volume. `COMPOSE_PROJECT_NAME` in `.env` selects it again.
+- **The bot container migrates before it starts.** Its command is `alembic upgrade head && exec python -m rsc`, because nothing else runs migrations for a container. `/dev update` there replies with the new outcome `NoCheckout`, which says to get a new image.
+- **The listener binds `0.0.0.0` only in the compose service.** The image keeps the default of `localhost`, so a container run with host networking does not open the port. The compose file publishes it on `127.0.0.1` only.
+- **`/healthz` answers within its timeout.** A probe that the database does not answer in 2 seconds is cancelled and not awaited, because the driver took 2 more seconds to drop the connection when the database was paused. Passing probes are left out of the access log.
+- **A schema that is behind stops the start with exit code 2.** `Store.start()` compares `alembic_version` with the revisions in the code. With an update waiting, exit code 2 becomes a rollback, as it does for a missing setting. A revision the code does not know counts as ahead, and the bot starts and logs one line.
+- **One case where that rollback is not needed.** `/dev update` migrates the database of the running process, which read `DATABASE_URL` at its own start. If `.env` was pointed at another database since then, the new build finds that database behind and the update is rolled back. The old build then starts on the new database, and a second `/dev update` migrates it and succeeds.
+- **The backup replaces the local dump only when the new one is complete.** `scripts/db_backup.sh` writes to a temporary file beside the dump and renames it. A failed upload leaves the new dump on disk and exits non-zero. `scripts/bot_backup.sh` stays until the rollback window after the cutover has passed.
+- **A dump restores only into an empty database.** `pg_restore` fails on a database that `alembic upgrade head` has already created tables in. The restore steps create the database and do not migrate it.
+- `tools/mutate_deploy.py` breaks the deployment files and the two new checks one behaviour at a time, and checks that a test fails each time.
 
 ## Phase 6. Cutover guide
 

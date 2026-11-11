@@ -78,7 +78,7 @@ class Store:
             raise
 
     async def ping(self) -> None:
-        """Raise unless the database answers. `/healthz` calls this."""
+        """Raise unless the database answers a trivial query."""
         await self._db.ping()
 
     def lobby_book(self, kind: LobbyKind, card_type: type[C]) -> LobbyBook[C]:

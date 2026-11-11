@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`). Phase 5 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`) and Phase 5 (the deployment files). Phase 6, the cutover guide, has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -40,7 +40,7 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 3a. Replace the Red runner | Done. `RSCBot` (`rsc/bot.py`), the entry point (`rsc/__main__.py`), `BotSettings` (`rsc/config.py`), `RSCTree` (`rsc/tree.py`), logging (`rsc/logsetup.py`), `/dev sync` (`rsc/dev.py`), the codemod (`tools/codemod_red_runner.py`). Red, `pip`, `trio`, the `info.json` files and the requirements exports are gone |
 | 3b. The bot-owned API service | Done, 5 commits. `ApiService` (`rsc/api.py`) is `bot.api`. It reads each guild's url, key and league from the settings cache on every call and holds the one long-lived client per guild. `_api_conf`, `_api_clients`, `_league`, `api_client`, `close_api_clients`, `prepare_api`, `prepare_league` and the `apicall` decorator are gone. The codemod is `tools/codemod_api_service.py` |
 | 4. Self-update from Discord | Done. Owner-only `/dev update` (`rsc/dev.py`, `rsc/update.py`), the update guard that runs before the bot is imported (`rsc/bootguard.py`, `rsc/__main__.py`, `rsc/launch.py`), the report after the restart, the `STATE_DIRECTORY` setting, and a wider expand-only migration lint. Three startup fixes from the operator's live test went in beside it. See "What Phase 4 left" below |
-| 5. Deployment files | Not started |
+| 5. Deployment files | Done. The systemd unit (`deploy/rsc-bot.service`), the named compose project with a `bot` service behind a profile (`compose.yaml`), the `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz` (`rsc/health.py`), the schema check at startup (`rsc/db/schema.py`), and the rewritten [docs/deployment.md](../../deployment.md). See "What Phase 5 left" below |
 | 6. Cutover guide | Not started |
 
 The decision trail is [decisions.tsv](decisions.tsv). Render it with `column -s$'\t' -t docs/plans/red-migration/decisions.tsv | less -S`.
@@ -58,7 +58,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass. At the end of Phase 4, 2862 tests pass.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass. At the end of Phase 4, 2862 tests pass. At the end of Phase 5, 2948 tests pass.
 
 ## What comes next, in order
 
@@ -75,7 +75,7 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
    - Remove `red-discordbot`, `pip`, `trio`, the three `info.json` files, the requirements exports and their hooks. Re-enable `uv audit` and update the CI runtime job, which imports `redbot`.
    - `rsc/__init__.py` imports the whole cog and Red. So every `alembic` run loads Red and takes about 2.3 s until Phase 3 replaces that file.
 4. **Phase 4: `/dev update`.** Done. [plan.md](plan.md) has "What Phase 4 settled" and "What Phase 5 must provide for `/dev update`". The operator's steps are in [docs/operations.md](../../operations.md#updating-with-dev-update). Run `/dev update` from Discord on the staging token as part of the live check in item 2. It needs a service manager or a manual start after the bot stops.
-5. **Phase 5: deployment files** (systemd unit, production compose for Postgres, `pg_dump` backup job, bot Dockerfile and compose service, `/healthz`).
+5. **Phase 5: deployment files.** Done. [plan.md](plan.md) has "What Phase 5 settled", and [docs/deployment.md](../../deployment.md) is the operator's guide.
 6. **Phase 6: the cutover guide**, `docs/migration-from-red.md`. It covers pre-flight, a staging run, export and import, cutover, checks after cutover, and rollback to Red.
 
 ## What Phase 4 left
@@ -85,6 +85,14 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 - **One decision for the operator.** When a rollback cannot finish, because `uv sync --locked` or `git reset` fails, the bot stays down and retries on every start. It is never run on old code with the new build's dependencies. The other choice is to start anyway and say so in the report.
 - **A Python version change is refused.** `/dev update` refuses commits that change `.python-version`, because `uv sync` would rebuild the virtual environment under the running bot. The reply and [docs/operations.md](../../operations.md#what-the-host-must-provide) tell the operator to do that one by hand.
 - **Three startup fixes from the live test.** A `--sync` start now syncs in the background, so a slow answer from Discord no longer holds the bot offline. A rejected token or a missing privileged intent prints one line and exits with code 2. discord.py no longer warns about PyNaCl and davey.
+
+## What Phase 5 left
+
+- **Nothing ran on a host.** The unit passes `systemd-analyze verify` under systemd 249, 252 and 255, and every setting `/dev update` needs is tested as text. It has not been started by a real systemd. That `${HOME}` in `ExecStart=` resolves to the home of `User=` comes from systemd's documentation. Section 11 of the [release test checklist](release-test-checklist.md) checks it with `/dev update`.
+- **The upload was not run.** The dev box has no `gcloud`. The dump and the restore were proved against a throwaway database, with the upload replaced by a local copy.
+- **The dev box's databases keep their old volumes.** `compose.yaml` now names the project `rsc-bot`. The live-test database is the project `rsc-migrate-off-red`, and `docker compose` in the worktree no longer finds it by default. Add `COMPOSE_PROJECT_NAME=rsc-migrate-off-red` to that checkout's `.env`, or pass `-p rsc-migrate-off-red`.
+- **Rerun the proof.** `python3 -I docs/plans/red-migration/tools/mutate_deploy.py` breaks the deployment files and the new checks one behaviour at a time, in about six minutes. `--image` adds the Dockerfile's mutations and a minute more. `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot` checks the image.
+- **Three things for the cutover guide.** Copy the unit before editing it, because an edited `deploy/rsc-bot.service` makes the checkout dirty and `/dev update` refuses it. Move `SENTRY_DSN` from the old unit's drop-in into `.env`. Replace the weekly `bot_backup.sh` cron line only after the rollback window, and add the `db_backup.sh` line at cutover.
 
 ## Decided on 2026-11-10
 
