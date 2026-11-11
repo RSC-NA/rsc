@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from dataclasses import dataclass
 
 import discord
 from discord.ext import commands
@@ -24,6 +25,15 @@ COG_EXTENSION = "rsc.cog"
 SYNC_SLOW_AFTER = 10.0
 # Holds the hash of the command list Discord was last sent, in the state directory.
 SYNCED_HASH_FILE = "synced_commands.sha256"
+
+
+@dataclass(frozen=True, slots=True)
+class SyncResult:
+    """What a sync did to Discord's command list. Names are top-level commands, sorted."""
+
+    registered: tuple[str, ...]
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
 
 
 class SyncRefusedError(Exception):
@@ -115,7 +125,7 @@ class RSCBot(commands.AutoShardedBot):
         try:
             await self.sync_commands()
         except SyncRefusedError as exc:
-            log.error(str(exc))
+            log.error(f"Not synced. {exc}")
         except Exception as exc:
             log.error(f"The command sync failed. {type(exc).__name__}: {exc}")
         finally:
@@ -126,8 +136,8 @@ class RSCBot(commands.AutoShardedBot):
         await self.load_extension(DEV_EXTENSION)
         await self.load_extension(COG_EXTENSION)
 
-    async def sync_commands(self) -> list[str]:
-        """Register the tree's commands with Discord. Returns the names Discord now lists.
+    async def sync_commands(self) -> SyncResult:
+        """Register the tree's commands with Discord. Returns what Discord lists now and what changed.
 
         A sync replaces Discord's whole list. With the RSC cog not loaded the tree holds only
         `/dev`, and sending that would delete every other command for every member, so it is refused.
@@ -135,16 +145,26 @@ class RSCBot(commands.AutoShardedBot):
         missing = SYNCED_COMMANDS - {command.name for command in self.tree.get_commands()}
         if missing:
             raise SyncRefusedError(
-                f"Not synced. {len(missing)} commands are not loaded, and a sync now would remove them from Discord. "
+                f"{len(missing)} commands are not loaded, and a sync now would remove them from Discord. "
                 "Fix the RSC cog and restart the bot first."
             )
-        names = sorted(command.name for command in await self.tree.sync())
-        log.info(f"Synced {len(names)} commands with Discord: {', '.join(names)}")
+        # Discord answers a sync with the new list only, so the old one is read first.
+        before = {command.name for command in await self.tree.fetch_commands()}
+        after = {command.name for command in await self.tree.sync()}
+        result = SyncResult(
+            registered=tuple(sorted(after)),
+            added=tuple(sorted(after - before)),
+            removed=tuple(sorted(before - after)),
+        )
+        log.info(
+            f"Synced {len(result.registered)} commands with Discord. "
+            f"Added: {', '.join(result.added) or 'none'}. Removed: {', '.join(result.removed) or 'none'}."
+        )
         try:
             bootguard.write_private(self.settings.state_directory / SYNCED_HASH_FILE, command_list_hash(self.tree))
         except OSError as exc:
             log.warning(f"The sync could not be recorded in {self.settings.state_directory} ({exc.strerror}).")
-        return names
+        return result
 
     def sync_record(self) -> SyncRecord:
         """Whether the commands loaded now are the ones Discord was last sent."""

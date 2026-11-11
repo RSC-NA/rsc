@@ -20,11 +20,13 @@ from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, configure_logging
 from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
+from rsc.update import SyncRecord
 
-from .discord_wire import APPLICATION_ID, CHANNEL_ID, connect_wire, deliver_interaction, slash_command
+from .discord_wire import APPLICATION_ID, CHANNEL_ID, Card, Wire, connect_wire, deliver_interaction, discord_lists, slash_command
 
 OWNER_ID = 1001
 MEMBER_ID = 2002
+SYNC_FOOTNOTE = "-# Changed options and descriptions were sent too. They are not listed here."
 
 
 def _settings(database_url: str = "postgresql://offline.invalid/offline") -> BotSettings:
@@ -59,6 +61,12 @@ def _rsc_cog(bot: RSCBot) -> RSC:
 def _startup_sync(bot: RSCBot) -> asyncio.Task[None]:
     assert bot.startup_sync is not None
     return bot.startup_sync
+
+
+async def _start_with_sync(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
+    """Take a `--sync` start through setup. The wire goes in after the cog has loaded and before the sync task first runs."""
+    await bot.setup_hook()
+    return connect_wire(bot, monkeypatch)
 
 
 def _listener_address(bot: RSCBot) -> tuple[str, int]:
@@ -221,17 +229,69 @@ class TestDevSync:
         assert group.default_permissions == discord.Permissions(administrator=True)
         assert group.guild_only is True
 
-    async def test_an_owner_syncs_the_allowlist_and_is_told_what_was_synced(self, started, monkeypatch):
+    async def test_an_owner_syncs_the_allowlist_and_is_shown_what_was_added_and_removed(self, started, monkeypatch):
         wire = connect_wire(started, monkeypatch)
+        wire.commands = discord_lists("retired", *sorted(SYNCED_COMMANDS - {"whatami", "dev"}))
 
         await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
 
-        (sync,) = wire.to("/commands")
+        (sync,) = wire.to("/commands", "PUT")
         assert {command["name"] for command in sync.body} == SYNCED_COMMANDS
         (reply,) = wire.to("/webhooks/")
-        assert reply.message["content"].startswith("Synced 62 commands with Discord.\n`/8ball` `/accolades` ")
-        assert all(f"`/{name}`" in reply.message["content"] for name in SYNCED_COMMANDS)
-        assert reply.message["flags"] == discord.MessageFlags(ephemeral=True).value
+        assert reply.card == Card(
+            title="Commands synced",
+            body=(
+                f"Discord now lists **{len(SYNCED_COMMANDS)}** commands for the bot.",
+                "**Added (2)**\n`/dev` `/whatami`",
+                "**Removed (1)**\n`/retired`",
+                SYNC_FOOTNOTE,
+            ),
+            colour=discord.Colour.green(),
+            ephemeral=True,
+        )
+
+    async def test_a_sync_that_changes_no_name_says_so(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+        wire.commands = discord_lists(*SYNCED_COMMANDS)
+
+        await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        (reply,) = wire.to("/webhooks/")
+        assert reply.card == Card(
+            title="Commands synced",
+            body=(
+                f"Discord now lists **{len(SYNCED_COMMANDS)}** commands for the bot.",
+                "No commands were added or removed.",
+                SYNC_FOOTNOTE,
+            ),
+            colour=discord.Colour.green(),
+            ephemeral=True,
+        )
+
+    async def test_a_sync_discord_rejects_is_a_red_card_and_is_not_recorded(self, started, monkeypatch, caplog):
+        wire = connect_wire(started, monkeypatch)
+        answer = started.http.request
+
+        async def reject_the_sync(route, **kwargs):
+            if route.method == "PUT":
+                raise discord.HTTPException(MagicMock(status=500, reason="Internal Server Error"), "Discord is having a bad day")
+            return await answer(route, **kwargs)
+
+        monkeypatch.setattr(started.http, "request", reject_the_sync)
+
+        with caplog.at_level(logging.ERROR, logger="rsc.dev"):
+            await deliver_interaction(started, slash_command("dev", "sync", user_id=OWNER_ID))
+
+        (reply,) = wire.to("/webhooks/")
+        assert reply.card == Card(
+            title="Sync failed",
+            body=("Discord answered 500. The command list is unchanged. The log has the details.",),
+            colour=discord.Colour.red(),
+            ephemeral=True,
+        )
+        assert started.sync_record() is SyncRecord.UNKNOWN
+        (record,) = [record for record in caplog.records if record.name == "rsc.dev"]
+        assert record.exc_info is not None
 
     async def test_a_non_owner_is_refused_and_nothing_is_synced(self, started, monkeypatch):
         wire = connect_wire(started, monkeypatch)
@@ -266,14 +326,13 @@ class TestStartup:
         bot = started
         wire = connect_wire(bot, monkeypatch)
 
-        names = await bot.sync_commands()
+        result = await bot.sync_commands()
 
-        (request,) = wire.sent
-        assert request.method == "PUT"
+        (request,) = wire.to("/commands", "PUT")
         assert request.url.endswith(f"/applications/{APPLICATION_ID}/commands")
         assert {command["name"] for command in request.body} == SYNCED_COMMANDS
         assert UNPUBLISHED_COMMANDS.isdisjoint(command["name"] for command in request.body)
-        assert set(names) == SYNCED_COMMANDS
+        assert set(result.registered) == SYNCED_COMMANDS
 
     @pytest.mark.parametrize("name", sorted(UNPUBLISHED_COMMANDS))
     async def test_an_unpublished_command_cannot_be_invoked(self, started, monkeypatch, name):
@@ -317,19 +376,24 @@ class TestStartup:
 
     async def test_a_sync_start_syncs_once_after_the_commands_are_loaded(self, migrated_url, monkeypatch):
         bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
-        loaded: list[set[str]] = []
-
-        async def sync() -> list:
-            loaded.append({command.name for command in bot.tree.get_commands()})
-            return []
-
-        monkeypatch.setattr(bot.tree, "sync", sync)
 
         async with bot:
-            await bot.setup_hook()
+            wire = await _start_with_sync(bot, monkeypatch)
             await _startup_sync(bot)
 
-        assert loaded == [set(SYNCED_COMMANDS)]
+        (sync,) = wire.to("/commands", "PUT")
+        assert {command["name"] for command in sync.body} == SYNCED_COMMANDS
+
+    async def test_a_sync_start_logs_what_was_added_and_removed(self, migrated_url, monkeypatch, caplog):
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+
+        with caplog.at_level(logging.INFO, logger="rsc.bot"):
+            async with bot:
+                wire = await _start_with_sync(bot, monkeypatch)
+                wire.commands = discord_lists("retired", *sorted(SYNCED_COMMANDS - {"whatami", "dev"}))
+                await _startup_sync(bot)
+
+        assert f"Synced {len(SYNCED_COMMANDS)} commands with Discord. Added: dev, whatami. Removed: retired." in caplog.messages
 
     async def test_a_sync_start_does_not_wait_for_discord_and_closing_cancels_the_sync(self, migrated_url, monkeypatch, caplog):
         """Discord took 46 s to answer a repeated sync. The bot has to connect meanwhile."""
@@ -348,7 +412,7 @@ class TestStartup:
 
         with caplog.at_level(logging.INFO, logger="rsc.bot"):
             async with bot:
-                await asyncio.wait_for(bot.setup_hook(), timeout=5)
+                await asyncio.wait_for(_start_with_sync(bot, monkeypatch), timeout=5)
                 await asyncio.sleep(0)
                 assert not _startup_sync(bot).done()
                 assert _rsc_cog(bot) is not None
@@ -370,7 +434,7 @@ class TestStartup:
 
         with caplog.at_level(logging.INFO, logger="rsc.bot"):
             async with bot:
-                await bot.setup_hook()
+                await _start_with_sync(bot, monkeypatch)
                 await asyncio.sleep(0.05)
                 slow = [record for record in caplog.records if record.name == "rsc.bot" and record.levelno == logging.WARNING]
                 answered.set()
@@ -389,7 +453,7 @@ class TestStartup:
 
         with caplog.at_level(logging.INFO, logger="rsc.bot"):
             async with bot:
-                await bot.setup_hook()
+                await _start_with_sync(bot, monkeypatch)
                 await _startup_sync(bot)
                 await asyncio.sleep(0.05)
 
@@ -401,7 +465,7 @@ class TestStartup:
 
         with caplog.at_level(logging.INFO, logger="rsc.bot"):
             async with bot:
-                await bot.setup_hook()
+                await _start_with_sync(bot, monkeypatch)
                 await _startup_sync(bot)
 
                 assert not bot.is_closed()
@@ -496,8 +560,12 @@ class TestStartup:
 
         assert wire.to("/commands") == []
         (reply,) = wire.to("/webhooks/")
-        assert reply.message["content"].startswith("Not synced. 61 commands are not loaded")
-        assert "Not synced." in caplog.text
+        reason = (
+            f"{len(SYNCED_COMMANDS) - 1} commands are not loaded, and a sync now would remove them from Discord. "
+            "Fix the RSC cog and restart the bot first."
+        )
+        assert reply.card == Card(title="Not synced", body=(reason,), colour=discord.Colour.red(), ephemeral=True)
+        assert f"Not synced. {reason}" in caplog.text
 
     async def test_a_cog_that_fails_to_load_leaves_the_bot_up_with_the_dev_commands(self, migrated_url, monkeypatch, caplog):
         bot = RSCBot(_settings(_dsn(migrated_url)))

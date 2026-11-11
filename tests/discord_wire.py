@@ -36,6 +36,20 @@ MESSAGE: Any = {
 }
 
 
+CONTAINER, TEXT_DISPLAY, SEPARATOR = 17, 10, 14
+
+
+@dataclass(frozen=True)
+class Card:
+    """A Components V2 message that is one container, read back from the payload Discord would get."""
+
+    title: str
+    # The text displays under the title, in order. Separators are left out.
+    body: tuple[str, ...]
+    colour: discord.Colour | None
+    ephemeral: bool
+
+
 @dataclass
 class Sent:
     """One HTTP request the bot made."""
@@ -49,13 +63,41 @@ class Sent:
         """The message fields, wherever this kind of request carries them."""
         return self.body.get("data", self.body)
 
+    @property
+    def card(self) -> Card:
+        """The message as a card. Fails when it is anything but one container of a title and text."""
+        message = self.message
+        flags = discord.MessageFlags._from_value(message.get("flags", 0))
+        assert flags.components_v2, f"not a Components V2 message: {message}"
+        assert not message.get("content") and not message.get("embeds"), f"a card carries no content or embed: {message}"
+        (container,) = message["components"]
+        assert container["type"] == CONTAINER, container
+        parts = container["components"]
+        assert {part["type"] for part in parts} <= {TEXT_DISPLAY, SEPARATOR}, parts
+        title, *body = (part["content"] for part in parts if part["type"] == TEXT_DISPLAY)
+        assert title.startswith("## "), title
+        colour = container.get("accent_color")
+        return Card(title.removeprefix("## "), tuple(body), None if colour is None else discord.Colour(colour), flags.ephemeral)
+
 
 @dataclass
 class Wire:
     sent: list[Sent] = field(default_factory=list)
+    # The commands Discord lists for the bot. A sync replaces them, and a fetch reads them.
+    commands: list[Any] = field(default_factory=list)
 
-    def to(self, url_part: str) -> list[Sent]:
-        return [request for request in self.sent if url_part in request.url]
+    def to(self, url_part: str, method: str | None = None) -> list[Sent]:
+        return [request for request in self.sent if url_part in request.url and method in (None, request.method)]
+
+
+def _listed(number: int, command: Any) -> Any:
+    """A command as Discord lists it, which is the command it was sent plus what Discord adds."""
+    return dict(command, id=str(number), application_id=str(APPLICATION_ID), version="1")
+
+
+def discord_lists(*names: str) -> list[Any]:
+    """Top-level commands as Discord lists them, for `Wire.commands` in a test that needs some there before a sync."""
+    return [_listed(n, {"name": name, "description": "A command", "type": 1}) for n, name in enumerate(names, 1)]
 
 
 def connect_wire(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
@@ -66,8 +108,10 @@ def connect_wire(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
         body = kwargs.get("json")
         wire.sent.append(Sent(route.method, route.url, body))
         if route.url.endswith("/commands"):
-            # Discord answers a bulk command update with the commands it now holds.
-            return [dict(command, id=str(n), application_id=str(APPLICATION_ID), version="1") for n, command in enumerate(body or [], 1)]
+            if route.method == "PUT":
+                wire.commands = [_listed(n, command) for n, command in enumerate(body or [], 1)]
+            # Discord answers a bulk command update with the commands it now holds, as it answers a fetch.
+            return wire.commands
         return MESSAGE
 
     async def interaction_request(self: AsyncWebhookAdapter, route: Any, **kwargs: Any) -> Any:

@@ -7,7 +7,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from rsc.bot import RSCBot, SyncRefusedError
+from rsc.bot import RSCBot, SyncRefusedError, SyncResult
 from rsc.update import Change, Restarting, describe, report_pending_update
 
 log = logging.getLogger("rsc.dev")
@@ -15,6 +15,33 @@ log = logging.getLogger("rsc.dev")
 
 async def _is_owner(interaction: discord.Interaction[RSCBot]) -> bool:
     return await interaction.client.is_owner(interaction.user)
+
+
+def _card(title: str, *body: str | discord.ui.Separator, colour: discord.Colour) -> discord.ui.LayoutView:
+    """A reply as one container. The colour of its stripe says how the command went."""
+    texts = (discord.ui.TextDisplay(part) if isinstance(part, str) else part for part in body)
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(discord.ui.Container(discord.ui.TextDisplay(f"## {title}"), *texts, accent_colour=colour))
+    return view
+
+
+def _names(names: tuple[str, ...]) -> str:
+    return " ".join(f"`/{name}`" for name in names)
+
+
+def _sync_card(result: SyncResult) -> discord.ui.LayoutView:
+    """The reply to a sync. It shows what changed, because the full list is the same on most syncs."""
+    changes = [
+        f"**{label} ({len(names)})**\n{_names(names)}" for label, names in (("Added", result.added), ("Removed", result.removed)) if names
+    ]
+    return _card(
+        "Commands synced",
+        f"Discord now lists **{len(result.registered)}** commands for the bot.",
+        discord.ui.Separator(),
+        *(changes or ["No commands were added or removed."]),
+        "-# Changed options and descriptions were sent too. They are not listed here.",
+        colour=discord.Colour.green(),
+    )
 
 
 class Dev(commands.Cog):
@@ -35,13 +62,18 @@ class Dev(commands.Cog):
     @app_commands.check(_is_owner)
     async def sync(self, interaction: discord.Interaction) -> None:
         await interaction.response.defer(ephemeral=True)
+        await interaction.followup.send(view=await self._sync(), ephemeral=True)
+
+    async def _sync(self) -> discord.ui.LayoutView:
+        """Sync the commands, and return the card that says how it went."""
         try:
-            names = await self.bot.sync_commands()
+            return _sync_card(await self.bot.sync_commands())
         except SyncRefusedError as exc:
-            await interaction.followup.send(str(exc), ephemeral=True)
-            return
-        listing = " ".join(f"`/{name}`" for name in names)
-        await interaction.followup.send(f"Synced {len(names)} commands with Discord.\n{listing}", ephemeral=True)
+            return _card("Not synced", str(exc), colour=discord.Colour.red())
+        except discord.HTTPException as exc:
+            log.exception("Discord rejected the command sync.")
+            reason = f"Discord answered {exc.status}. The command list is unchanged. The log has the details."
+            return _card("Sync failed", reason, colour=discord.Colour.red())
 
     # No parameters, on purpose. The update follows `origin` on the checked-out branch and nothing the caller names.
     @dev.command(name="update", description="Update the bot from git, check the new code, and restart")

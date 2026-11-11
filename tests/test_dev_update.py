@@ -391,7 +391,7 @@ class TestSyncRecord:
 
             await deliver_interaction(bot, slash_command("dev", "sync", user_id=OWNER_ID))
 
-            assert len(wire.to("/commands")) == 1
+            assert len(wire.to("/commands", "PUT")) == 1
             assert bot.sync_record() is SyncRecord.CURRENT
             assert stat.S_IMODE((checkout.state / SYNCED_HASH_FILE).stat().st_mode) == 0o600
 
