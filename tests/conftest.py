@@ -1,5 +1,6 @@
 import asyncio
 import itertools
+import logging
 import os
 import subprocess
 import sys
@@ -20,6 +21,7 @@ from rsc.api import ApiService
 from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.exceptions import ServerError
+from rsc.logsetup import LLM_PAYLOAD_LOGGERS
 
 from rscapi import Configuration
 
@@ -90,6 +92,20 @@ def keep_the_updater_off_the_project(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(subprocess.Popen, "__init__", guarded)
     # Named, not created. Only a test that writes state makes the folder.
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path_factory.getbasetemp() / f"state-{uuid.uuid4().hex}"))
+
+
+@pytest.fixture
+def clean_logging():
+    """Put back every logger `configure_logging()` changes, and close the handlers it opened."""
+    touched = ("", "rsc", "discord", *LLM_PAYLOAD_LOGGERS)
+    saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
+    yield
+    for name, (level, handlers) in saved.items():
+        logger = logging.getLogger(name)
+        for handler in set(logger.handlers) - set(handlers):
+            logger.removeHandler(handler)
+            handler.close()
+        logger.setLevel(level)
 
 
 def pytest_collection_modifyitems(config, items):

@@ -135,8 +135,10 @@ def check() -> int:
     return EXIT_ERROR if problems else 0
 
 
-def run(*, sync: bool, checkout: Path) -> int:
+def run(*, sync: bool, debug: bool, checkout: Path) -> int:
     """Read the settings and run the bot. Returns the exit code for the process.
+
+    `debug` logs at DEBUG whatever `LOG_LEVEL` says.
 
     An update that is waiting on this start is rolled back at once when the environment cannot run
     the new build. The old build ran in this environment a minute ago, and a retry changes nothing.
@@ -152,7 +154,7 @@ def run(*, sync: bool, checkout: Path) -> int:
         print(exc, file=sys.stderr)
         return cannot_start(str(exc), bootguard.state_directory())
     try:
-        log_files = configure_logging(settings.log_dir, settings.log_level)
+        log_files = configure_logging(settings.log_dir, "DEBUG" if debug else settings.log_level)
     except OSError as exc:
         problem = f"Cannot start the bot. The log folder {settings.log_dir} cannot be written ({exc.strerror})."
         print(problem, file=sys.stderr)

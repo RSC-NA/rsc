@@ -1,6 +1,7 @@
 """`python -m rsc`, run as the operator and CI run it."""
 
 import asyncio
+import io
 import logging
 import os
 import signal
@@ -404,6 +405,64 @@ class TestGuardInMain:
 
         recorded = checkout.recorded_or_fail()
         assert (recorded.state, recorded.boot_attempts, recorded.last_error) == (UpdateState.RESTARTING, 1, None)
+
+
+class TestDebugFlag:
+    """`--debug`, with the real logging setup and a bot that logs one DEBUG line and stops."""
+
+    @pytest.fixture
+    def start(self, monkeypatch, tmp_path, clean_logging):
+        """Call `main()` with `LOG_LEVEL=WARNING`. Returns the call, and the `sync` each start gave the bot."""
+        settings = {
+            "DISCORD_TOKEN": "the-token",
+            "DATABASE_URL": "postgresql://offline.invalid/rsc",
+            "OWNER_IDS": "1",
+            "LOG_LEVEL": "WARNING",
+            "LOG_DIR": str(tmp_path / "logs"),
+            "STATE_DIRECTORY": str(tmp_path / "state"),
+        }
+        for name in BOT_VARIABLES:
+            monkeypatch.delenv(name, raising=False)
+        for name, value in settings.items():
+            monkeypatch.setenv(name, value)
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(sys, "stdout", io.StringIO())
+        monkeypatch.setattr(rsc.launch, "init_sentry", MagicMock())
+        synced: list[bool] = []
+
+        async def _run(settings, log_files, *, sync: bool, checkout: Path) -> Stopped:
+            synced.append(sync)
+            logging.getLogger("rsc.core").debug("a detail only DEBUG shows")
+            log_files.main.flush()
+            return Stopped(0)
+
+        monkeypatch.setattr(rsc.launch, "_run", _run)
+        return (lambda *argv: main(argv, checkout=tmp_path)), synced
+
+    def _log(self, tmp_path) -> str:
+        return (tmp_path / "logs" / "rsc.log").read_text(encoding="utf-8")
+
+    def test_debug_logs_at_debug_whatever_log_level_says(self, start, tmp_path):
+        run, _ = start
+
+        assert run("--debug") == 0
+
+        assert "[DEBUG] rsc.core: a detail only DEBUG shows" in self._log(tmp_path)
+
+    def test_without_debug_the_level_is_the_one_log_level_names(self, start, tmp_path):
+        run, _ = start
+
+        assert run() == 0
+
+        assert "a detail only DEBUG shows" not in self._log(tmp_path)
+
+    def test_debug_can_be_combined_with_sync(self, start, tmp_path):
+        run, synced = start
+
+        assert run("--debug", "--sync") == 0
+
+        assert synced == [True]
+        assert "[DEBUG] rsc.core: a detail only DEBUG shows" in self._log(tmp_path)
 
 
 class TestSentry:

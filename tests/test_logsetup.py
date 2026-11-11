@@ -8,28 +8,11 @@ import pytest
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.logsetup import (
     LLM_LOG_NAME,
-    LLM_PAYLOAD_LOGGERS,
     MAIN_LOG_NAME,
     PrivateRotatingFileHandler,
     SharedOutputFilter,
     configure_logging,
 )
-
-TOUCHED_LOGGERS = ("", "rsc", "discord", *LLM_PAYLOAD_LOGGERS)
-
-
-@pytest.fixture
-def clean_logging():
-    """Put back every logger `configure_logging()` changes, and close the handlers it opened."""
-    saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in TOUCHED_LOGGERS}
-    yield
-    for name, (level, handlers) in saved.items():
-        logger = logging.getLogger(name)
-        for handler in set(logger.handlers) - set(handlers):
-            logger.removeHandler(handler)
-            handler.close()
-        logger.setLevel(level)
-
 
 STDOUT = "stdout"
 

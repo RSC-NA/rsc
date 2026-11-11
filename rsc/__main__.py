@@ -3,6 +3,7 @@
 python -m rsc           run the bot
 python -m rsc --sync    register the slash commands with Discord once, then run the bot
 python -m rsc --check   load every command without Discord or the database, and say what is wrong
+python -m rsc --debug   run the bot with DEBUG logging, whatever LOG_LEVEL says. Works with --sync
 """
 
 import argparse
@@ -21,6 +22,7 @@ def main(argv: Sequence[str] | None = None, *, checkout: Path = bootguard.REPO_R
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sync", action="store_true", help="register the slash commands with Discord at startup, then keep running")
     mode.add_argument("--check", action="store_true", help="load every command without Discord or the database, then exit")
+    parser.add_argument("--debug", action="store_true", help="log at DEBUG, whatever LOG_LEVEL says")
     args = parser.parse_args(argv)
 
     # The bot is imported only below this line. The guard has to count this start, and may have to put
@@ -38,7 +40,7 @@ def main(argv: Sequence[str] | None = None, *, checkout: Path = bootguard.REPO_R
     except Exception as exc:
         bootguard.record_failed_start(state_dir, f"{type(exc).__name__}: {exc}")
         raise
-    return run(sync=args.sync, checkout=checkout)
+    return run(sync=args.sync, debug=args.debug, checkout=checkout)
 
 
 if __name__ == "__main__":
