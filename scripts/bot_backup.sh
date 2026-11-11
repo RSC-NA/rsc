@@ -1,7 +1,7 @@
 #!/bin/bash
-# Red only. This archives the data of the Red instances on the host. The bot on PostgreSQL is
-# backed up by scripts/db_backup.sh. Keep this one until the rollback window after the cutover
-# from Red has passed, because a rollback to Red needs Red's data.
+# Red only. This archives the data of every Red instance on the host. The bot on PostgreSQL is
+# backed up by scripts/db_backup.sh. Keep this one running while any Red instance runs on the
+# host. A rollback to Red needs Red's data, and the other Red instances have no other backup.
 #
 # Red's instance registry, config.json, lives outside the data directory, and Red
 # cannot find an instance's data without it.

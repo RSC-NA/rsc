@@ -225,7 +225,7 @@ The import, with production's data. The guild IDs in production's export are not
 
 The whole procedure, with the rehearsal instance's data:
 
-- [ ] "Before the day" step 2. `?cog pin rsc` pins the cog, and `?cog update` then leaves it at its commit.
+- [ ] "Before the day" step 1. `?cog pin rsc` pins the cog, and `?cog update` then leaves it at its commit.
 - [ ] "Pre-flight on the host". Every step prints what the guide says it prints. Note each place where it does not.
 - [ ] "Prepare without downtime" step 3. The `.env` one-liner prints the five names and no value, `.env` has mode 600, and `grep -c '<the first characters of the token>' .env` prints 1.
 - [ ] "Prepare without downtime" step 7. The edited unit passes `systemd-analyze verify`, `is-enabled` prints `disabled`, and `git status` is empty.
@@ -246,6 +246,8 @@ The whole procedure, with the rehearsal instance's data:
 - [ ] The website's webhook reaches the bot.
 - [ ] Sentry receives events from the new process.
 - [ ] `RSCBot` and `RSC6Mans` are still active, as they were in pre-flight.
+- [ ] Before the day, the new bot's command list matches Red's `!slash list` except for `dev` and `intenttoplay` (guide, "Prepare without downtime" step 2).
+- [ ] After a week, `~/backup` holds seven dated dumps beside the latest one, and no more.
 - [ ] The morning after, the scheduled `db_backup.sh` run left a new dump and a clean log. Cron's `PATH` is shorter than the shell's, so the run by hand does not prove it.
 - [ ] Watch the first match night, and keep the Red data folder and the old unit until it has passed.
 - [ ] Before the bot is moved back to `~/repos/rsc`, neither other Red instance is started from that folder. If one is, the bot stays in `~/repos/rsc-new`.

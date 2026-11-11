@@ -150,7 +150,7 @@ The database is the only state that cannot be rebuilt. It holds every server's s
 
 ### Back up
 
-[scripts/db_backup.sh](../scripts/db_backup.sh) runs `pg_dump` in the `db` container and writes a custom-format dump to `~/backup/rsc_bot_db.dump`, mode 0600. It then copies the dump to `gs://rsc-storage-bucket/rsc_bot_db.dump` with `gcloud storage cp`. The bucket keeps one copy, and each run replaces it.
+[scripts/db_backup.sh](../scripts/db_backup.sh) runs `pg_dump` in the `db` container and writes a custom-format dump to `~/backup/rsc_bot_db.dump`, mode 0600. It also keeps one copy for each of the last 7 days beside it, named `rsc_bot_db.<date>.dump`, so a database that was emptied or imported over by mistake does not replace the only good dump at the next run. It then copies the latest dump to `gs://rsc-storage-bucket/rsc_bot_db.dump` with `gcloud storage cp`. The bucket keeps one copy, and each run replaces it. Turn on object versioning for the bucket if you want older copies off the host too.
 
 The script writes the new dump beside the old one and renames it into place only when `pg_dump` has finished and `pg_restore --list` can read the file. If any step fails, the script exits non-zero. A failed dump leaves the previous dump untouched. A failed upload leaves the new dump on disk and the previous copy in the bucket.
 
@@ -166,7 +166,7 @@ Create the folder once, so the first run can write its log.
 mkdir -p -m 700 ~/backup
 ```
 
-`RSC_BACKUP_DIR` and `RSC_BACKUP_OBJECT` change the folder and the bucket object.
+`RSC_BACKUP_DIR` and `RSC_BACKUP_OBJECT` change the folder and the bucket object. `RSC_BACKUP_KEEP` changes how many dated copies stay on the host.
 
 [scripts/bot_backup.sh](../scripts/bot_backup.sh) is the Red backup. Keep its cron line until the rollback window after the cutover from Red has passed, because a rollback to Red needs Red's data.
 

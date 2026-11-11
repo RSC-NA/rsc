@@ -25,7 +25,7 @@ What members and staff notice:
 
 - The bot is offline for about 10 minutes during the switch. Combines and Dev League webhooks sent in that time fail.
 - Prefix commands such as `!help` and `!cog update` stop answering. The bot has slash commands only.
-- `/intenttoplay`, a stale entry that no code answers, leaves the command list. The owner gets `/dev`, which needs Administrator in the server to see.
+- `/intenttoplay`, a stale entry that no code answers, leaves the command list. A new `/dev` group appears for members with Administrator in the server. Only the bot owner can run it, and anyone else is refused.
 - Every other slash command, button and setting works as before. Buttons on messages posted before the switch keep working.
 - Scheduled DMs from `/admin directmessage send_at:` and any bulk DM batch still in its queue are lost, as they are at any restart.
 
@@ -37,9 +37,7 @@ A text you can post to staff a few days before:
 
 ## Before the day
 
-1. Merge the `migrate-off-red` pull request to `master`, and wait for CI to pass. Production follows `master`, and `/dev update` follows the branch the host has checked out.
-
-2. From the merge on, do not run `!cog update` on the Red bot, and do not run `git pull` or `uv sync` in `~/repos/rsc`. Either one puts the new code into Red, and Red cannot run it. To guard against `!cog update`, pin the cog in Red now. Run this in a staff channel:
+1. Pin the cog in Red first, before anything is merged. Once the new code is on `master`, a `!cog update` would load it into Red, and Red cannot run it. Run this in a staff channel:
 
    ```
    !cog pin rsc
@@ -47,19 +45,23 @@ A text you can post to staff a few days before:
 
    Red replies that it pinned `rsc`.
 
-3. Run sections 1 to 11 of the [release test checklist](plans/red-migration/release-test-checklist.md) on the merged commit, on the dev bot or a staging bot.
+2. Open the `migrate-off-red` pull request and wait for CI to pass on it. Do not merge yet.
+
+3. Run sections 1 to 11 of the [release test checklist](plans/red-migration/release-test-checklist.md) on the tip of the branch, on the dev bot or a staging bot.
 
 4. Run the rehearsal in section 12 of the checklist. It is this page, run on the dev box or a staging host against a copy of production's settings. Do not run the rehearsal on the production host. Its database would make the real import refuse to write.
 
-5. Post the staff announcement above.
+5. Merge the pull request to `master` as close to the cutover as you can. Production follows `master`, and `/dev update` follows the branch the host has checked out. From the merge until the cutover, the Red bot cannot take a fix, because `master` no longer holds code Red can run. Do not run `!cog update` on the Red bot, and do not run `git pull` or `uv sync` in `~/repos/rsc`.
 
-6. Pick a quiet time. It must not be a match night, a Combines night or a Dev League night, and it must leave a few hours to watch the bot before the next one. Keep the next match night as the end of the rollback window.
+6. Post the staff announcement above.
 
-7. Have these at hand:
+7. Pick a quiet time. It must not be a match night, a Combines night or a Dev League night, and it must leave a few hours to watch the bot before the next one. Keep the next match night as the end of the rollback window.
+
+8. Have these at hand:
 
    - SSH to the host as the bot's user, and `sudo` there.
    - The Discord developer portal page of the production application. You need it to check the intents. Do not reset the token there. Red's copy of the token is the one the new bot uses, and a reset breaks the rollback.
-   - A staff channel in each server where you can run owner commands. To see `/dev`, the owner needs Administrator in that server.
+   - A staff channel in each server where you can run owner commands. To see `/dev`, you need Administrator in that server.
    - The owner ID that production uses, `138778232802508801`.
 
 The token and the Sentry DSN do not need to be copied by hand. Step 3 of [Prepare without downtime](#prepare-without-downtime) moves both into `.env` without printing them.
@@ -103,16 +105,17 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git -C ~/repos/rsc status --short
    ```
 
-   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 2 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
+   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
 
 5. Check the other two Red instances, so you can confirm later that they were not touched.
 
    ```sh
    systemctl is-active red@RSCBot.service red@RSC6Mans.service
    systemctl show red@RSCBot.service red@RSC6Mans.service -p ExecStart --value | grep -c "$HOME/repos/rsc/"
+   for unit in red@RSCBot.service red@RSC6Mans.service; do echo "$unit $(grep -c "$HOME/repos/rsc/" "/proc/$(systemctl show -p MainPID --value "$unit")/maps")"; done
    ```
 
-   Note what the first command prints. The second prints `0` when neither instance is started from `~/repos/rsc`. Any other number means one of them takes its Python packages from `~/repos/rsc/.venv`. The cutover does not change that folder, so it is safe either way. [After the rollback window](#after-the-rollback-window) does change it, and checks this again first.
+   Note what the first command prints. The second prints `0` when neither unit names `~/repos/rsc`. The loop prints each unit with `0` when its running process has loaded no file from under `~/repos/rsc`. That catches what the unit text can hide, such as a wrapper script, a symlink or a drop-in. Put `sudo` in front of `grep` if it is refused. Any other number means that instance takes its Python packages from `~/repos/rsc/.venv`. The cutover does not change that folder, so it is safe either way. [After the rollback window](#after-the-rollback-window) does change it, and checks this again first.
 
 6. Check the tools.
 
@@ -123,10 +126,11 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git --version
    command -v uv git
    uv --version
+   uv sync --help | grep -c 'UV_NO_DEV'
    systemctl --version | head -1
    ```
 
-   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. Each path that `command -v` prints must be in `~/.local/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
+   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. Each path that `command -v` prints must be in `~/.local/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The `grep` prints `1`. The unit keeps the dev packages out of the environment with `UV_NO_DEV=1`, and a uv too old to know that variable would install them at the first `/dev update`. If it prints `0`, run `uv self update` first. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
 
 7. Check the ports.
 
@@ -145,7 +149,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    gcloud storage ls gs://rsc-storage-bucket/
    ```
 
-   The first prints the commit of `master`, which is the merge from step 1 of [Before the day](#before-the-day). The second lists the bucket, including `rsc_bot_backup.tar.gz`.
+   The first prints the commit of `master`, which is the merge from step 5 of [Before the day](#before-the-day). The second lists the bucket, including `rsc_bot_backup.tar.gz`.
 
 9. Check the disk.
 
@@ -166,7 +170,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
 
 11. In the developer portal, open the application's **Bot** page. Check that the Presence Intent, the Server Members Intent and the Message Content Intent are on. Red asked for every intent, so they are most likely on already. The new bot refuses to start without all three.
 
-12. In a staff channel, run `!slash list`. It lists the commands Red sends to Discord when you sync from Red. Keep the output for the rollback.
+12. In a staff channel, run `!slash list`. It lists the commands Red sends to Discord when you sync from Red. Keep the output for the rollback, and for step 2 of the next section, which compares it with the new bot's list.
 
 ## Prepare without downtime
 
@@ -192,6 +196,14 @@ Never start the new bot while Red runs. Both use one token, and two processes on
    ```
 
    It prints `Preflight passed. Every command loaded and the command lists match.` Anything else is a code problem. Stop and fix it on `master` first.
+
+   Then print the commands the new bot will register, and compare them with the `!slash list` output from pre-flight step 12.
+
+   ```sh
+   .venv/bin/python -c 'from rsc.tree import SYNCED_COMMANDS; print(*sorted(SYNCED_COMMANDS))'
+   ```
+
+   The only differences should be `dev`, which is new, and `intenttoplay`, which no code answers. The list was taken from production on 2026-11-04. If staff enabled a command in Red since then, it is in Red's list and missing here, and the first sync would remove it from Discord. Add it to `SYNCED_COMMANDS` in `rsc/tree.py` on `master` before the day. A command that is here and not in Red's list would become visible to members. Decide whether you want that, and move it to `UNPUBLISHED_COMMANDS` if not.
 
 3. Write `.env`. This command reads the token from Red's settings and the Sentry DSN from Red's unit, generates a database password, and writes the file with mode 0600. It prints the names of the values it wrote and no value. It refuses to overwrite an existing `.env`.
 
@@ -364,7 +376,7 @@ If something in this section goes wrong, the way back is short. Stop the new bot
    - `Synced 62 commands with Discord. Added: dev. Removed: intenttoplay.`
    - `Finished preparing caches.`
 
-   If the `Synced` line names other added or removed commands, Discord's list was not what Red showed. The new list is right either way. Note the names. A warning that Discord has not answered the sync after 10 seconds is not an error. The bot is running, and the sync finishes when Discord takes it.
+   If the `Synced` line names other added or removed commands, Discord's list was not what step 2 of [Prepare without downtime](#prepare-without-downtime) compared. Note the names. A removed command that members use is a reason to add it to `SYNCED_COMMANDS` on `master` and run `/dev update` and `/dev sync` today. A warning that Discord has not answered the sync after 10 seconds is not an error. The bot is running, and the sync finishes when Discord takes it.
 
    In a second SSH session, check the bot.
 
@@ -556,12 +568,13 @@ Do this once the first match night after the switch has passed without a rollbac
 
    ```sh
    systemctl show red@RSCBot.service red@RSC6Mans.service -p ExecStart --value | grep -c "$HOME/repos/rsc/"
+   for unit in red@RSCBot.service red@RSC6Mans.service; do echo "$unit $(grep -c "$HOME/repos/rsc/" "/proc/$(systemctl show -p MainPID --value "$unit")/maps")"; done
    ls /var/lib/rsc-bot
    git -C ~/repos/rsc status --short
    git -C ~/repos/rsc branch --show-current
    ```
 
-   The first command prints `0`. If it prints anything else, stop and skip this whole subsection. Another Red instance is started from `~/repos/rsc/.venv`, and step 2 removes Red from that environment. Leave the bot in `~/repos/rsc-new` for good. Wherever [Deployment](deployment.md) writes `~/repos/rsc`, read `~/repos/rsc-new`.
+   The first command prints `0`, and the loop prints `0` after each unit. Both instances must be running for the loop to mean anything. If either check prints anything else, stop and skip this whole subsection. Another Red instance is started from `~/repos/rsc/.venv`, and step 2 removes Red from that environment. Leave the bot in `~/repos/rsc-new` for good. Wherever [Deployment](deployment.md) writes `~/repos/rsc`, read `~/repos/rsc-new`.
 
    The state folder holds no `pending_update.json`. `git status` prints nothing. The branch is `master`.
 

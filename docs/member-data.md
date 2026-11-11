@@ -40,7 +40,7 @@ When `SENTRY_DSN` is set, each error the bot logs is sent to Sentry with its tra
 
 ## In backups
 
-`scripts/db_backup.sh` dumps the whole database every day to `~/backup/rsc_bot_db.dump` on the host and to one object in the `rsc-storage-bucket` Google Cloud Storage bucket. Each run replaces the previous dump in both places. See [Deployment: back up and restore](deployment.md#back-up-and-restore).
+`scripts/db_backup.sh` dumps the whole database every day to `~/backup/rsc_bot_db.dump` on the host and to one object in the `rsc-storage-bucket` Google Cloud Storage bucket. Each run replaces the latest dump in both places. The host also keeps one dated copy for each of the last 7 days. See [Deployment: back up and restore](deployment.md#back-up-and-restore).
 
 ## Asking for data to be removed
 
