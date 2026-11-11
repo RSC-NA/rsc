@@ -1,6 +1,6 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too. Phase 4 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`). Phase 5 has not started. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
@@ -39,7 +39,7 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 2c. LLM cap reservation, importer guard, usage pruning | Done, 3 commits. `check_budget` reserves the question and an `AgentError` releases it. `import_red_settings.py --apply` refuses a database that holds data unless `--force` is passed. The retire-audit loop prunes `llm_usage` rows older than 90 days |
 | 3a. Replace the Red runner | Done. `RSCBot` (`rsc/bot.py`), the entry point (`rsc/__main__.py`), `BotSettings` (`rsc/config.py`), `RSCTree` (`rsc/tree.py`), logging (`rsc/logsetup.py`), `/dev sync` (`rsc/dev.py`), the codemod (`tools/codemod_red_runner.py`). Red, `pip`, `trio`, the `info.json` files and the requirements exports are gone |
 | 3b. The bot-owned API service | Done, 5 commits. `ApiService` (`rsc/api.py`) is `bot.api`. It reads each guild's url, key and league from the settings cache on every call and holds the one long-lived client per guild. `_api_conf`, `_api_clients`, `_league`, `api_client`, `close_api_clients`, `prepare_api`, `prepare_league` and the `apicall` decorator are gone. The codemod is `tools/codemod_api_service.py` |
-| 4. Self-update from Discord | Not started |
+| 4. Self-update from Discord | Done. Owner-only `/dev update` (`rsc/dev.py`, `rsc/update.py`), the update guard that runs before the bot is imported (`rsc/bootguard.py`, `rsc/__main__.py`, `rsc/launch.py`), the report after the restart, the `STATE_DIRECTORY` setting, and a wider expand-only migration lint. Three startup fixes from the operator's live test went in beside it. See "What Phase 4 left" below |
 | 5. Deployment files | Not started |
 | 6. Cutover guide | Not started |
 
@@ -58,7 +58,7 @@ uv run ruff check . && uv run ruff format --check . && uv run ty check
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass. At the end of Phase 4, 2862 tests pass.
 
 ## What comes next, in order
 
@@ -74,9 +74,17 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
    - `OWNER_IDS` required, `BotSettings` from pydantic-settings, owner-only `/dev sync` with the allowlist.
    - Remove `red-discordbot`, `pip`, `trio`, the three `info.json` files, the requirements exports and their hooks. Re-enable `uv audit` and update the CI runtime job, which imports `redbot`.
    - `rsc/__init__.py` imports the whole cog and Red. So every `alembic` run loads Red and takes about 2.3 s until Phase 3 replaces that file.
-4. **Phase 4: `/dev update`.** Follow [evidence/E-self-update.md](evidence/E-self-update.md). The command lives outside the `rsc` cog, so a broken cog can still be fixed from Discord.
+4. **Phase 4: `/dev update`.** Done. [plan.md](plan.md) has "What Phase 4 settled" and "What Phase 5 must provide for `/dev update`". The operator's steps are in [docs/operations.md](../../operations.md#updating-with-dev-update). Run `/dev update` from Discord on the staging token as part of the live check in item 2. It needs a service manager or a manual start after the bot stops.
 5. **Phase 5: deployment files** (systemd unit, production compose for Postgres, `pg_dump` backup job, bot Dockerfile and compose service, `/healthz`).
 6. **Phase 6: the cutover guide**, `docs/migration-from-red.md`. It covers pre-flight, a staging run, export and import, cutover, checks after cutover, and rollback to Red.
+
+## What Phase 4 left
+
+- **Rerun the proof.** `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder outside the repo>` runs the real update path on a throwaway copy of the repository with no Discord, in about 40 seconds. `python3 -I docs/plans/red-migration/tools/mutate_dev_update.py` breaks the update path one behaviour at a time, and takes about half an hour.
+- **Never point the updater at this worktree.** Its last resort is `git reset --hard`. `RSCBot` gets an `Updater` only from `python -m rsc`. Tests build throwaway repositories with the `checkout` fixture, and `tests/conftest.py` fails any test that starts `git` or `uv` in the project folder.
+- **One decision for the operator.** When a rollback cannot finish, because `uv sync --locked` or `git reset` fails, the bot stays down and retries on every start. It is never run on old code with the new build's dependencies. The other choice is to start anyway and say so in the report.
+- **Not refused, only documented.** An update that changes `.python-version` rebuilds the virtual environment under the running bot. [docs/operations.md](../../operations.md#what-the-host-must-provide) tells the operator to do that one by hand.
+- **Three startup fixes from the live test.** A `--sync` start now syncs in the background, so a slow answer from Discord no longer holds the bot offline. A rejected token or a missing privileged intent prints one line and exits with code 2. discord.py no longer warns about PyNaCl and davey.
 
 ## Decided on 2026-11-10
 

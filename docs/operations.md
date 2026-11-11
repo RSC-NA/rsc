@@ -81,11 +81,87 @@ Persistent buttons (Intent to Play, activity check, PermFA poll, player card) ke
 
 Expected. Shutdown discards the queue rather than draining it, so stopping the bot doesn't stall for minutes. Avoid restarting during a large DM batch, or re-run the command that sent it.
 
+## Updating with `/dev update`
+
+`/dev update` moves the bot to the newest commit on its branch and restarts it. Only a bot owner can run it. It takes no options. It follows `origin` on the branch that is checked out on the host, so it can only deploy a commit that is already on that branch.
+
+### Update the bot
+
+1. Merge the change to the branch the host follows, and wait for CI.
+2. Run `/dev update` in a staff channel. The replies and the report are posted there, visible to the channel.
+3. Read the first reply. It lists the commits, links the comparison on GitHub, and says whether dependencies or the database schema change.
+4. Wait for the second reply. `Every step passed. Restarting on <commit> now.` means the bot is about to stop. The service manager starts it again.
+5. Wait for the report in the same channel. It mentions you, names the range, and says how long the restart took.
+6. If the report says the command list differs from the last sync, run `/dev sync`.
+
+A long DM batch is lost by the restart, as it is by any restart. Wait for it to finish first.
+
+### What the command does
+
+| Step | What runs | If it fails |
+|---|---|---|
+| Look | `git status --porcelain`, then `git fetch origin <branch>` | Nothing has changed. The reply says why |
+| Record | The update is written to `pending_update.json` in the [state directory](configuration.md#state-directory) | Nothing has changed |
+| Merge | `git merge --ff-only` to the fetched commit | Rolled back |
+| Install | `uv sync --locked`. Set uv's own variables, such as `UV_NO_DEV`, in the bot's environment to choose the dependency groups | Rolled back |
+| Check | `python -m rsc --check` on the new code, in a separate process. It loads every command with no Discord login and no database | Rolled back |
+| Migrate | `alembic upgrade head`, with the bot's `DATABASE_URL` | Rolled back |
+| Restart | The bot closes and the process exits with code 0 | See [When the new build does not start](#when-the-new-build-does-not-start) |
+
+Rolled back means `git reset --hard` to the commit the bot was on, then `uv sync --locked` again. The running bot keeps serving the whole time, on the code it loaded at its last start. The reply names the step and shows the end of its output. The bot token is never given to any of these programs, and the database URL only to the migration. Secrets are removed from the output before it is shown.
+
+Each step has a time limit. `uv sync --locked` gets 10 minutes and the others 5 minutes or less. Only one update runs at a time. A second `/dev update` is told `An update is already running.`
+
+### Replies that mean nothing was changed
+
+| Reply starts with | Cause | Fix |
+|---|---|---|
+| `Already up to date.` | The checkout is at the newest commit on `origin` | Nothing to do |
+| `Not updated. The checkout has changes that are not committed` | A tracked file was edited on the host, or an untracked file is in the checkout | Commit, remove or git-ignore the listed files on the host |
+| `Not updated. The checkout is on a detached HEAD` | A commit is checked out, not a branch | `git checkout <branch>` on the host |
+| `Not updated. History diverged.` | The checkout has a commit that `origin` does not, or the branch was force-pushed | Fix the checkout on the host |
+| ``Not updated. `git fetch` failed`` | The host cannot reach `origin` | Read the output in the reply |
+| ``Not updated. `uv` is not on the bot's `PATH` `` | The service's `PATH` lacks `git` or `uv` | Add the folder to `PATH` in the service unit |
+
+### When the new build does not start
+
+The check before the restart loads every command, so a build that cannot be imported never gets as far as a restart. Some failures only show with the real database and Discord. For those, a small guard runs at the top of every start, before the bot or any of its dependencies is imported ([rsc/bootguard.py](../rsc/bootguard.py)).
+
+- The guard counts each start of an updated build. The first two starts run the new build. If neither reaches Discord, the third start resets the checkout to the old commit, runs `uv sync --locked`, and exits. The service manager then starts the old build.
+- If the `RSC` cog fails to load on the first start after an update, the bot rolls back at once and exits. The same goes for a start that stops with exit code 2, such as a setting the new code requires and the host does not have.
+- If the bot dies while an update is being applied, its next start puts the old commit back before it does anything else.
+
+The old build then posts the report, for example ``The update to `<new>` failed to start and was rolled back to `<old>`.`` with the reason and the last error. No operator is needed for any of this. The guard writes to stderr, so its lines are in the journal and not in `rsc.log`.
+
+A rollback that cannot finish, because `git` or `uv` fails, leaves the bot stopped and tries again on every start. The bot is never started on old code with the new build's dependencies. Read the journal, fix the cause, and the next start completes the rollback.
+
+A migration is not undone by a rollback. See the rule below.
+
+### Roll back a build that starts but misbehaves
+
+There is no `/dev rollback`. Revert the commit on GitHub, merge the revert, and run `/dev update` again. The revert goes through the same check and the same report as any other change, and the branch stays the record of what ran.
+
+### Migrations must only expand
+
+A rollback returns the code to the old commit and leaves the database migrated. `/dev update` also migrates while the old process is still serving. Both are safe only if the old code can still read everything it read and write everything it wrote. So a migration may add a table, add a nullable column or a column with a default, and add an index. It may not drop or rename anything, change a column's type, or add a constraint to an existing table that an older write could break. A change of that kind ships in two releases. The first stops using the object. The second removes it, and declares so with a `CONTRACT` constant in the revision. `tests/test_migrations.py` enforces the rule on every revision after the baseline.
+
+### What the host must provide
+
+- `git` and `uv` on the `PATH` of the bot's process.
+- The bot started with `python -m rsc` from the checkout's own `.venv`, which is what `uv sync` maintains.
+- A service manager that restarts the bot whenever it exits, with a few seconds between starts. Exit code 0 is the normal end of an update. Exit code 2 should not be retried.
+- A writable [state directory](configuration.md#state-directory).
+- An `origin` the host can fetch without a password prompt.
+
+On a development machine with no service manager, a successful `/dev update` stops the bot and nothing starts it again. Start it by hand. The report is posted when it connects.
+
+Do one kind of update by hand. A change to `.python-version` makes `uv sync` rebuild the virtual environment under the running bot. Stop the bot, pull, run `uv sync --locked`, and start it.
+
 ## Routine tasks
 
 | Task | How |
 |---|---|
-| Deploy a change | [Deployment: updating](deployment.md#updating) |
+| Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). Production on Red still follows [Deployment: updating](deployment.md#updating) until the cutover |
 | Back up | [scripts/bot_backup.sh](../scripts/bot_backup.sh), see [Deployment: backups](deployment.md#backups) |
 | Update the rulebook the assistant uses | [llm: rulebooks](modules/llm.md) |
 | Add a new RSC server | Invite the bot, then configure it as in [Configuration](configuration.md) |

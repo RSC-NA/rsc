@@ -66,6 +66,10 @@ After editing code, restart the bot. Ctrl+C or SIGTERM closes it cleanly. The co
 
 `uv run python -m rsc --check` loads every command without logging in to Discord or connecting to the database, and exits non-zero with the reason if something is wrong. CI runs it against an environment that has only the runtime dependencies. Run it after changing imports, dependencies or the command lists.
 
+### Adding a migration
+
+Create a revision in [rsc/db/migrations/versions/](../rsc/db/migrations/versions/) and change [rsc/db/tables.py](../rsc/db/tables.py) to match. `uv run alembic check` compares the two. A revision may only expand the schema, because `/dev update` migrates while the old code is running and never downgrades. [Operations: migrations must only expand](operations.md#migrations-must-only-expand) states the rule, and `tests/test_migrations.py` enforces it.
+
 ### Adding or removing a slash command
 
 [rsc/tree.py](../rsc/tree.py) holds two sets of top-level command names. `SYNCED_COMMANDS` is what Discord is told about. `UNPUBLISHED_COMMANDS` is defined in code but kept out of Discord, so those commands are neither listed nor runnable. A new top-level command has to go in one of them, and `tests/test_command_sync.py` fails with instructions until it does. Subcommands of an existing group need nothing.
@@ -94,6 +98,7 @@ uv run pytest -m integration      # live calls to the staging API
 - Unit tests mock Discord and the API. They need no network and have a 10 second per-test timeout.
 - Database tests (`tests/test_db_*.py`, `tests/test_migrations.py`) run against a real PostgreSQL. Each pytest worker starts a throwaway cluster with the local `initdb` and `pg_ctl`, or uses the server in `TEST_DATABASE_URL` when it is set, as CI does. Without either they are skipped. Each test gets its own database, cloned from one at `alembic upgrade head`. They have a 30 second timeout because the migrations run in a subprocess.
 - The bot tests (`tests/test_bot.py`, `tests/test_entrypoint.py`) build the real `RSCBot` with no Discord connection. [tests/discord_wire.py](../tests/discord_wire.py) feeds it raw interaction payloads and records the HTTP requests it would have sent.
+- The update tests (`tests/test_update.py`, `tests/test_bootguard.py`, `tests/test_dev_update.py`) run real git on throwaway repositories under `tmp_path`, built by the `checkout` fixture in [tests/update_repos.py](../tests/update_repos.py). `uv`, the preflight and the migration are stand-in scripts there. `/dev update` ends in `git reset --hard`, so `tests/conftest.py` fails any test that starts `git` or `uv` in the project folder. It also gives each test its own `STATE_DIRECTORY`.
 - Integration tests (the `tests/test_*_api.py` files and a few others marked `integration`) call the real staging API. They read credentials from `.env` and are excluded unless you pass `-m integration`. If staging is down or answers 5xx they are reported as skipped, not failed.
 - To test against an API change that isn't on staging yet, run the website locally and point the tests at it:
 

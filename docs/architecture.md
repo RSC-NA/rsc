@@ -24,7 +24,7 @@ How the bot is put together. One discord.py bot, `RSCBot`, loads one cog that is
 
 ## The bot
 
-`python -m rsc` runs [rsc/\_\_main\_\_.py](../rsc/__main__.py), the entry point. It reads the process settings (`BotSettings` in [rsc/config.py](../rsc/config.py)), configures logging ([rsc/logsetup.py](../rsc/logsetup.py)), turns Sentry on if a DSN is set ([rsc/sentry.py](../rsc/sentry.py)), installs uvloop, and runs `RSCBot` until SIGTERM or SIGINT.
+`python -m rsc` runs [rsc/\_\_main\_\_.py](../rsc/__main__.py), the entry point. It imports only the standard library and [rsc/bootguard.py](../rsc/bootguard.py), and runs the update guard first. The guard counts the start against an update in progress and puts the last build back when the new one is given up on. See [Operations: updating](operations.md#updating-with-dev-update). Only then does the entry point import [rsc/launch.py](../rsc/launch.py), which reads the process settings (`BotSettings` in [rsc/config.py](../rsc/config.py)), configures logging ([rsc/logsetup.py](../rsc/logsetup.py)), turns Sentry on if a DSN is set ([rsc/sentry.py](../rsc/sentry.py)), installs uvloop, and runs `RSCBot` until SIGTERM or SIGINT.
 
 `RSCBot` in [rsc/bot.py](../rsc/bot.py) is a `commands.AutoShardedBot`. It decides the things every feature relies on:
 
@@ -35,7 +35,7 @@ How the bot is put together. One discord.py bot, `RSCBot`, loads one cog that is
 - **The store.** The bot builds the `Store`, connects it before any command loads, and closes it after the cog has unloaded.
 - **The command tree.** `RSCTree` in [rsc/tree.py](../rsc/tree.py) admits only the commands in `SYNCED_COMMANDS`, ignores interactions from bots, and replies to failed commands (below).
 
-The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/dev` commands and loads first. [rsc/cog.py](../rsc/cog.py) adds the `RSC` cog. If the cog fails to load, the error is logged and the bot stays up with only `/dev`, so the owner can still act from Discord. If the database cannot be reached, startup stops.
+The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/dev` commands and loads first. [rsc/cog.py](../rsc/cog.py) adds the `RSC` cog. If the cog fails to load, the error is logged and the bot stays up with only `/dev`, so the owner can still act from Discord. The exception is the first start after `/dev update`. The cog loaded before the update, so the bot rolls the update back and exits, and the service manager starts the old build. If the database cannot be reached, startup stops.
 
 ### Slash command sync
 
@@ -220,7 +220,10 @@ The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBU
 
 | Path | Contents |
 |---|---|
-| [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`, signal handling |
+| [rsc/\_\_main\_\_.py](../rsc/__main__.py) | Entry point: `python -m rsc`, `--sync`, `--check`. Runs the update guard before it imports the bot |
+| [rsc/launch.py](../rsc/launch.py) | Reads the settings, runs the bot until it stops, handles the signals, and holds the preflight behind `--check` |
+| [rsc/bootguard.py](../rsc/bootguard.py) | The state directory, the pending-update record, the update guard and the subprocess runner. It imports only the standard library |
+| [rsc/update.py](../rsc/update.py) | `Updater` behind `/dev update`, and the reply and report texts |
 | [rsc/bot.py](../rsc/bot.py) | `RSCBot`: intents, mentions, owners, the store, the API service, extension loading |
 | [rsc/api.py](../rsc/api.py) | `ApiService`: each guild's API client, league ID and API URL, and the translation of API errors |
 | [rsc/tree.py](../rsc/tree.py) | `RSCTree`: the command allowlist, error replies, the check that ignores bots |

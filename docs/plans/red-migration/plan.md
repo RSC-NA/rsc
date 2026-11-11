@@ -13,8 +13,8 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 2. Port Config to the database | Done. 2a ported the 58 settings keys, 2b the 31 state keys and deleted Red `Config`. See [handoff-phase-2b.md](handoff-phase-2b.md) |
 | 2c. LLM cap reservation, importer guard, usage pruning | Done. `LlmUsage.reserve`, `--apply --force`, and `prune_llm_usage` in the retire-audit loop |
 | 3a. Replace the Red runner | Done. `RSCBot`, `python -m rsc`, `BotSettings`, `RSCTree`, logging, the codemod, the command allowlist and `/dev sync`. Red is removed and `scripts/red_remaining.py --gate` exits 0 |
-| 3b. The bot-owned API service | Not started. Step 7 below |
-| 4. Self-update from Discord | Not started |
+| 3b. The bot-owned API service | Done. `ApiService` in `rsc/api.py` |
+| 4. Self-update from Discord | Done. `/dev update`, the update guard, the report after the restart. See [What Phase 4 settled](#what-phase-4-settled) |
 | 5. Deployment files | Not started |
 | 6. Cutover guide | Not started |
 
@@ -97,6 +97,43 @@ What Phase 3b settled:
 4. Migrations follow an expand-only rule, so the previous commit still runs against the new schema.
 
 Check: on the dev box, `/dev update` from an older commit to a newer one restarts the bot and posts the report. A deliberately broken commit rolls back.
+
+Phase 4 did all four steps. The check passes with no Discord connection. `tools/e2e_dev_update.py` runs the real update path on a throwaway copy of the repository. It uses real git, a real `uv sync --locked`, the real preflight, and a real `alembic upgrade head` on a PostgreSQL cluster it starts for itself. It covers a good commit, a commit with a syntax error, and a commit that passes the preflight and cannot start. The run from Discord on the staging token is still to do, with the Phase 3a live check.
+
+### What Phase 4 settled
+
+- `/dev update` takes no arguments. It follows `origin` on the branch the host has checked out and refuses a detached HEAD, a dirty tree and diverged history. The code is `Updater` in [rsc/update.py](../../../rsc/update.py), and [rsc/dev.py](../../../rsc/dev.py) only sends the replies.
+- [rsc/bootguard.py](../../../rsc/bootguard.py) uses the standard library alone. `python -m rsc` runs its guard before it imports the bot, so [rsc/\_\_main\_\_.py](../../../rsc/__main__.py) is now a few lines and the rest moved to [rsc/launch.py](../../../rsc/launch.py).
+- The record of an update is `pending_update.json` in the state directory. It is written before the checkout changes and moves through `applying`, `restarting`, `rolling_back` and `rolled_back`. A process that dies at any point leaves a state its next start acts on.
+- The counter gives the new build two starts. The third start resets to the old commit, runs `uv sync --locked`, and exits. A start where the `RSC` cog fails to load, or that ends with exit code 2, rolls back at once.
+- A rollback that cannot finish keeps the bot down and is retried on every start. The bot is never run on old code with the new build's dependencies. The operator can ask for the other choice, which is to start anyway.
+- The process settings gained `STATE_DIRECTORY`. The guard reads it without pydantic, and `BotSettings.load()` takes the value from the same function.
+- Each successful sync writes a hash of the command list to the state directory. The report after an update compares it with the loaded commands.
+- There is no `/dev rollback`. A bad build that starts is fixed by a revert on GitHub and another `/dev update`.
+- The expand-only lint in `tests/test_migrations.py` now also refuses new constraints on existing tables, `SET NOT NULL`, dropped defaults, and dropped types and sequences. It reads the schema operations of a revision. It cannot judge a data change, such as an `UPDATE` that rewrites rows the old code reads, so that stays a review question.
+- `tools/mutate_dev_update.py` breaks the update path one behaviour at a time and checks that a test fails each time.
+
+Left open by Phase 4:
+
+- An update that changes `.python-version` makes `uv sync` rebuild the virtual environment under the running bot. If that rebuild is interrupted, the interpreter the guard runs on may be gone, and then nothing in the bot can repair it. The docs tell the operator to do this one update by hand. The command does not refuse it.
+- Two failed starts in a row roll an update back whatever the cause, so a Discord outage at the moment of the restart can roll back a good build. The rollback is safe, and the operator runs `/dev update` again.
+- A pending-update file that cannot be parsed is ignored at start and deleted once the bot is ready. An update whose record is lost that way is not rolled back if it fails to start.
+
+### What Phase 5 must provide for `/dev update`
+
+The systemd unit decides whether the update and the rollback work. It needs:
+
+- `Restart=always`. The bot exits with code 0 after an update, and `Restart=on-failure` would leave it stopped.
+- `RestartSec=5`. A build that crashes at once then restarts twice in 10 seconds, which stays under systemd's default limit of 5 starts in 10 seconds. A unit that hits the limit stops being restarted, and the guard never gets its third start.
+- `RestartPreventExitStatus=2`. Exit code 2 means the environment is wrong and a retry cannot help. The bot itself turns a code 2 into a rollback and code 1 when an update is waiting.
+- `StateDirectory=rsc-bot`, which creates `/var/lib/rsc-bot` and exports `STATE_DIRECTORY`. Add `StateDirectoryMode=0700`.
+- `git` and `uv` on the unit's `PATH`. uv installs to `~/.local/bin`, which systemd's default `PATH` does not include.
+- `WorkingDirectory=` set to the checkout, and `ExecStart=` running `.venv/bin/python -m rsc` from it. The preflight and the migration run on `sys.executable`, so it must be the environment `uv sync` maintains.
+- `UV_NO_DEV=1` in the unit's environment if production installs without the dev group, as it does today. `/dev update` runs a plain `uv sync --locked` and leaves the choice of groups to uv's variables.
+- A user that owns the checkout, `.venv` and uv's cache, and can fetch `origin` with no password prompt. Any `ProtectSystem=` or `ReadOnlyPaths=` hardening has to leave those writable.
+- The default `KillMode=control-group`, so a stop during an update also ends the step that is running. The next start then restores the old commit.
+
+The bot container gets none of this. An image holds no git checkout, so `/dev update` there replies that nothing was changed. The compose docs should say that a container is updated by pulling a new image.
 
 ## Phase 5. Deployment files
 
