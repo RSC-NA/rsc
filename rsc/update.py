@@ -83,6 +83,11 @@ class Change:
 
 
 @dataclass(frozen=True)
+class NoCheckout:
+    """The bot does not run from a git checkout. A container image is the usual case."""
+
+
+@dataclass(frozen=True)
 class MissingTools:
     names: tuple[str, ...]
 
@@ -134,7 +139,7 @@ class Restarting:
     change: Change
 
 
-Refusal = MissingTools | DetachedHead | DirtyCheckout | AlreadyCurrent | Diverged | PythonVersionChanged | StepFailed
+Refusal = NoCheckout | MissingTools | DetachedHead | DirtyCheckout | AlreadyCurrent | Diverged | PythonVersionChanged | StepFailed
 Outcome = Change | Refusal | Restarting
 
 
@@ -204,6 +209,9 @@ class Updater:
 
     async def plan(self) -> Change | Refusal:
         """Fetch, and say what an update would do. Changes nothing but the remote-tracking branch."""
+        # Asked before the programs are looked for. An image has no checkout, and no git or uv either.
+        if not (self.repo / ".git").exists():
+            return NoCheckout()
         try:
             return await self._plan(self.find_tools())
         except MissingToolsError as exc:
@@ -365,6 +373,11 @@ def status_of(outcome: Outcome) -> Status:
 def describe(outcome: Outcome) -> str:
     """The text of the reply for an outcome."""
     match outcome:
+        case NoCheckout():
+            return (
+                "Not updated. The bot is not running from a git checkout, so it cannot update itself. "
+                "A bot in a container is updated by pulling or building a new image and starting the container again."
+            )
         case MissingTools(names):
             listed = " and ".join(f"`{name}`" for name in names)
             return f"Not updated. {listed} {'is' if len(names) == 1 else 'are'} not on the bot's `PATH`. An update needs `git` and `uv`."

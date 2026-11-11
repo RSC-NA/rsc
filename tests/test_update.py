@@ -20,6 +20,7 @@ from rsc.update import (
     DirtyCheckout,
     Diverged,
     MissingTools,
+    NoCheckout,
     PythonVersionChanged,
     Report,
     Restarting,
@@ -219,13 +220,17 @@ class TestPlan:
         assert checkout.head() == old
         assert checkout.recorded() is None
 
-    async def test_a_folder_that_is_not_a_repository_is_a_failed_step(self, tmp_path, checkout: Checkout):
+    async def test_a_bot_with_no_checkout_is_told_to_get_a_new_image_before_git_or_uv_is_looked_for(self, tmp_path, checkout: Checkout):
+        """A container image holds the code and no `.git`, and has neither program."""
         (tmp_path / "plain").mkdir()
 
-        plan = await _updater(checkout, repo=tmp_path / "plain").plan()
+        def find() -> bootguard.Tools:
+            raise bootguard.MissingToolsError(["git", "uv"])
 
-        assert isinstance(plan, StepFailed)
-        assert plan.step is Step.CHECKOUT
+        plan = await _updater(checkout, repo=tmp_path / "plain", find_tools=find).plan()
+
+        assert plan == NoCheckout()
+        assert "pulling or building a new image" in describe(plan)
 
     async def test_a_missing_program_is_reported_before_anything_runs(self, checkout: Checkout):
         def find() -> bootguard.Tools:
@@ -574,6 +579,7 @@ class TestStatus:
     @pytest.mark.parametrize(
         "outcome",
         [
+            NoCheckout(),
             MissingTools(("uv",)),
             DetachedHead(),
             DirtyCheckout((" M rsc/core.py",)),

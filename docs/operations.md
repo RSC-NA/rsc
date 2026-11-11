@@ -139,6 +139,7 @@ Each step has a time limit. `uv sync --locked` gets 10 minutes and the others 5 
 | `Not updated. History diverged.` | The checkout has a commit that `origin` does not, or the branch was force-pushed | Fix the checkout on the host |
 | ``Not updated. `origin/<branch>` at `<commit>` changes `.python-version` `` | A new commit changes the Python version, and `uv sync` would rebuild the virtual environment the bot is running from | Update on the host. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot |
 | ``Not updated. `git fetch` failed`` | The host cannot reach `origin` | Read the output in the reply |
+| `Not updated. The bot is not running from a git checkout` | The bot runs from a container image, which holds the code and no checkout | Pull or build a new image and start the container again. See [Deployment](deployment.md#run-the-bot-in-a-container) |
 | ``Not updated. `uv` is not on the bot's `PATH` `` | The service's `PATH` lacks `git` or `uv` | Add the folder to `PATH` in the service unit |
 
 ### When the new build does not start
