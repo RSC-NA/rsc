@@ -1,5 +1,6 @@
 """The bot itself. `RSCBot` owns the database store and the API service, and loads the commands."""
 
+import asyncio
 import logging
 
 import discord
@@ -17,6 +18,8 @@ log = logging.getLogger("rsc.bot")
 # so they still answer when the cog fails to load.
 DEV_EXTENSION = "rsc.dev"
 COG_EXTENSION = "rsc.cog"
+# How long a startup sync may wait on Discord before the log says so.
+SYNC_SLOW_AFTER = 10.0
 
 
 class SyncRefusedError(Exception):
@@ -59,6 +62,8 @@ class RSCBot(commands.AutoShardedBot):
         self.store = Store.create(DatabaseConfig(settings.database_url.get_secret_value()))
         self.api = ApiService(self.store.settings)
         self._sync_on_start = sync_on_start
+        # The sync a `--sync` start runs in the background. None on a normal start.
+        self.startup_sync: asyncio.Task[None] | None = None
 
     async def setup_hook(self) -> None:
         await self.store.start()
@@ -70,10 +75,25 @@ class RSCBot(commands.AutoShardedBot):
             # Red also stayed up without the cog. The owner can then fix it from Discord.
             log.exception("The RSC cog failed to load. The bot is running with only the /dev commands.")
         if self._sync_on_start:
-            try:
-                await self.sync_commands()
-            except SyncRefusedError as exc:
-                log.error(str(exc))
+            # Not awaited. Discord can take most of a minute to answer, and the bot connects meanwhile.
+            self.startup_sync = asyncio.create_task(self._sync_at_startup(), name="rsc-startup-sync")
+
+    async def _sync_at_startup(self) -> None:
+        log.info("Syncing the commands with Discord in the background.")
+        slow = asyncio.get_running_loop().call_later(
+            SYNC_SLOW_AFTER,
+            log.warning,
+            f"Discord has not answered the command sync after {SYNC_SLOW_AFTER:g} s. It is slow or is rate limiting the request. "
+            "The bot is otherwise running, and the sync is still waiting.",
+        )
+        try:
+            await self.sync_commands()
+        except SyncRefusedError as exc:
+            log.error(str(exc))
+        except Exception as exc:
+            log.error(f"The command sync failed. {type(exc).__name__}: {exc}")
+        finally:
+            slow.cancel()
 
     async def load_commands(self) -> None:
         """Load the dev commands, then the RSC cog. Raises `commands.ExtensionError` if either fails."""
@@ -108,6 +128,9 @@ class RSCBot(commands.AutoShardedBot):
         """
 
     async def close(self) -> None:
+        if self.startup_sync is not None:
+            self.startup_sync.cancel()
+            await asyncio.wait({self.startup_sync})
         # Unloads the extensions first, so cog_unload() still has the store and the API.
         await super().close()
         await self.api.close()

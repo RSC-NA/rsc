@@ -48,13 +48,15 @@ The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program start
 
 3. In the Discord developer portal, turn on the three privileged gateway intents for the test application: Presence, Server Members and Message Content.
 
-4. Register the slash commands once, and leave the bot running:
+4. Register the slash commands on the first start only, and leave the bot running:
 
    ```sh
    uv run python -m rsc --sync
    ```
 
-   On later starts leave `--sync` off. The bot never registers commands on a normal start. After you change a command's name, options, choices or description, run `/dev sync` in Discord (bot owner only) or start once more with `--sync`.
+   `--sync` is for the first start of a bot account. Leave it off on every later start. The bot never registers commands on a normal start. After you change a command's name, options, choices or description, run `/dev sync` in Discord (bot owner only).
+
+   Do not restart with `--sync` again and again. Discord slows down repeated syncs. In a live test the second and third `--sync` starts within two minutes waited 46 s and 32 s for Discord to answer, where the first took under a second. The sync runs in the background, so the bot connects and answers commands meanwhile. The log says `Syncing the commands with Discord in the background.` when it starts, warns after 10 s if Discord has not answered, and says `Synced 62 commands with Discord` when it ends.
 
 5. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which is whoever `OWNER_IDS` names.
 

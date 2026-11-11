@@ -8,7 +8,7 @@ Debugging helpers for whoever runs the bot. `/logs tail` shows the end of the bo
 
 - After something fails, run `/logs traceback` to see the newest exception the bot logged, privately. Pick an older one from the `exception` autocomplete, which lists each by age, logger and exception line. A traceback too long for one message shows its end, where the raise site is, with the full text attached as a file.
 - Run `/logs tail` to see the last 1984 bytes of the log, privately, for the lines around an error.
-- After a command's name, options or description change, run `/dev sync`. It replies privately with every command Discord now lists.
+- After a command's name, options or description change, run `/dev sync`. It replies privately with every command Discord now lists. Discord can take up to a minute to answer when syncs are repeated in a short time, and the reply arrives when it does.
 
 ## Commands
 

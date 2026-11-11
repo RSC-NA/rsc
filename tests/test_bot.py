@@ -56,6 +56,11 @@ def _rsc_cog(bot: RSCBot) -> RSC:
     return cog
 
 
+def _startup_sync(bot: RSCBot) -> asyncio.Task[None]:
+    assert bot.startup_sync is not None
+    return bot.startup_sync
+
+
 def _listener_address(bot: RSCBot) -> tuple[str, int]:
     runner = _rsc_cog(bot)._web_runner
     assert runner is not None
@@ -322,8 +327,88 @@ class TestStartup:
 
         async with bot:
             await bot.setup_hook()
+            await _startup_sync(bot)
 
         assert loaded == [set(SYNCED_COMMANDS)]
+
+    async def test_a_sync_start_does_not_wait_for_discord_and_closing_cancels_the_sync(self, migrated_url, monkeypatch, caplog):
+        """Discord took 46 s to answer a repeated sync. The bot has to connect meanwhile."""
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        ended: list[str] = []
+
+        async def sync() -> list:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                ended.append("cancelled")
+                raise
+            return []
+
+        monkeypatch.setattr(bot.tree, "sync", sync)
+
+        with caplog.at_level(logging.INFO, logger="rsc.bot"):
+            async with bot:
+                await asyncio.wait_for(bot.setup_hook(), timeout=5)
+                await asyncio.sleep(0)
+                assert not _startup_sync(bot).done()
+                assert _rsc_cog(bot) is not None
+
+        assert ended == ["cancelled"]
+        assert _startup_sync(bot).cancelled()
+        assert "Syncing the commands with Discord in the background." in caplog.text
+
+    async def test_a_slow_sync_is_reported_once_while_the_bot_keeps_running(self, migrated_url, monkeypatch, caplog):
+        monkeypatch.setattr("rsc.bot.SYNC_SLOW_AFTER", 0.01)
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        answered = asyncio.Event()
+
+        async def sync() -> list:
+            await answered.wait()
+            return []
+
+        monkeypatch.setattr(bot.tree, "sync", sync)
+
+        with caplog.at_level(logging.INFO, logger="rsc.bot"):
+            async with bot:
+                await bot.setup_hook()
+                await asyncio.sleep(0.05)
+                slow = [record for record in caplog.records if record.name == "rsc.bot" and record.levelno == logging.WARNING]
+                answered.set()
+                await _startup_sync(bot)
+
+        (warning,) = slow
+        assert "Discord has not answered the command sync after 0.01 s" in warning.getMessage()
+        assert "The bot is otherwise running" in warning.getMessage()
+        assert "Synced 0 commands with Discord" in caplog.text
+        assert [record for record in caplog.records if record.name == "rsc.bot" and record.levelno > logging.WARNING] == []
+
+    async def test_a_fast_sync_logs_no_slow_warning(self, migrated_url, monkeypatch, caplog):
+        monkeypatch.setattr("rsc.bot.SYNC_SLOW_AFTER", 0.01)
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        monkeypatch.setattr(bot.tree, "sync", AsyncMock(return_value=[]))
+
+        with caplog.at_level(logging.INFO, logger="rsc.bot"):
+            async with bot:
+                await bot.setup_hook()
+                await _startup_sync(bot)
+                await asyncio.sleep(0.05)
+
+        assert [record for record in caplog.records if record.name == "rsc.bot" and record.levelno >= logging.WARNING] == []
+
+    async def test_a_failed_sync_is_logged_with_the_reason_and_the_bot_stays_up(self, migrated_url, monkeypatch, caplog):
+        bot = RSCBot(_settings(_dsn(migrated_url)), sync_on_start=True)
+        monkeypatch.setattr(bot.tree, "sync", AsyncMock(side_effect=RuntimeError("Discord said no")))
+
+        with caplog.at_level(logging.INFO, logger="rsc.bot"):
+            async with bot:
+                await bot.setup_hook()
+                await _startup_sync(bot)
+
+                assert not bot.is_closed()
+                assert _rsc_cog(bot) is not None
+
+        (error,) = [record for record in caplog.records if record.name == "rsc.bot" and record.levelno == logging.ERROR]
+        assert error.getMessage() == "The command sync failed. RuntimeError: Discord said no"
 
     async def test_closing_unloads_the_cog_and_then_closes_the_pool(self, migrated_url, monkeypatch):
         events: list[str] = []
@@ -406,6 +491,7 @@ class TestStartup:
 
         async with bot:
             await bot.setup_hook()
+            await _startup_sync(bot)
             await deliver_interaction(bot, slash_command("dev", "sync", user_id=OWNER_ID))
 
         assert wire.to("/commands") == []

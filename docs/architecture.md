@@ -39,7 +39,7 @@ The bot loads two extensions. [rsc/dev.py](../rsc/dev.py) holds the owner's `/de
 
 ### Slash command sync
 
-The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, and `/dev sync` (bot owner only) does it from Discord and replies with the list. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
+The bot never registers commands with Discord on a normal start. `python -m rsc --sync` does it once at startup, in the background so the bot connects without waiting for Discord, and `/dev sync` (bot owner only) does it from Discord and replies with the list. Both send exactly `SYNCED_COMMANDS`. The names in `UNPUBLISHED_COMMANDS` are defined in the cog but never enter the tree, so they cannot be synced or run. A top-level command in neither set fails `tests/test_command_sync.py`.
 
 A sync replaces Discord's whole command list. So `RSCBot.sync_commands()` refuses to run while any command in `SYNCED_COMMANDS` is not loaded, which is the case when the cog failed to load. Without that, a sync from a half-started bot would delete every command but `/dev` for every member.
 
@@ -83,7 +83,7 @@ When mixin A needs something from mixin B, add an abstract declaration to `RSCMi
 RSCBot.__init__        build the Store and, over its settings, the API service
    │
 RSCBot.setup_hook()    connect the Store (fills the settings cache), load rsc.dev,
-   │                   then rsc.cog. With --sync, register the commands with Discord
+   │                   then rsc.cog. With --sync, start the command sync in the background
 RSC.__init__           take the bot's Store, start DMHelper, build lobby runners
    │
 cog_load()             subscribe the ballchasing rebuild to settings changes
