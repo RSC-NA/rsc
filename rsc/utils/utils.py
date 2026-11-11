@@ -833,6 +833,11 @@ class UtilsMixIn(RSCMixIn):
                 return
             member = interaction.user
 
+        # A member that arrives with an interaction is built from the interaction's payload,
+        # which carries no presence, so it always reads as offline with no activity. The
+        # cached member has both.
+        member = guild.get_member(member.id) or member
+
         roles = member.roles[-1:0:-1]
 
         joined_at = member.joined_at
