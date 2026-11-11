@@ -5,6 +5,7 @@ Private on purpose: `Database`, `rsc.db.tables`, and anything from sqlalchemy.
 """
 
 from rsc.db.engine import DatabaseConfig
+from rsc.db.schema import SchemaBehindError
 from rsc.db.settings import (
     AdminSettings,
     BallchasingSettings,
@@ -31,6 +32,7 @@ __all__ = [
     "GuildSettings",
     "LLMSettings",
     "NumbersSettings",
+    "SchemaBehindError",
     "Store",
     "ThreadGroup",
     "ThreadSettings",

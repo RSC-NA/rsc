@@ -26,6 +26,8 @@ A missing or invalid value stops startup with one line that names the variable, 
 
 A token that Discord rejects stops the bot the same way, with one line that says `DISCORD_TOKEN` was rejected and exit code 2. So does a privileged intent that is not switched on. The line names the Presence, Server Members and Message Content intents, which are turned on for the application in the Discord developer portal. A restart fixes none of these, so a service manager should not retry exit code 2.
 
+The bot also exits with code 2 when the database lacks a migration that the code has. The line says to run `alembic upgrade head`. See [Operations](operations.md#the-bot-stops-with-the-database-schema-is-at--and-this-code-needs-).
+
 ### State directory
 
 `STATE_DIRECTORY` names the folder where the bot keeps two small files between restarts.

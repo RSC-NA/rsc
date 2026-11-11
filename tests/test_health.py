@@ -15,6 +15,8 @@ from rsc.health import healthz
 from .postgres import _admin, _dsn
 
 OK = (200, {"status": "ok", "failed": []})
+# A Unix socket folder that does not exist. The connection fails at once on every machine.
+UNREACHABLE = "postgresql://nobody@/nothing?host=/nonexistent-rsc-postgres-socket"
 
 
 async def _ask(gateway_ready: bool, ping: Callable[[], Awaitable[None]], **options: float) -> tuple[int, Any]:
@@ -53,14 +55,14 @@ class TestHealthz:
             await store.close()
 
     async def test_a_database_nothing_listens_on_answers_503(self):
-        store = Store.create(DatabaseConfig("postgresql://nobody@127.0.0.1:1/nothing"))
+        store = Store.create(DatabaseConfig(UNREACHABLE))
         try:
             assert await _ask(True, store.ping) == (503, {"status": "unavailable", "failed": ["database"]})
         finally:
             await store.close()
 
     async def test_both_failures_are_named_together(self):
-        store = Store.create(DatabaseConfig("postgresql://nobody@127.0.0.1:1/nothing"))
+        store = Store.create(DatabaseConfig(UNREACHABLE))
         try:
             assert await _ask(False, store.ping) == (503, {"status": "unavailable", "failed": ["gateway", "database"]})
         finally:

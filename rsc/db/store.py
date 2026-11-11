@@ -14,6 +14,7 @@ from typing import Self, TypeVar
 from pydantic import BaseModel
 
 from rsc.db.engine import Database, DatabaseConfig
+from rsc.db.schema import check_schema
 from rsc.db.settings import SettingsStore
 from rsc.db.state.checkins import CheckIns
 from rsc.db.state.devleague_roles import DevLeagueRoleUsers
@@ -65,9 +66,12 @@ class Store:
         return store
 
     async def start(self) -> None:
-        """Connect and load every settings document. Raises if the database is unreachable,
-        so the bot fails at startup instead of on the first command."""
+        """Connect, check the schema and load every settings document.
+
+        Raises if the database is unreachable, and `SchemaBehindError` if it lacks a migration
+        this code has, so the bot fails at startup instead of on the first command."""
         try:
+            await check_schema(self._db)
             await self.settings.start()
         except BaseException:
             await self._db.close()

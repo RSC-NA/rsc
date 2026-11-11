@@ -16,6 +16,7 @@ from rsc import bootguard
 from rsc.bot import RSCBot
 from rsc.config import BotSettings, SettingsError
 from rsc.const import RSC_COG_NAME
+from rsc.db import SchemaBehindError
 from rsc.logsetup import LogFiles, configure_logging
 from rsc.sentry import init_sentry
 from rsc.tree import command_list_problems
@@ -81,6 +82,11 @@ async def serve(bot: RSCBot, connect: Callable[[], Awaitable[None]]) -> Stopped:
         )
         log.critical(problem)
         return Stopped(EXIT_CONFIG, problem)
+    except SchemaBehindError as exc:
+        # A restart cannot migrate the database. With an update waiting, `run()` turns this into a rollback,
+        # because `/dev update` migrates before it restarts and the old build ran on this schema.
+        log.critical(str(exc))
+        return Stopped(EXIT_CONFIG, str(exc))
     except Exception as exc:
         log.critical("The bot stopped on an error.", exc_info=True)
         return Stopped(EXIT_ERROR, scrub(f"{type(exc).__name__}: {exc}", secrets_of(bot.settings)))

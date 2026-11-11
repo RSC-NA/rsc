@@ -38,6 +38,20 @@ The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, wha
 
 ## Common problems
 
+### The bot stops with `The database schema is at ... and this code needs ...`
+
+The code has a migration that the database does not. This happens after a `git pull` by hand with no `alembic upgrade head`, or when `DATABASE_URL` points at a new, empty database. The bot checks at every start, prints that one line, and exits with code 2, so the service does not restart it. Run the migration from the checkout, then start the bot.
+
+```sh
+cd ~/repos/rsc
+DATABASE_URL=postgresql://rsc:<password>@127.0.0.1:5432/rsc .venv/bin/alembic upgrade head
+sudo systemctl start rsc-bot.service
+```
+
+`/dev update` runs the migration itself, so an update from Discord never ends here. If the first start after a `/dev update` does find the schema behind, the migration did not reach the database the bot uses, and the bot rolls the update back.
+
+The opposite case is not an error. After a rollback the database is newer than the code, and the bot starts and logs one line that begins `The database schema is at`. [Migrations must only expand](#migrations-must-only-expand), so the older code runs on the newer schema.
+
 ### Slash commands are missing or out of date
 
 The commands weren't synced after a change. Run `/dev sync` (bot owner only). It replies with a card that says how many commands Discord now lists and names the ones added and removed. Discord takes one sync a minute, so a sync sent sooner shows a "Waiting for Discord" card that counts down and then becomes the result. If `/dev` itself is missing, start the bot once with `python -m rsc --sync`. A command that still doesn't appear may be one the bot keeps out of Discord on purpose, listed in `UNPUBLISHED_COMMANDS` in [rsc/tree.py](../rsc/tree.py). Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
@@ -132,7 +146,7 @@ Each step has a time limit. `uv sync --locked` gets 10 minutes and the others 5 
 The check before the restart loads every command, so a build that cannot be imported never gets as far as a restart. Some failures only show with the real database and Discord. For those, a small guard runs at the top of every start, before the bot or any of its dependencies is imported ([rsc/bootguard.py](../rsc/bootguard.py)).
 
 - The guard counts each start of an updated build. The first two starts run the new build. If neither reaches Discord, the third start resets the checkout to the old commit, runs `uv sync --locked`, and exits. The service manager then starts the old build.
-- If the `RSC` cog fails to load on the first start after an update, the bot rolls back at once and exits. The same goes for a start that stops with exit code 2, such as a setting the new code requires and the host does not have.
+- If the `RSC` cog fails to load on the first start after an update, the bot rolls back at once and exits. The same goes for a start that stops with exit code 2, such as a setting the new code requires and the host does not have, or a database that lacks a migration the new code has.
 - If the bot dies while an update is being applied, its next start puts the old commit back before it does anything else.
 
 The old build then posts the report, for example ``The update to `<new>` failed to start and was rolled back to `<old>`.`` with the reason and the last error. No operator is needed for any of this. The guard writes to stderr, so its lines are in the journal and not in `rsc.log`.
