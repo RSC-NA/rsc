@@ -12,6 +12,7 @@ import signal
 import sys
 from collections.abc import Awaitable, Callable, Sequence
 
+import discord
 import uvloop
 from pydantic import SecretStr
 
@@ -54,9 +55,32 @@ async def run_until_stopped(bot: RSCBot, connect: Callable[[], Awaitable[None]])
         raise error
 
 
-async def _run(settings: BotSettings, log_files: LogFiles, *, sync: bool) -> None:
+async def serve(bot: RSCBot, connect: Callable[[], Awaitable[None]]) -> int:
+    """Run the bot until it stops, and return the exit code for the process."""
+    try:
+        await run_until_stopped(bot, connect)
+    # Discord's own messages are left out of both lines. Neither failure is fixed by a restart.
+    except discord.PrivilegedIntentsRequired:
+        log.critical(
+            "Cannot start the bot. Discord refused the privileged intents. Turn on the Presence, Server Members and "
+            "Message Content intents for the application in the Discord developer portal, then start the bot again."
+        )
+        return EXIT_CONFIG
+    except discord.LoginFailure:
+        log.critical(
+            "Cannot start the bot. Discord rejected DISCORD_TOKEN. Put the bot's current token in the environment "
+            "or the .env file, as docs/configuration.md describes."
+        )
+        return EXIT_CONFIG
+    except Exception:
+        log.critical("The bot stopped on an error.", exc_info=True)
+        return EXIT_ERROR
+    return 0
+
+
+async def _run(settings: BotSettings, log_files: LogFiles, *, sync: bool) -> int:
     bot = RSCBot(settings, log_files=log_files, sync_on_start=sync)
-    await run_until_stopped(bot, lambda: bot.start(settings.discord_token.get_secret_value()))
+    return await serve(bot, lambda: bot.start(settings.discord_token.get_secret_value()))
 
 
 async def preflight() -> list[str]:
@@ -118,12 +142,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         return EXIT_CONFIG
     init_sentry(settings)
 
-    try:
-        uvloop.run(_run(settings, log_files, sync=args.sync))
-    except Exception:
-        log.critical("The bot stopped on an error.", exc_info=True)
-        return EXIT_ERROR
-    return 0
+    return uvloop.run(_run(settings, log_files, sync=args.sync))
 
 
 if __name__ == "__main__":

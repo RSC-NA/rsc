@@ -1,6 +1,7 @@
 """`python -m rsc`, run as the operator and CI run it."""
 
 import asyncio
+import logging
 import os
 import signal
 import subprocess
@@ -8,12 +9,14 @@ import sys
 from pathlib import Path
 from unittest.mock import MagicMock
 
+import discord
 import pytest
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
 import rsc.tree
-from rsc.__main__ import main
+from rsc.__main__ import main, serve
+from rsc.bot import RSCBot
 from rsc.config import BotSettings
 from rsc.sentry import init_sentry
 
@@ -114,6 +117,67 @@ class TestStopSignals:
         assert "STOPPED cog_loaded=False bot_database_connections=0" in output
         assert "Traceback" not in output
         assert process.returncode == 0
+
+
+class TestFailedStart:
+    """What the process prints and returns when `connect` fails. The exit code tells a service manager whether to retry."""
+
+    TOKEN = "a-token-that-must-not-be-printed"
+
+    async def _serve(self, error: Exception, caplog) -> tuple[int, list[logging.LogRecord]]:
+        settings = BotSettings(
+            discord_token=SecretStr(self.TOKEN),
+            database_url=SecretStr("postgresql://offline.invalid/offline"),
+            owner_ids=frozenset({1}),
+            _env_file=None,
+        )
+
+        async def connect() -> None:
+            raise error
+
+        with caplog.at_level(logging.CRITICAL, logger="rsc.main"):
+            code = await serve(RSCBot(settings), connect)
+        return code, [record for record in caplog.records if record.name == "rsc.main"]
+
+    async def test_a_missing_privileged_intent_is_one_line_naming_the_three_intents_and_is_not_retried(self, caplog):
+        code, records = await self._serve(discord.PrivilegedIntentsRequired(None), caplog)
+
+        assert code == 2
+        (record,) = records
+        assert "Presence, Server Members and Message Content intents" in record.getMessage()
+        assert "Discord developer portal" in record.getMessage()
+        assert record.exc_info is None
+
+    async def test_a_rejected_token_is_one_line_that_never_shows_the_token_and_is_not_retried(self, caplog):
+        code, records = await self._serve(discord.LoginFailure(f"Improper token {self.TOKEN} has been passed."), caplog)
+
+        assert code == 2
+        (record,) = records
+        assert "Discord rejected DISCORD_TOKEN" in record.getMessage()
+        assert record.exc_info is None
+        assert self.TOKEN not in caplog.text
+
+    async def test_any_other_error_is_logged_with_its_traceback_and_is_retried(self, caplog):
+        code, records = await self._serve(RuntimeError("the gateway fell over"), caplog)
+
+        assert code == 1
+        (record,) = records
+        assert record.getMessage() == "The bot stopped on an error."
+        assert record.exc_info is not None
+
+    async def test_a_bot_that_stops_without_an_error_exits_cleanly(self, caplog):
+        settings = BotSettings(
+            discord_token=SecretStr(self.TOKEN),
+            database_url=SecretStr("postgresql://offline.invalid/offline"),
+            owner_ids=frozenset({1}),
+            _env_file=None,
+        )
+
+        async def connect() -> None:
+            return None
+
+        assert await serve(RSCBot(settings), connect) == 0
+        assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
 
 
 class TestSentry:
