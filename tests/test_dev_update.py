@@ -309,6 +309,25 @@ class TestReportAfterRestart:
         assert "The update report could not be posted" in caplog.text
         assert "Updated `" in caplog.text
 
+    async def test_the_record_is_already_gone_while_the_report_is_being_posted(self, bot, checkout: Checkout, monkeypatch):
+        """A bot stopped in the middle of the post has come up. Its next start must not count against the update."""
+        checkout.move_to({"rsc/feature.py": "x = 1\n"})
+        checkout.pending(boot_attempts=1)
+        wire = connect_wire(bot, monkeypatch)
+        post = bot.http.request
+        recorded_during_post = []
+
+        async def watched(route, **kwargs):
+            recorded_during_post.append(checkout.recorded())
+            return await post(route, **kwargs)
+
+        monkeypatch.setattr(bot.http, "request", watched)
+
+        await _ready(bot)
+
+        assert recorded_during_post == [None]
+        assert len(_channel_messages(wire)) == 1
+
     async def test_a_rolled_back_update_is_reported_as_one(self, bot, checkout: Checkout, monkeypatch):
         checkout.move_to({"rsc/feature.py": "x = 1\n"})
         pending = checkout.pending(boot_attempts=2)

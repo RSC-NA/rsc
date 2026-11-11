@@ -415,9 +415,10 @@ def report(pending: PendingUpdate, *, now: float, sync: SyncRecord) -> str | Non
 
 
 async def report_pending_update(state_dir: Path, send: Callable[[int, str], Awaitable[object]], sync: SyncRecord) -> None:
-    """Post the result of the update this start finished, then drop its record.
+    """Drop the record of the update this start finished, and post its result with `send(channel_id, text)`.
 
-    The record is deleted even when `send(channel_id, text)` raises, so a report is never posted twice.
+    The record goes first. A report is then never posted twice, and a bot that is stopped while it
+    posts does not have its next start counted against an update that already came up.
     """
     try:
         pending = bootguard.read_pending(state_dir)
@@ -430,10 +431,9 @@ async def report_pending_update(state_dir: Path, send: Callable[[int, str], Awai
     text = report(pending, now=time.time(), sync=sync)
     if text is None:
         return
+    bootguard.delete_pending(state_dir)
     try:
         await send(pending.channel_id, text)
         log.info(f"Posted the update report to channel {pending.channel_id}.")
     except Exception:
         log.exception(f"The update report could not be posted to channel {pending.channel_id}. It said:\n{text}")
-    finally:
-        bootguard.delete_pending(state_dir)
