@@ -85,6 +85,27 @@ Run these after sign-ups close on 2026-12-30 21:59 ET, or on the test server aga
 
 A `failed` count above 0 on a quiet night is expected after PR 49. The owner and members ranked above the bot count as failed while their nickname is out of date, and no request is sent for them.
 
+## PR 52, non-playing sync preview
+
+PR 52 landed on `master` before the stack and was merged into it with PR 34.
+
+- [ ] **Test server.** Run `/admin sync nonplaying dryrun:True`. The reply is the "Non-Playing Sync Preview" card with a member count, and nobody's roles change.
+- [ ] **Test server.** Give a member with no player row a franchise prefix, then run the command again. The card's "Losing a Prefix" field names them.
+- [ ] **Test server.** Run it with a GM who has no player row and a franchise prefix. The GM is not under "Losing a Prefix".
+- [ ] **Test server.** Run it without `dryrun`. The preview shows above the confirm prompt. Cancel changes nobody.
+
+## PR 53, one role table (D)
+
+Each check covers one of the six approved differences. Set the member's starting roles by hand, then run `/admin sync member` on them.
+
+- [ ] **Test server.** A Free Agent who still holds "Draft Eligible" and "PermFA". Both come off. A PermFA who holds "Free Agent" and "Draft Eligible" loses both.
+- [ ] **Test server.** A member on Waivers, Waiver Claim or Waiver Release who holds "Free Agent", "PermFA" and "Draft Eligible". All three come off.
+- [ ] **Test server.** An Unsigned GM who holds "PermFA in Waiting". It comes off. A non-playing GM who holds "PermFA in Waiting" and "IR" loses both.
+- [ ] **Test server.** A rostered player who holds "Subbed Out" while their row's sub status is not 1. "Subbed Out" comes off.
+- [ ] **Test server.** A member who is not an AGM, has a non-rostered status, and holds "Assistant GM". The role comes off.
+- [ ] **Test server.** A player on IR. Run `/admin sync member` twice. They hold "IR" after both runs, and the second run changes nothing.
+- [ ] **Production.** After the first nightly run with D, `changed` in the `Sync summary. kind=nightly` line may be higher than usual for one night while the old leftover roles come off. The next night it drops back.
+
 ## Later PRs
 
-The checks for D are added to this file when it is built.
+The checks for E and F are added to this file when each is built.

@@ -1,6 +1,6 @@
 # Sync rework plan
 
-Status on 2026-11-24. In progress. The stack is A1 (PR 34), A2 (PR 36), B (PR 37), the captain fix (PR 41), the GM cut fix (PR 42), then C, which is being built, then D. The GM check for `/admin sync nonplaying` is PR 44, beside B. The sign-ups-closed fix is PR 40, off `master`. Nothing lands until the stack through D is built. The hand-run checks are in `docs/plans/sync-rework-test-checklist.md`. Appendix F records the rulings and Appendix G records what execution found.
+Status on 2026-11-30. In progress. A1 through D are merged to `master`, with the GM check (PR 44) and the sign-ups-closed fix (PR 40). E is being built and waits for the operator's live review. F follows E and must be deployed before 2026-12-30 21:59 ET. G waits for website issue 233. The hand-run checks are in `docs/plans/sync-rework-test-checklist.md`. Appendix F records the rulings and Appendix G records what execution found.
 
 The Discord sync commands and the nightly task get three changes for league staff and members.
 They read the right season's rows, so a member who has not declared intent yet is never stripped.
