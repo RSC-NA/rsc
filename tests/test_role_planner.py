@@ -259,7 +259,7 @@ class TestAgmSeat:
 GM_STANDINGS = (Status.UNSIGNED_GM, NoRow.NON_PLAYING_GM)
 
 
-class TestGeneralManager:
+class TestGmStandings:
     @pytest.mark.parametrize("standing", GM_STANDINGS)
     def test_a_gm_loses_a_stale_agm_role(self, standing):
         assert const.AGM_ROLE not in plan(standing, MemberState(frozenset({const.AGM_ROLE}), "nickm")).final_roles
