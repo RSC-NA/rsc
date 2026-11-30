@@ -8,7 +8,7 @@ from rscapi.models.season import Season
 from rsc.admin import AdminMixIn
 from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
-from rsc.const import MODAL_TIMEOUT
+from rsc.const import INTENT_MISSING_MSG_MAX_LENGTH, MESSAGE_CONTENT_MAX_LENGTH, MODAL_TIMEOUT
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -590,8 +590,22 @@ class AdminIntentsMixIn(AdminMixIn):
         if not intent_channel:
             return await interaction.response.send_message(embed=ErrorEmbed(description="Intent missing channel has not been configured."))
 
+        # Messages saved before the modal had a max_length can exceed one message.
+        content = f"{intent_role.mention} {intent_msg}"
+        if len(content) > MESSAGE_CONTENT_MAX_LENGTH:
+            return await interaction.response.send_message(
+                embed=ErrorEmbed(
+                    description=(
+                        f"The intent missing message is {len(intent_msg)} characters, over the "
+                        f"{INTENT_MISSING_MSG_MAX_LENGTH} that fit in one ping. "
+                        "Shorten it with `/admin intents missingmsg`."
+                    )
+                ),
+                ephemeral=True,
+            )
+
         await intent_channel.send(
-            content=f"{intent_role.mention} {intent_msg}",
+            content=content,
             allowed_mentions=discord.AllowedMentions(roles=True, users=True),
         )
 
