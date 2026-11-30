@@ -194,7 +194,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     _sync = app_commands.Group(
         name="sync",
-        description="Sync various API data to the RSC discord server",
+        description="Sync API data to Discord",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -202,7 +202,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="requiredroles",
-        description="Check if all base required roles exist. If not, create them.",
+        description="Create any missing base required roles",
     )
     async def _validate_required_roles(
         self,
@@ -424,11 +424,11 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="tiers",
-        description="Check if all tier roles and channels exist. If not, create them.",
+        description="Create any missing tier roles and channels",
     )
     @app_commands.describe(
-        scorecategory="Existing score reporting category. (Optional)",
-        chatcategory="Existing category for tier chats. (Optional)",
+        scorecategory="Existing score reporting category",
+        chatcategory="Existing category for tier chats",
     )
     async def _validate_tier_roles(
         self,
@@ -623,11 +623,11 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="transactionchannels",
-        description="Check if all franchise transaction channels exist. If not, create them.",
+        description="Create any missing franchise transaction channels",
     )
     @app_commands.describe(
-        category="Guild category that holds all franchise transaction channels",
-        delete_stale="Delete channels in the category that no longer match an active franchise",
+        category="Category that holds the franchise transaction channels",
+        delete_stale="Delete channels that match no active franchise",
     )
     async def _validate_transaction_channels(
         self,
@@ -763,7 +763,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="nonplaying",
-        description="Sync all non playing discord members. (Long Execution Time)",
+        description="Sync all non playing discord members. (Slow)",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     @logs_sync_summary(SyncKind.NONPLAYING)
@@ -920,7 +920,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="players",
-        description="Sync all league players in discord members. (Long Execution Time)",
+        description="Sync all league players in discord members. (Slow)",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     @logs_sync_summary(SyncKind.PLAYERS)
@@ -1475,7 +1475,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="franchiseroles",
-        description="Check if all franchise roles exist. If not, create them.",
+        description="Create any missing franchise roles",
     )
     async def _validate_franchise_roles(
         self,

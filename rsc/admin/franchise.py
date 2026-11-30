@@ -76,7 +76,7 @@ class AdminFranchiseMixIn(AdminMixIn):
 
     _franchise = app_commands.Group(
         name="franchise",
-        description="Manage RSC franchises",
+        description="Franchises",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),

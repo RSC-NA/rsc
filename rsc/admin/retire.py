@@ -251,7 +251,7 @@ class AdminRetireMixIn(AdminMixIn):
 
     _retire = app_commands.Group(
         name="retire",
-        description="Retire league players who are no longer in the server",
+        description="Retire departed players",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -259,9 +259,9 @@ class AdminRetireMixIn(AdminMixIn):
 
     @_retire.command(
         name="departed",
-        description="Review and retire league players who are no longer in the server",
+        description="Review and retire league players who left the server",
     )
-    @app_commands.describe(apply="Actually retire the listed players. Defaults to a dry run that only shows them.")
+    @app_commands.describe(apply="Retire the listed players. Default: dry run that only shows them")
     async def _admin_retire_departed_cmd(self, interaction: discord.Interaction, apply: bool = False):
         guild = interaction.guild
         if not guild or not isinstance(interaction.user, discord.Member):

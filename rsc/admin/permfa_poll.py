@@ -209,7 +209,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
     _permfa = app_commands.Group(
         name="permfa",
-        description="Poll Permanent Free Agents about converting to Free Agents",
+        description="PermFA conversion poll",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -372,7 +372,7 @@ class AdminPermFAPollMixIn(AdminMixIn):
 
     @_permfa.command(name="dmtest", description="Send a preview of the PermFA conversion poll DM to a member")
     @app_commands.describe(
-        member="Member to send the preview to (yourself, for example)",
+        member="Member to send the preview to",
         reminder="Preview the reminder version of the DM",
     )
     async def _permfa_dm_test_cmd(self, interaction: discord.Interaction, member: discord.Member, reminder: bool = False):
