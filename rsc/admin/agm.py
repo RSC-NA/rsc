@@ -26,7 +26,7 @@ class AdminAGMMixIn(AdminMixIn):
 
     _agm = app_commands.Group(
         name="agm",
-        description="Manage franchise AGMs",
+        description="Franchise AGMs",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),

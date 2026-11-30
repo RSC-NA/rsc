@@ -25,7 +25,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
 from rsc.transactions.roles import update_league_player_discord
-from rsc.transformers import DateTransformer
+from rsc.transformers import DateTransformer, StatusTransformer
 from rsc.utils import utils
 from rsc.utils.pagify import Pagify
 
@@ -46,7 +46,7 @@ class AdminMembersMixIn(AdminMixIn):
 
     _members = app_commands.Group(
         name="members",
-        description="RSC Member Management Commands",
+        description="League members",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -164,8 +164,8 @@ class AdminMembersMixIn(AdminMixIn):
     @app_commands.describe(
         member="RSC discord member",
         name="New player name",
-        tracker="Add a tracker link to the user. (Optional)",
-        override="Admin override (Optional)",
+        tracker="Tracker link to add to the user",
+        override="Admin override",
     )
     async def _member_changename(
         self,
@@ -321,7 +321,7 @@ class AdminMembersMixIn(AdminMixIn):
         self,
         interaction: discord.Interaction,
         player: discord.Member,
-        status: Status | None = None,
+        status: Transform[Status, StatusTransformer] | None = None,
         tier: str | None = None,
         team: str | None = None,
         base_mmr: int | None = None,
@@ -452,7 +452,7 @@ class AdminMembersMixIn(AdminMixIn):
     @_members.command(name="create", description="Create an RSC member in the API")
     @app_commands.describe(
         member="Discord member being added",
-        rsc_name="RSC player name (Defaults to member's display name)",
+        rsc_name="RSC player name (Default: display name)",
     )
     async def _member_create(
         self,
@@ -501,10 +501,10 @@ class AdminMembersMixIn(AdminMixIn):
     @_members.command(name="list", description="Fetch a list of members based on specified criteria.")
     @app_commands.describe(
         rsc_name="RSC in-game player name (Do not include prefix)",
-        discord_username="Player discord username without discriminator",
+        discord_username="Player discord username",
         discord_id="Player discord ID",
-        limit="Number of results to return (Default: 10, Max: 64)",
-        offset="Return results starting at specified offset (Default: 0)",
+        limit="Results to return (Default: 10, Max: 64)",
+        offset="Result to start from (Default: 0)",
     )
     async def _member_list(
         self,
@@ -586,7 +586,7 @@ class AdminMembersMixIn(AdminMixIn):
     @app_commands.describe(
         player_type="New or Former Player",
         member="Discord member being added",
-        rsc_name="RSC player name (Defaults to member's display name)",
+        rsc_name="RSC player name (Default: display name)",
         tracker="Rocket league tracker link",
         platform="Preferred platform",
         override="Admin override",
@@ -662,8 +662,8 @@ class AdminMembersMixIn(AdminMixIn):
 
     @_members.command(name="signupstatus", description="Find the signup status for a member")
     @app_commands.describe(
-        member="Discord member to check signup status for",
-        season="Season to check signup status for (defaults to next season)",
+        member="Discord member to check",
+        season="Season to check (Default: next season)",
     )
     async def _admin_member_signupstatus_cmd(self, interaction: discord.Interaction, member: discord.Member, season: int | None = None):
         guild = interaction.guild
@@ -770,12 +770,14 @@ class AdminMembersMixIn(AdminMixIn):
 
     @_members.command(
         name="notinserver",
-        description="Report current season league players who are no longer in the discord server",
+        description="Report this season's league players who left the server",
     )
     @app_commands.describe(
-        status="Only check league players with this status. Default: all except Former, Banned and Dropped",
+        status="Only check this status. Default: all except Former, Banned and Dropped",
     )
-    async def _admin_member_notinserver_cmd(self, interaction: discord.Interaction, status: Status | None = None):
+    async def _admin_member_notinserver_cmd(
+        self, interaction: discord.Interaction, status: Transform[Status, StatusTransformer] | None = None
+    ):
         guild = interaction.guild
         if not guild:
             return

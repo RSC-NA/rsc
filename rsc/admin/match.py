@@ -58,7 +58,7 @@ class AdminMatchMixIn(AdminMixIn):
 
     _matches = app_commands.Group(
         name="matches",
-        description="Manage RSC matches",
+        description="Matches",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),

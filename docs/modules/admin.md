@@ -64,13 +64,13 @@ Several commands reply **publicly** in the channel rather than ephemerally: `mem
 | `/admin members elevatedroles member` | Manage Server | Shows the member's API staff positions, fetched live rather than from the permission cache. |
 | `/admin members changename member name [tracker] [override]` | Manage Server | Optionally adds a tracker, renames the member in the API, then re-syncs their roles and nickname. If they are a GM, also renames their franchise role. |
 | `/admin members transfer old new` | Manage Server | Moves an RSC membership from an old Discord ID (typed as text) to a new member. |
-| `/admin members patch player [status] [tier] [team] [base_mmr] [current_mmr] [contract_length] [waiver_period]` | Manage Server | Updates the league player in the API, then re-syncs their Discord roles and nickname. `contract_length` is 0 to 2. `waiver_period` is a date such as `2025-01-25`. |
+| `/admin members patch player [status] [tier] [team] [base_mmr] [current_mmr] [contract_length] [waiver_period]` | Manage Server | Updates the league player in the API, then re-syncs their Discord roles and nickname. `status` suggests the statuses as you type and accepts a code (`DE`), the enum name (`DRAFT_ELIGIBLE`) or the display name (`Draft Eligible`). `contract_length` is 0 to 2. `waiver_period` is a date such as `2025-01-25`. |
 | `/admin members create member [rsc_name]` | Manage Server | Creates an RSC member in the API. If `rsc_name` is given, also sets it as their nickname. |
 | `/admin members delete member` | Manage Server | Permanently deletes the member from the API. |
 | `/admin members list [rsc_name] [discord_username] [discord_id] [limit] [offset]` | Manage Server | Searches API members (at least one filter is required). `limit` is 1 to 64. `offset` is 0 to 64. |
 | `/admin members signup player_type member [rsc_name] [tracker] [platform] [override]` | Manage Server | Signs a player up for the latest season. Region is fixed to East and referrer to Other. Then syncs their roles and nickname, adding the Dev League role if they qualify. |
 | `/admin members signupstatus member [season]` | Manage Server | Shows whether the member is signed up for the signup season (or the current season if signups are closed). For returning players it shows their intent instead. The `season` option is accepted but not used. |
-| `/admin members notinserver [status]` | Manage Server | A read-only sweep of current-season league players who are not in the server. Each miss is checked over HTTP, up to 100 checks. Prints details, then the bare IDs ready for `/admin bulkretire`. Defaults to every status except Former, Banned and Dropped. |
+| `/admin members notinserver [status]` | Manage Server | A read-only sweep of current-season league players who are not in the server. Each miss is checked over HTTP, up to 100 checks. Prints details, then the bare IDs ready for `/admin bulkretire`. `status` suggests the statuses as you type. Defaults to every status except Former, Banned and Dropped. |
 
 ### /admin intents
 

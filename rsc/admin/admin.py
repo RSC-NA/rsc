@@ -326,7 +326,7 @@ class AdminMixIn(RSCMixIn):
     @app_commands.describe(
         member="Discord member to DM",
         message="Message content to send",
-        send_at="Schedule the DM for a future date/time (ISO 8601, e.g. 2025-04-20T18:00)",
+        send_at="Send at a future date/time (e.g. 2025-04-20T18:00)",
     )
     async def _admin_dm_user_cmd(
         self,

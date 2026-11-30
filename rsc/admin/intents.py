@@ -33,7 +33,7 @@ class AdminIntentsMixIn(AdminMixIn):
 
     _intents = app_commands.Group(
         name="intents",
-        description="Manage player Intent to Play settings",
+        description="Intent to Play",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -42,7 +42,7 @@ class AdminIntentsMixIn(AdminMixIn):
     @_intents.command(name="set", description="Manually set intent for a player")
     @app_commands.describe(
         member="Discord member to declare intent on",
-        returning="Returning status. (True for returning, False for not returning)",
+        returning="True if returning, False if not",
         override="Admin override",
     )
     @app_commands.guild_only
@@ -87,7 +87,7 @@ class AdminIntentsMixIn(AdminMixIn):
     @_intents.command(name="setbyid", description="Manually set intent for a discord ID")
     @app_commands.describe(
         member="Discord ID to declare intent on",
-        returning="Returning status. (True for returning, False for not returning)",
+        returning="True if returning, False if not",
         override="Admin override",
     )
     @app_commands.guild_only
@@ -423,7 +423,7 @@ class AdminIntentsMixIn(AdminMixIn):
         )
 
     @_intents.command(name="dmtest", description="Preview the Intent to Play DM by sending it to yourself")
-    @app_commands.describe(message="Custom message to include in the DM (optional)")
+    @app_commands.describe(message="Custom message to include in the DM")
     async def _intents_dm_test_cmd(self, interaction: discord.Interaction, message: str | None = None):
         guild = interaction.guild
         if not guild:
@@ -466,8 +466,8 @@ class AdminIntentsMixIn(AdminMixIn):
 
     @_intents.command(name="dm", description="DM players who have not declared their Intent to Play")
     @app_commands.describe(
-        member="DM only this player instead of everyone with a missing intent",
-        message="Custom message to include in the DM (optional)",
+        member="DM only this player, not everyone with a missing intent",
+        message="Custom message to include in the DM",
     )
     async def _intents_dm_cmd(
         self,

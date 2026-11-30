@@ -203,8 +203,8 @@ Search server audit log for an action
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `action` | Whole number | No | Audit log action to search for. Suggestions as you type |
-| `before` | Text | No | Only entries before this date (ISO 8601, e.g. 2025-04-20) |
-| `after` | Text | No | Only entries after this date (ISO 8601, e.g. 2025-04-20) |
+| `before` | Text | No | Only entries before this date (e.g. 2025-04-20) |
+| `after` | Text | No | Only entries after this date (e.g. 2025-04-20) |
 | `user` | Member | No | Only entries made by this member |
 | `limit` | Whole number | No | Max number of entries to show (Max: 100). Default: 20 |
 
@@ -230,7 +230,7 @@ Send a direct message to a user
 |---|---|---|---|
 | `member` | Member | Yes | Discord member to DM |
 | `message` | Text | Yes | Message content to send |
-| `send_at` | Text | No | Schedule the DM for a future date/time (ISO 8601, e.g. 2025-04-20T18:00) |
+| `send_at` | Text | No | Send at a future date/time (e.g. 2025-04-20T18:00) |
 
 ### /admin dmcancel
 
@@ -349,19 +349,19 @@ Ping players who have not completed the activity check
 
 ### /admin inactivecheck populate
 
-Populate the missing activity check role on players who haven't completed it
+Give the missing activity check role to players who haven't completed it
 
 **Who can run it:** Manage Server
 
 ### /admin inactivecheck role
 
-Set the role to assign to players missing their activity check
+Set the role for players missing their activity check
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `role` | Role | Yes | Role to assign to players who have not completed the activity check |
+| `role` | Role | Yes | Role for players missing their activity check |
 
 ### /admin inactivecheck start
 
@@ -393,8 +393,8 @@ DM players who have not declared their Intent to Play
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `member` | Member | No | DM only this player instead of everyone with a missing intent |
-| `message` | Text | No | Custom message to include in the DM (optional) |
+| `member` | Member | No | DM only this player, not everyone with a missing intent |
+| `message` | Text | No | Custom message to include in the DM |
 
 ### /admin intents dmtest
 
@@ -404,7 +404,7 @@ Preview the Intent to Play DM by sending it to yourself
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `message` | Text | No | Custom message to include in the DM (optional) |
+| `message` | Text | No | Custom message to include in the DM |
 
 ### /admin intents missingchannel
 
@@ -453,7 +453,7 @@ Manually set intent for a player
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `member` | Member | Yes | Discord member to declare intent on |
-| `returning` | True/False | Yes | Returning status. (True for returning, False for not returning) |
+| `returning` | True/False | Yes | True if returning, False if not |
 | `override` | True/False | No | Admin override. Default: False |
 
 ### /admin intents setbyid
@@ -465,7 +465,7 @@ Manually set intent for a discord ID
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `member` | Whole number | Yes | Discord ID to declare intent on |
-| `returning` | True/False | Yes | Returning status. (True for returning, False for not returning) |
+| `returning` | True/False | Yes | True if returning, False if not |
 | `override` | True/False | No | Admin override. Default: False |
 
 ### /admin matches bulk
@@ -524,8 +524,8 @@ Change RSC name for a member
 |---|---|---|---|
 | `member` | Member | Yes | RSC discord member |
 | `name` | Text | Yes | New player name |
-| `tracker` | Text | No | Add a tracker link to the user. (Optional) |
-| `override` | True/False | No | Admin override (Optional). Default: False |
+| `tracker` | Text | No | Tracker link to add to the user |
+| `override` | True/False | No | Admin override. Default: False |
 
 ### /admin members create
 
@@ -536,7 +536,7 @@ Create an RSC member in the API
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `member` | Member | Yes | Discord member being added |
-| `rsc_name` | Text | No | RSC player name (Defaults to member's display name) |
+| `rsc_name` | Text | No | RSC player name (Default: display name) |
 
 ### /admin members delete
 
@@ -567,10 +567,10 @@ Fetch a list of members based on specified criteria.
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `rsc_name` | Text | No | RSC in-game player name (Do not include prefix) |
-| `discord_username` | Text | No | Player discord username without discriminator |
+| `discord_username` | Text | No | Player discord username |
 | `discord_id` | Text | No | Player discord ID |
-| `limit` | Whole number | No | Number of results to return (Default: 10, Max: 64) |
-| `offset` | Whole number | No | Return results starting at specified offset (Default: 0) |
+| `limit` | Whole number | No | Results to return (Default: 10, Max: 64) |
+| `offset` | Whole number | No | Result to start from (Default: 0) |
 
 ### /admin members namehistory
 
@@ -584,13 +584,13 @@ Get an RSC discord member's API name history
 
 ### /admin members notinserver
 
-Report current season league players who are no longer in the discord server
+Report this season's league players who left the server
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `status` | Text | No | Only check league players with this status. Default: all except Former, Banned and Dropped. One of: DRAFT_ELIGIBLE, FREE_AGENT, ROSTERED, RENEWED, IR, WAIVERS, AGMIR, FORMER, BANNED, UNSIGNED_GM, PERM_FA, PERMFA_W, WAIVER_CLAIM, WAIVER_RELEASE, DROPPED |
+| `status` | Text | No | Only check this status. Default: all except Former, Banned and Dropped. Suggestions as you type |
 
 ### /admin members patch
 
@@ -601,7 +601,7 @@ Patch a league player in the API
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `player` | Member | Yes | Discord member to patch |
-| `status` | Text | No | Player status. One of: DRAFT_ELIGIBLE, FREE_AGENT, ROSTERED, RENEWED, IR, WAIVERS, AGMIR, FORMER, BANNED, UNSIGNED_GM, PERM_FA, PERMFA_W, WAIVER_CLAIM, WAIVER_RELEASE, DROPPED |
+| `status` | Text | No | Player status. Suggestions as you type |
 | `tier` | Text | No | Tier name. Suggestions as you type |
 | `team` | Text | No | Team name. Suggestions as you type |
 | `base_mmr` | Whole number | No | Base MMR |
@@ -619,7 +619,7 @@ Sign a player up for the latest RSC season
 |---|---|---|---|
 | `player_type` | Text | Yes | New or Former Player. One of: NEW, FORMER |
 | `member` | Member | Yes | Discord member being added |
-| `rsc_name` | Text | No | RSC player name (Defaults to member's display name) |
+| `rsc_name` | Text | No | RSC player name (Default: display name) |
 | `tracker` | Text | No | Rocket league tracker link |
 | `platform` | Text | No | Preferred platform. One of: STEAM, PLAYSTATION, XBOX, EPIC, SWITCH. Default: STEAM |
 | `override` | True/False | No | Admin override. Default: False |
@@ -632,8 +632,8 @@ Find the signup status for a member
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `member` | Member | Yes | Discord member to check signup status for |
-| `season` | Whole number | No | Season to check signup status for (defaults to next season) |
+| `member` | Member | Yes | Discord member to check |
+| `season` | Whole number | No | Season to check (Default: next season) |
 
 ### /admin members transfer
 
@@ -664,7 +664,7 @@ Send a preview of the PermFA conversion poll DM to a member
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `member` | Member | Yes | Member to send the preview to (yourself, for example) |
+| `member` | Member | Yes | Member to send the preview to |
 | `reminder` | True/False | No | Preview the reminder version of the DM. Default: False |
 
 ### /admin permfa poll
@@ -705,13 +705,13 @@ Toggle the daily departed player audit report on or off
 
 ### /admin retire departed
 
-Review and retire league players who are no longer in the server
+Review and retire league players who left the server
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `apply` | True/False | No | Actually retire the listed players. Defaults to a dry run that only shows them. |
+| `apply` | True/False | No | Retire the listed players. Default: dry run that only shows them |
 
 ### /admin settings
 
@@ -755,7 +755,7 @@ Sync all draft eligible players in discord
 
 ### /admin sync franchiseroles
 
-Check if all franchise roles exist. If not, create them.
+Create any missing franchise roles
 
 **Who can run it:** Manage Server
 
@@ -781,7 +781,7 @@ Sync an individual member from the API to discord
 
 ### /admin sync nonplaying
 
-Sync all non playing discord members. (Long Execution Time)
+Sync all non playing discord members. (Slow)
 
 **Who can run it:** Manage Server
 
@@ -791,7 +791,7 @@ Sync all non playing discord members. (Long Execution Time)
 
 ### /admin sync players
 
-Sync all league players in discord members. (Long Execution Time)
+Sync all league players in discord members. (Slow)
 
 **Who can run it:** Manage Server
 
@@ -801,31 +801,31 @@ Sync all league players in discord members. (Long Execution Time)
 
 ### /admin sync requiredroles
 
-Check if all base required roles exist. If not, create them.
+Create any missing base required roles
 
 **Who can run it:** Manage Server
 
 ### /admin sync tiers
 
-Check if all tier roles and channels exist. If not, create them.
+Create any missing tier roles and channels
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `chatcategory` | Channel | No | Existing category for tier chats. (Optional) |
-| `scorecategory` | Channel | No | Existing score reporting category. (Optional) |
+| `chatcategory` | Channel | No | Existing category for tier chats |
+| `scorecategory` | Channel | No | Existing score reporting category |
 
 ### /admin sync transactionchannels
 
-Check if all franchise transaction channels exist. If not, create them.
+Create any missing franchise transaction channels
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
-| `category` | Channel | Yes | Guild category that holds all franchise transaction channels |
-| `delete_stale` | True/False | No | Delete channels in the category that no longer match an active franchise. Default: False |
+| `category` | Channel | Yes | Category that holds the franchise transaction channels |
+| `delete_stale` | True/False | No | Delete channels that match no active franchise. Default: False |
 
 ## /ask
 
