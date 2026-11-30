@@ -143,7 +143,7 @@ The module also relies on Discord roles found by name: "Subbed Out", "IR", "Capt
 - [views.py](../../rsc/transactions/views.py) defines `TradeAnnouncementModal`, `TransactionCard` (one player's move) and `TradeCard` (one container per receiving franchise). `TradeCard._plan` fits a trade to Discord's limits of 40 components and about 3,900 characters. It removes spacing first, then logos, then merges sections, then lists the last franchises on one line each, and finally cuts picks. Player lines are never cut, because they carry the pings. [admin/franchise.py](../../rsc/admin/franchise.py) reuses `TransactionCard`.
 - [modals.py](../../rsc/transactions/modals.py) defines `CutMsgModal` and `TransactionAnnouncementModal`.
 
-What a status sync decides. It takes every status role the row below does not give: League, Spectator, Former Player, Free Agent, PermFA, PermFA in Waiting, Draft Eligible, IR, Captain, Subbed Out and Assistant GM. It never touches any other role, such as General Manager, Muted or a booster role.
+What a status sync decides. It takes every status role the row below does not give: League, Spectator, Former Player, Free Agent, PermFA, PermFA in Waiting, Draft Eligible, IR, Captain, Subbed Out and Assistant GM. It never gives General Manager, and only an AGM sync takes it. It never touches any other role, such as Muted or a booster role.
 
 | Status | Gives | Tier roles | Franchise role and tag |
 | --- | --- | --- | --- |
@@ -161,12 +161,13 @@ What a status sync decides. It takes every status role the row below does not gi
 These rules hold for every status:
 
 - A rostered member holds Captain while the row has the captain flag.
-- A member with a row holds Subbed Out only while the row's sub status is "subbing out". A member out of the league never holds it.
-- A member the API lists as an AGM holds Assistant GM and League. Off a roster, they also keep their franchise's role and tag in place of the status tag, and still get the roles of their status. When the guild has no role for that franchise, their franchise roles are left as they are. A member who is not an AGM loses a stale Assistant GM role.
+- A member with a row holds Subbed Out only while the row's sub status is "subbing out". A non-playing GM and a member out of the league never hold it.
+- A franchise's GM is never an AGM. An Unsigned GM or non-playing GM sync takes Assistant GM and ignores any AGM record the API has for them. A non-playing GM gets everything an Unsigned GM gets except the tier role.
+- A member the API lists as an AGM holds Assistant GM and League, and loses General Manager. Off a roster, they also keep their franchise's role and tag in place of the status tag, and still get the roles of their status. When the guild has no role for that franchise, their franchise roles are left as they are. A member who is not an AGM loses a stale Assistant GM role.
 - Every franchise role other than the one in the table is taken.
 - Dev League Interest is only ever added, on a Free Agent, PermFA, waiver or Draft Eligible sync that asks for it. The welcome roles are only ever added, to a member out of the league who lacks them.
 - A member out of the league keeps Spectator and Former Player if they hold them, and gets Former Player when their nickname has a tag and they are not an AGM.
-- An Unsigned GM sync leaves Assistant GM as it finds it, and a non-playing GM sync leaves Subbed Out as it finds it. A rostered, Unsigned GM or non-playing GM sync also takes every role whose name ends in "FA".
+- A rostered, Unsigned GM or non-playing GM sync also takes every role whose name ends in "FA".
 
 RSC API calls:
 
