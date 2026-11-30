@@ -14,7 +14,7 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/accolades](#accolades) | Manage player accolades and season rewards | 5 |
 | [/accounts](#accounts) | Display rocket league accounts associated with a player | 1 |
 | [/addrole](#addrole) | Add a role to the specified user | 1 |
-| [/admin](#admin) | Admin Only Commands | 69 |
+| [/admin](#admin) | Admin Only Commands | 72 |
 | [/ask](#ask) | Ask a question about RSC rules, players, teams or schedules | 1 |
 | [/assign](#assign) | Assign the current modmail to a specific group | 1 |
 | [/ballchasing](#ballchasing) | Ballchasing commands and configuration | 8 |
@@ -514,6 +514,28 @@ Create an RSC playoff match
 | `home_team` | Text | Yes | Home team name. Suggestions as you type |
 | `away_team` | Text | Yes | Away team name. Suggestions as you type |
 
+### /admin members ban
+
+Ban a member from signing up to RSC
+
+**Who can run it:** Manage Server
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `player` | Member | Yes | Discord user to ban |
+| `note` | Text | Yes | Why, for staff only |
+| `expires` | Text | No | End date, e.g. "2027-01-05". Blank is permanent |
+
+### /admin members bans
+
+Show a member's ban history
+
+**Who can run it:** Manage Server
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `player` | Member | Yes | Discord user |
+
 ### /admin members changename
 
 Change RSC name for a member
@@ -645,6 +667,17 @@ Transfer membership to a new Discord account
 |---|---|---|---|
 | `old` | Text | Yes | Old Discord ID |
 | `new` | Member | Yes | New Discord Member |
+
+### /admin members unban
+
+Lift a member's sign-up ban
+
+**Who can run it:** Manage Server
+
+| Option | Type | Required | Description |
+|---|---|---|---|
+| `player` | Member | Yes | Discord user to unban |
+| `note` | Text | No | Why, for staff only |
 
 ### /admin permfa close
 
@@ -1764,7 +1797,7 @@ Set how often the league event poller runs.
 
 ### /rsc events private
 
-Toggle logging of non-public league events.
+Toggle posting non-public league events to the log channel.
 
 **Who can run it:** Bot owner only
 

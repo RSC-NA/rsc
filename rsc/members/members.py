@@ -2,12 +2,15 @@ import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator
+from datetime import datetime
 
 import discord
 from redbot.core import app_commands, commands
 from rscapi import ElevatedRolesApi, MembersApi
 from rscapi.models.activity_request import ActivityRequest
 from rscapi.models.activity_check import ActivityCheck
+from rscapi.models.ban_kind_enum import BanKindEnum
+from rscapi.models.ban_state_enum import BanStateEnum
 from rscapi.models.create_member_input import CreateMemberInput
 from rscapi.models.deleted import Deleted
 from rscapi.models.elevated_role import ElevatedRole
@@ -19,7 +22,11 @@ from rscapi.models.league_player_signup import LeaguePlayerSignup
 from rscapi.models.member_league_drop_request import MemberLeagueDropRequest
 from rscapi.models.paginated_member_list import PaginatedMemberList
 from rscapi.models.member import Member
+from rscapi.models.member_ban import MemberBan
+from rscapi.models.member_ban_request import MemberBanRequest
+from rscapi.models.member_ban_result import MemberBanResult
 from rscapi.models.member_transfer_request import MemberTransferRequest
+from rscapi.models.member_unban_request import MemberUnbanRequest
 from rscapi.models.name_change_history import NameChangeHistory
 from rscapi.models.new_or_returning_enum import NewOrReturningEnum
 from rscapi.models.patched_member_name_change_request import PatchedMemberNameChangeRequest
@@ -42,7 +49,15 @@ from rsc.embeds import (
     YellowEmbed,
 )
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
-from rsc.exceptions import ConflictError, DiscordNameTooLong, LeagueNotConfigured, RscException, SignupsClosedError
+from rsc.exceptions import (
+    ConflictError,
+    DiscordNameTooLong,
+    LeagueNotConfigured,
+    MemberBannedError,
+    NotFoundError,
+    RscException,
+    SignupsClosedError,
+)
 from rsc.franchises import FranchiseMixIn
 from rsc.logs import GuildLogAdapter
 from rsc.members.views.intent import IntentState, IntentToPlayView
@@ -64,7 +79,7 @@ from rsc.transactions.roles import update_league_player_discord, update_nonplayi
 from rsc.utils import utils
 from rsc.utils.images import signup_banner_file
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
-from rsc.views import ResultView
+from rsc.views import ResultView, send_view
 
 logger = logging.getLogger("red.rsc.members")
 log = GuildLogAdapter(logger)
@@ -73,6 +88,12 @@ log = GuildLogAdapter(logger)
 ELEVATED_ROLE_TTL = 300.0
 # Appended to a sign up confirmation when the member's RSC name and prefix do
 # not fit in a discord nickname. The sign up worked, the rename did not.
+
+
+def _ban_notice(title: str, ban: MemberBan) -> ResultView:
+    """Tell a banned member when their ban ends. The ban note is staff-only and never shown."""
+    until = f"until {discord.utils.format_dt(ban.expires_at, 'D')}" if ban.expires_at else "permanently"
+    return ResultView(title=title, description=f"You are banned from RSC league play {until}.", colour=discord.Colour.red())
 
 
 class MemberMixIn(RSCMixIn):
@@ -473,6 +494,13 @@ class MemberMixIn(RSCMixIn):
         if not guild or not isinstance(interaction.user, discord.Member):
             return
 
+        # The ban lookup is an API call, and Discord only waits 3 seconds
+        if not await utils.safe_defer(interaction, ephemeral=True):
+            return
+
+        if ban := await self._active_league_ban(guild, interaction.user.id):
+            return await send_view(interaction, _ban_notice("Intent to Play", ban))
+
         await self._intent_to_play_flow(interaction, guild, interaction.user)
 
     @app_commands.command(name="signup", description="Sign up for the next RSC season")
@@ -513,6 +541,10 @@ class MemberMixIn(RSCMixIn):
                 embed=ErrorEmbed(description="API returned a Season without an ID or number. Please open a modmail ticket.")
             )
 
+        # Before the lookup below, because a ban turns the member's row for this season into Banned
+        if ban := await self._active_league_ban(guild, interaction.user.id):
+            return await send_view(interaction, _ban_notice("RSC Sign-up", ban))
+
         # A current player must declare intent, use that instead
         log.debug(f"Checking if user is already signed up for season {signup_season.number}")
         plist = await self.players(guild, season=signup_season.id, discord_id=interaction.user.id, limit=1)
@@ -549,6 +581,9 @@ class MemberMixIn(RSCMixIn):
         # The status check below is an API lookup, and Discord only waits 3 seconds
         if not await utils.safe_defer(interaction, ephemeral=True):
             return
+
+        if ban := await self._active_league_ban(guild, interaction.user.id):
+            return await send_view(interaction, _ban_notice("RSC PermFA Sign-up", ban))
 
         # Check first, so an existing PermFA isn't walked through the sign-up for nothing
         state, member = await self._permfa_precheck(guild, interaction.user)
@@ -653,6 +688,10 @@ class MemberMixIn(RSCMixIn):
                 case SignupsClosedError():
                     return await reply.edit_original_response(
                         view=ResultView(title=title, description=exc.message or "Request not allowed.", colour=discord.Colour.yellow())
+                    )
+                case MemberBannedError():
+                    return await reply.edit_original_response(
+                        view=ResultView(title=title, description=exc.message, colour=discord.Colour.red())
                     )
                 case _:
                     return await reply.edit_original_response(
@@ -878,6 +917,11 @@ class MemberMixIn(RSCMixIn):
                 returning=intent_view.result,
             )
             log.debug(f"Intent Result: {result}")
+        except MemberBannedError as exc:
+            await interaction.edit_original_response(
+                view=ResultView(title="Intent to Play", description=exc.message, colour=discord.Colour.red())
+            )
+            return
         except ConflictError as exc:
             await interaction.edit_original_response(
                 view=ResultView(
@@ -897,7 +941,7 @@ class MemberMixIn(RSCMixIn):
             )
             return
 
-        await self._best_effort_sync_after_intent(guild, user)
+        await self._best_effort_sync_member(guild, user)
 
         if intent_view.result:
             desc = (
@@ -920,7 +964,8 @@ class MemberMixIn(RSCMixIn):
             )
         )
 
-    async def _best_effort_sync_after_intent(self, guild: discord.Guild, user: discord.Member) -> None:
+    async def _best_effort_sync_member(self, guild: discord.Guild, user: discord.Member) -> None:
+        """Bring one member's roles and nickname in line with the API. Logs a failure instead of raising."""
         try:
             lp = await self.effective_player(guild, user.id)
             tiers = await self.tiers(guild)
@@ -942,8 +987,8 @@ class MemberMixIn(RSCMixIn):
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {user.id}: {exc}", guild=guild)
         except Exception:
-            # The intent is already recorded, so a failed sync must not cost the member their reply.
-            log.exception(f"Unable to sync {user.id} after their intent declaration", guild=guild)
+            # The change that prompted the sync is already recorded, so a failed sync must not cost the caller its reply.
+            log.exception(f"Unable to sync {user.id} with the API", guild=guild)
 
     async def league_player_from_member(self, guild: discord.Guild, member: Member) -> LeaguePlayer | None:
         """Return `LeaguePlayer` object for the guilds league from `Member`"""
@@ -1330,6 +1375,44 @@ class MemberMixIn(RSCMixIn):
             data = MemberTransferRequest(new_account=new.id)
             log.debug(f"Transferring {old} membership to {new.id}", guild=guild)
             return await api.members_transfer_account_create(id=old, member_transfer_request=data)
+
+    async def ban_member(
+        self, guild: discord.Guild, discord_id: int, note: str, expires_at: datetime | None, executor: int
+    ) -> MemberBanResult:
+        """Ban a member from league play in every league. `expires_at` None is a permanent ban."""
+        async with self.api_client(guild) as client:
+            api = MembersApi(client)
+            data = MemberBanRequest(kind=BanKindEnum.LG, note=note, expires_at=expires_at, executor=executor)
+            log.debug(f"Banning {discord_id}: {data}", guild=guild)
+            return await api.members_ban_create(id=discord_id, member_ban_request=data)
+
+    async def unban_member(self, guild: discord.Guild, discord_id: int, note: str | None, executor: int) -> MemberBan:
+        """Lift a member's league ban. Their Banned league player rows stay Banned until they sign up again."""
+        async with self.api_client(guild) as client:
+            api = MembersApi(client)
+            data = MemberUnbanRequest(kind=BanKindEnum.LG, note=note or "", executor=executor)
+            log.debug(f"Unbanning {discord_id}: {data}", guild=guild)
+            return await api.members_unban_create(id=discord_id, member_unban_request=data)
+
+    async def member_bans(self, guild: discord.Guild, discord_id: int) -> list[MemberBan]:
+        """A member's league ban history, newest first."""
+        async with self.api_client(guild) as client:
+            api = MembersApi(client)
+            return await api.members_bans_list(id=discord_id, kind=BanKindEnum.LG.value)
+
+    async def _active_league_ban(self, guild: discord.Guild, discord_id: int) -> MemberBan | None:
+        """The member's active league ban, or None.
+
+        Fails open, because the API refuses a banned member's sign-up or intent at submit anyway.
+        """
+        try:
+            bans = await self.member_bans(guild, discord_id)
+        except NotFoundError:
+            return None
+        except RscException as exc:
+            log.warning(f"Ban lookup failed for {discord_id}: {exc}", guild=guild)
+            return None
+        return next((ban for ban in bans if ban.state == BanStateEnum.ACTIVE), None)
 
     async def name_history(self, guild: discord.Guild, member: discord.Member, offset: int = 0, limit: int = 25) -> list[NameChangeHistory]:
         async with self.api_client(guild) as client:

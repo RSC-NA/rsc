@@ -160,7 +160,6 @@ class EventMixIn(RSCMixIn):
             guild,
             id__gt=confirmed_id,
             limit=limit,
-            include_private=settings["IncludePrivate"],
             include_global=settings["IncludeGlobal"],
         )
 
@@ -231,11 +230,7 @@ class EventMixIn(RSCMixIn):
         anything useful. The events remain retrievable via `/rsc events replay`.
         """
         low = settings["ConfirmedId"]
-        newest = await self.newest_league_event(
-            guild,
-            include_private=settings["IncludePrivate"],
-            include_global=settings["IncludeGlobal"],
-        )
+        newest = await self.newest_league_event(guild, include_global=settings["IncludeGlobal"])
         if newest is None:
             # count said there was a backlog, so an empty feed means the window
             # moved underneath us. Leave the cursor alone and retry next tick.
@@ -268,11 +263,7 @@ class EventMixIn(RSCMixIn):
         A single `ordering=-id&limit=1` lookup, so it costs the same whether the
         feed holds ten events or a million.
         """
-        newest = await self.newest_league_event(
-            guild,
-            include_private=await self._get_include_private(guild),
-            include_global=await self._get_include_global(guild),
-        )
+        newest = await self.newest_league_event(guild, include_global=await self._get_include_global(guild))
         conf = self.config.custom("Events", str(guild.id))
         await conf.ConfirmedId.set(newest.id if newest else 0)
         # Recorded even on an empty feed, so bootstrap does not run again.
@@ -367,6 +358,8 @@ class EventMixIn(RSCMixIn):
         the watermark behind every excluded event.
         """
         if event.event_action in SUPPRESSED_ACTIONS:
+            return False
+        if not event.is_public and not settings.get("IncludePrivate"):
             return False
 
         categories: list[str] = settings.get("CategoryFilter") or []
@@ -481,7 +474,7 @@ class EventMixIn(RSCMixIn):
         )
         embed.add_field(name="Enabled", value=str(settings["EventsEnabled"]), inline=True)
         embed.add_field(name="Interval", value=f"{settings['EventInterval']}s", inline=True)
-        embed.add_field(name="Include Private", value=str(settings["IncludePrivate"]), inline=True)
+        embed.add_field(name="Post Private", value=str(settings["IncludePrivate"]), inline=True)
         embed.add_field(name="Include Global", value=str(settings["IncludeGlobal"]), inline=True)
         embed.add_field(name="Log Channel", value=channel.mention if channel else "None", inline=False)
         embed.add_field(name="Categories", value=EventFilterView.summary(settings["CategoryFilter"]), inline=False)
@@ -633,7 +626,7 @@ class EventMixIn(RSCMixIn):
             ephemeral=True,
         )
 
-    @_rsc_events.command(name="private", description="Toggle logging of non-public league events.")
+    @_rsc_events.command(name="private", description="Toggle posting non-public league events to the log channel.")
     @bot_owner_required()
     async def _rsc_events_private(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -643,12 +636,13 @@ class EventMixIn(RSCMixIn):
         status = await self._get_include_private(guild)
         status ^= True
         await self.config.custom("Events", str(guild.id)).IncludePrivate.set(status)
-        result = "**included**" if status else "**excluded**"
+        result = "**posted**" if status else "**not posted**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description=(
-                    f"Private league events are now {result}.\n\n"
-                    "Note this only has an effect if the configured API key has admin privileges."
+                    f"Private league events are now {result} to the log channel.\n\n"
+                    "The bot acts on private events either way, for example syncing a banned member's roles. "
+                    "It only sees them if the configured API key has admin privileges."
                 )
             ),
             ephemeral=True,
@@ -764,7 +758,6 @@ class EventMixIn(RSCMixIn):
         *,
         id__gt: int,
         limit: int,
-        include_private: bool = False,
         include_global: bool = False,
     ) -> EventPage:
         """Fetch the oldest slice of unprocessed events, in ascending id order.
@@ -778,10 +771,15 @@ class EventMixIn(RSCMixIn):
         cursor, not of this slice, so an oversized backlog is detectable without
         downloading it.
 
-        `is_public` is passed explicitly rather than omitted. Server side
-        visibility depends on the API key's privilege level, so leaving it off
-        would make the visible id set change if the key were ever upgraded or
-        downgraded, shifting ids underneath the cursor.
+        Every read that feeds the cursor (this, and `newest_league_event` for
+        bootstrap and the backlog skip) leaves `is_public` unset, so all of
+        them see the same id set: every event the API key may see, private
+        included. Handlers need private events (a ban is private), and a
+        visibility that followed a guild setting would change the visible id
+        set whenever the setting flipped, shifting ids underneath the cursor.
+        Whether a private event is posted is decided later, in
+        `_passes_filter`. The set still follows the key's privilege level, so
+        a key without admin rights sees public events only.
 
         Deliberately does NOT narrow by `category`/`action`/`severity`, even
         though the API now supports `__in` for each. Those are display filters:
@@ -793,7 +791,6 @@ class EventMixIn(RSCMixIn):
             ordering="id",
             id__gt=id__gt,
             limit=limit,
-            include_private=include_private,
             include_global=include_global,
         )
 
@@ -801,7 +798,6 @@ class EventMixIn(RSCMixIn):
         self,
         guild: discord.Guild,
         *,
-        include_private: bool = False,
         include_global: bool = False,
     ) -> LeagueEventData | None:
         """Return the single newest event, or None if the feed is empty.
@@ -814,7 +810,6 @@ class EventMixIn(RSCMixIn):
             ordering="-id",
             id__gt=None,
             limit=1,
-            include_private=include_private,
             include_global=include_global,
         )
         return page.events[0] if page.events else None
@@ -826,12 +821,9 @@ class EventMixIn(RSCMixIn):
         ordering: str,
         id__gt: int | None,
         limit: int,
-        include_private: bool,
         include_global: bool,
     ) -> EventPage:
         """Single request against the events feed."""
-        is_public = None if include_private else True
-
         # Global events (league is null) cannot be reached through `league=`,
         # which is an inner join. They need guild scoping plus an explicit
         # opt-in, and the API only honours it for superuser keys.
@@ -850,7 +842,7 @@ class EventMixIn(RSCMixIn):
                 ordering=ordering,
                 id__gt=id__gt,
                 limit=limit,
-                is_public=is_public,
+                is_public=None,
                 league=league,
                 guild_id=guild_id,
                 include_global=global_scope,

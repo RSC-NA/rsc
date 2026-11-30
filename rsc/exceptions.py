@@ -98,6 +98,10 @@ class PlayerNotInLeagueError(ApiError, codes={ErrorCodeEnum.PLAYER_NOT_IN_LEAGUE
     """The player is already out of the league"""
 
 
+class MemberBannedError(ApiError, codes={ErrorCodeEnum.MEMBER_BANNED}):
+    """The member is banned from league play. The message is the server's notice to them."""
+
+
 # Discord
 
 

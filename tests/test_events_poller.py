@@ -15,7 +15,9 @@ from rscapi import Configuration
 from rsc.enums import EventAction
 from rsc.events import handlers
 from rsc.events.events import EventMixIn, defaults_guild
-from rsc.events.models import MAX_EVENTS_PER_TICK, EventPage, EventPollState, LeagueEventData
+from rsc.events.models import MAX_BACKLOG, MAX_EVENTS_PER_TICK, EventPage, EventPollState, LeagueEventData
+
+from .test_events_fetch import FakeApi, stub_api
 
 
 class FakeValue:
@@ -62,7 +64,7 @@ class Poller(EventMixIn):
         self.sent: list[dict] = []
         self.fetch_calls: list[dict] = []
 
-    async def fetch_league_events(self, guild, *, id__gt, limit, include_private=False, include_global=False):
+    async def fetch_league_events(self, guild, *, id__gt, limit, include_global=False):
         """Stand-in for the real request.
 
         Mirrors the contract that matters to the caller: ascending by id,
@@ -73,14 +75,13 @@ class Poller(EventMixIn):
             {
                 "id__gt": id__gt,
                 "limit": limit,
-                "include_private": include_private,
                 "include_global": include_global,
             }
         )
         matched = sorted((e for e in self._events if e.id > id__gt), key=lambda e: e.id)
         return EventPage(events=matched[:limit], count=len(matched))
 
-    async def newest_league_event(self, guild, *, include_private=False, include_global=False):
+    async def newest_league_event(self, guild, *, include_global=False):
         return max(self._events, key=lambda e: e.id, default=None)
 
     async def _get_event_channel(self, guild):
@@ -93,6 +94,13 @@ class Poller(EventMixIn):
 # Only the events ones matter here, and ABCMeta recomputes this set at class
 # creation, so it has to be cleared afterwards.
 Poller.__abstractmethods__ = frozenset()
+
+
+class RequestPoller(Poller):
+    """`Poller` with the real request layer, so a test sees what is sent to the API."""
+
+    fetch_league_events = EventMixIn.fetch_league_events
+    newest_league_event = EventMixIn.newest_league_event
 
 
 def make_poller(store: dict, events: list[LeagueEventData]) -> Poller:
@@ -457,3 +465,52 @@ class TestHandlers:
 
         assert store["SeenIds"] == [6]
         assert poller.bot.dispatch.call_count == 1
+
+
+class TestPrivateEvents:
+    """`IncludePrivate` decides what is posted, never what is read or acted on."""
+
+    @staticmethod
+    async def requested_visibility(store: dict, total: int) -> list:
+        """Poll once through the real request layer and return the `is_public` of every request."""
+        poller = object.__new__(RequestPoller)
+        poller.__init__(store, [])
+        api = FakeApi(total=total)
+        client_patch, api_patch = stub_api(api)
+        with client_patch as client_cls, api_patch:
+            client_cls.return_value.__aenter__.return_value = MagicMock()
+            client_cls.return_value.__aexit__.return_value = False
+            await poller.poll_league_events(MagicMock(id=1), EventPollState())
+        return [call["is_public"] for call in api.calls]
+
+    async def test_bootstrap_reads_private_events(self):
+        assert await self.requested_visibility(enabled_store(), total=3) == [None]
+
+    async def test_poll_reads_private_events(self):
+        assert await self.requested_visibility(primed_store(confirmed_id=0), total=3) == [None]
+
+    async def test_backlog_skip_reads_private_events(self):
+        """The skip jumps to the newest id, which must be the newest the poll can see."""
+        assert await self.requested_visibility(primed_store(confirmed_id=0), total=MAX_BACKLOG + 1) == [None, None]
+
+    async def test_private_event_runs_its_handler_but_is_not_posted(self, guild, monkeypatch):
+        ran = []
+
+        async def record(_cog, _guild, event):
+            ran.append(event.id)
+
+        monkeypatch.setitem(handlers.EVENT_HANDLERS, EventAction.PLAYER_SIGNED, record)
+        poller = make_poller(primed_store(), [evt(6, is_public=False), evt(7)])
+
+        await poller.poll_league_events(guild, EventPollState())
+
+        assert ran == [6, 7]
+        assert poller.bot.dispatch.call_count == 2
+        assert sum(len(call["embeds"]) for call in poller.sent) == 1
+
+    async def test_private_event_is_posted_when_included(self, guild):
+        poller = make_poller(primed_store(IncludePrivate=True), [evt(6, is_public=False), evt(7)])
+
+        await poller.poll_league_events(guild, EventPollState())
+
+        assert sum(len(call["embeds"]) for call in poller.sent) == 2

@@ -1,3 +1,5 @@
+from unittest.mock import AsyncMock, MagicMock
+
 import discord
 import pytest
 from rscapi.models.league_event_list import LeagueEventList
@@ -5,6 +7,7 @@ from rscapi.models.league_event_list import LeagueEventList
 from rsc.embeds import BlueEmbed, EmbedLimits
 from rsc.enums import EventAction, EventCategory
 from rsc.events.events import EventMixIn
+from rsc.events.handlers import EVENT_HANDLERS
 from rsc.events.formatters import MAX_RENDERED_ENTRIES, build_event_embed, generic_event_embed
 from rsc.events.models import (
     MAX_EMBEDS_PER_MESSAGE,
@@ -470,13 +473,14 @@ class TestFilters:
     """Filters are display only and compare against config values, not names."""
 
     @staticmethod
-    def check(event: LeagueEventData, categories=None, actions=None, severities=None) -> bool:
+    def check(event: LeagueEventData, categories=None, actions=None, severities=None, include_private=False) -> bool:
         return EventMixIn._passes_filter(
             event,
             {
                 "CategoryFilter": categories or [],
                 "ActionFilter": actions or [],
                 "SeverityFilter": severities or [],
+                "IncludePrivate": include_private,
             },
         )
 
@@ -511,6 +515,14 @@ class TestFilters:
         """`PTR` is announced by rsc.transactions.trade_announce, not logged here."""
         assert not self.check(evt(1, action="PTR"))
 
+    def test_private_event_is_posted_only_when_included(self):
+        assert not self.check(evt(1, is_public=False))
+        assert self.check(evt(1, is_public=False), include_private=True)
+
+    def test_public_event_ignores_the_private_setting(self):
+        assert self.check(evt(1, is_public=True))
+        assert self.check(evt(1, is_public=True), include_private=True)
+
     def test_suppression_beats_an_explicit_allow(self):
         """Selecting it in /rsc events filter must not resurrect the embed."""
         assert not self.check(evt(1, action="PTR"), actions=["PTR"])
@@ -538,3 +550,57 @@ class TestEmbedChunking:
 
     def test_empty_input_produces_no_messages(self):
         assert EventMixIn._chunk_embeds([]) == []
+
+
+class TestMemberBannedHandler:
+    """A ban made anywhere, the website included, must move the member's roles to match."""
+
+    @staticmethod
+    async def run(payload, present: bool = True):
+        member = MagicMock(spec=discord.Member)
+        guild = MagicMock(spec=discord.Guild)
+        guild.get_member = MagicMock(side_effect=lambda discord_id: member if present and discord_id == 111 else None)
+        cog = MagicMock()
+        cog._best_effort_sync_member = AsyncMock()
+        event = evt(1, category=EventCategory.OBJECT.value, action=EventAction.MEMBER_BANNED.value, payload=payload)
+
+        await EVENT_HANDLERS[EventAction.MEMBER_BANNED](cog, guild, event)
+        return cog._best_effort_sync_member, guild, member
+
+    async def test_member_in_the_server_is_synced(self):
+        sync, guild, member = await self.run({"member_id": 9, "discord_id": 111, "kind": "LG", "banned_league_player_ids": [4]})
+
+        sync.assert_awaited_once_with(guild, member)
+
+    async def test_member_banned_event_never_announces_a_release(self):
+        """`/admin members ban` posts the release cards itself, so the event that follows must not post them again."""
+        member = MagicMock(spec=discord.Member)
+        guild = MagicMock(spec=discord.Guild)
+        guild.get_member = MagicMock(return_value=member)
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.send = AsyncMock()
+        cog = MagicMock()
+        cog._best_effort_sync_member = AsyncMock()
+        cog.build_transaction_card = AsyncMock()
+        cog.announce_transaction = AsyncMock()
+        cog._trans_channel = AsyncMock(return_value=channel)
+        event = evt(1, category=EventCategory.OBJECT.value, action=EventAction.MEMBER_BANNED.value, payload={"discord_id": 111})
+
+        await EVENT_HANDLERS[EventAction.MEMBER_BANNED](cog, guild, event)
+
+        cog._best_effort_sync_member.assert_awaited_once_with(guild, member)
+        cog.build_transaction_card.assert_not_called()
+        cog.announce_transaction.assert_not_called()
+        channel.send.assert_not_called()
+
+    async def test_member_who_left_the_server_is_skipped(self):
+        sync, _guild, _member = await self.run({"discord_id": 111}, present=False)
+
+        sync.assert_not_awaited()
+
+    @pytest.mark.parametrize("payload", [None, [], "111", {}, {"discord_id": "111"}, {"discord_id": True}], ids=repr)
+    async def test_malformed_payload_is_ignored(self, payload):
+        sync, guild, _member = await self.run(payload)
+
+        sync.assert_not_awaited()
+        guild.get_member.assert_not_called()

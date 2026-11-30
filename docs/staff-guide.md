@@ -132,6 +132,7 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 | Every match night | FA check-ins, subs, match reports | `/freeagent checkin`, `/transactions sub`, `/reportmatch` |
 | During the season | Signings, cuts, trades, IR | `/transactions ...` |
 | | Players who left the server | Daily audit report in the events channel; `/admin retire departed` |
+| Any time | Ban a member from signing up | `/admin members ban`, `unban`, `bans` for the history |
 | End of the season | Intent to Play for next season | `/admin intents populate`, `ping` or `dm`; track with `/admin stats intents` |
 | | PermFA conversion poll | `/admin permfa poll`, `responses`, `close` |
 
