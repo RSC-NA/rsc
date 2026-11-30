@@ -1,14 +1,34 @@
 from datetime import datetime, UTC
+from types import MethodType
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import discord
 import pytest
+from rscapi.models.ban_kind_enum import BanKindEnum
+from rscapi.models.ban_state_enum import BanStateEnum
+from rscapi.models.error_code_enum import ErrorCodeEnum
+from rscapi.models.league_player import LeaguePlayer
+from rscapi.models.franchise_gm import FranchiseGM
+from rscapi.models.league_player_league import LeaguePlayerLeague
+from rscapi.models.league_player_member import LeaguePlayerMember
 from rscapi.models.league_player_status_enum import LeaguePlayerStatusEnum
+from rscapi.models.member_ban import MemberBan
+from rscapi.models.member_ban_result import MemberBanResult
 from rscapi.models.name_change_history import NameChangeHistory
+from rscapi.models.player_transaction_updates import PlayerTransactionUpdates
+from rscapi.models.simple_member import SimpleMember
+from rscapi.models.transaction_franchise import TransactionFranchise
+from rscapi.models.transaction_response import TransactionResponse
+from rscapi.models.transaction_response_type_enum import TransactionResponseTypeEnum
+from rscapi.models.transaction_team import TransactionTeam
 
 from rsc.admin.members import AdminMembersMixIn
 from rsc.enums import ACTIVE_STATUSES, INACTIVE_STATUSES, StaffPositions, Status, is_inactive_status
+from rsc.transactions import TransactionMixIn
+from rsc.views import ConfirmLayoutView
 
+from .conftest import GUILD_ID
 from .utils import api_error, command_callback, subcommands
 
 
@@ -453,3 +473,366 @@ class TestStaffPositionsFullName:
         for p in StaffPositions:
             assert p.full_name, f"{p.name} has no full_name"
             assert "_" not in p.full_name, f"{p.name} renders unformatted: {p.full_name}"
+
+
+BAN_CMD = command_callback(AdminMembersMixIn._member_ban_cmd)
+UNBAN_CMD = command_callback(AdminMembersMixIn._member_unban_cmd)
+BANS_CMD = command_callback(AdminMembersMixIn._member_bans_cmd)
+
+EASTERN = ZoneInfo("America/New_York")
+ADMIN_ID = 999
+PLAYER_ID = 111
+GM_ID = 555
+THREES = LeaguePlayerLeague(id=1, name="RSC 3v3", guild_id=GUILD_ID)
+TWOS = LeaguePlayerLeague(id=2, name="RSC 2v2", guild_id=2)
+
+
+def _player() -> MagicMock:
+    player = MagicMock(spec=discord.User)
+    player.id = PLAYER_ID
+    player.mention = f"<@{PLAYER_ID}>"
+    return player
+
+
+def _ban(**fields) -> MemberBan:
+    return MemberBan(kind=BanKindEnum.LG, **fields)
+
+
+def _ban_release(team: str = "Waves", franchise: str = "Hex", league: LeaguePlayerLeague = THREES) -> TransactionResponse:
+    """The API's record of a ban releasing the player from `team`, shaped as rscapi 2.6.0 returns it."""
+    released = LeaguePlayer.model_construct(
+        league=league,
+        player=LeaguePlayerMember(name="Nimbus", discord_id=PLAYER_ID),
+        status=LeaguePlayerStatusEnum.BN,
+    )
+    return TransactionResponse.model_construct(
+        id=7,
+        type=TransactionResponseTypeEnum.BAN,
+        notes="Released: league ban",
+        player_updates=[
+            PlayerTransactionUpdates.model_construct(player=released, old_team=TransactionTeam(name=team, tier="Premier"), new_team=None)
+        ],
+        first_franchise=TransactionFranchise.model_construct(name=franchise, gm=FranchiseGM(discord_id=GM_ID), prefix="HX"),
+    )
+
+
+def _banned(*releases: TransactionResponse, expires_at: datetime | None = None) -> MemberBanResult:
+    return MemberBanResult(ban=_ban(note="Smurfing", expires_at=expires_at), transactions=list(releases))
+
+
+def _ban_mixin(**attrs):
+    """The ban command's cog in the 3v3 server, with the real transaction card builder and announcer posting to `transactions_channel`."""
+    transactions_channel = MagicMock(spec=discord.TextChannel)
+    transactions_channel.send = AsyncMock()
+    defaults = {
+        "_league": {GUILD_ID: THREES.id},
+        "timezone": AsyncMock(return_value=EASTERN),
+        "ban_member": AsyncMock(return_value=_banned()),
+        "unban_member": AsyncMock(return_value=_ban(state=BanStateEnum.LIFTED)),
+        "member_bans": AsyncMock(return_value=[]),
+        "_best_effort_sync_member": AsyncMock(),
+        "_trans_channel": AsyncMock(return_value=transactions_channel),
+        "transactions_channel": transactions_channel,
+    }
+    mixin = _create_mixin(**{**defaults, **attrs})
+    for name in ("build_transaction_card", "announce_transaction", "league_player_from_transaction"):
+        setattr(mixin, name, MethodType(getattr(TransactionMixIn, name), mixin))
+    return mixin
+
+
+def _posted_texts(send: AsyncMock) -> list[list[str]]:
+    """The text of each message sent to a channel, one list of TextDisplay contents per message."""
+    return [_texts(call.kwargs["view"]) for call in send.await_args_list]
+
+
+def _http_error(text: str) -> discord.HTTPException:
+    response = MagicMock(status=403, reason="Forbidden")
+    return discord.HTTPException(response, text)
+
+
+class BanAdmin:
+    """Plays the admin: answers the ban confirm with `click` and keeps every message shown, in order."""
+
+    def __init__(self, guild, *, click: str | None = "Ban"):
+        self.click = click
+        self.shown: list[tuple[discord.ui.LayoutView, bool | None]] = []
+        self.interaction = _mock_interaction(guild)
+        self.interaction.user = MagicMock(spec=discord.Member)
+        self.interaction.user.id = ADMIN_ID
+        self.interaction.response.is_done = MagicMock(return_value=False)
+        self.interaction.response.send_message = AsyncMock(side_effect=self._shown)
+        self.interaction.followup.send = AsyncMock(side_effect=self._shown)
+        self.interaction.edit_original_response = AsyncMock(side_effect=self._shown)
+        self.click_reply = MagicMock(spec=discord.Interaction)
+        self.click_reply.user = self.interaction.user
+        self.click_reply.response = MagicMock()
+        self.click_reply.response.edit_message = AsyncMock()
+
+    async def _shown(self, *args, view, ephemeral=None, **kwargs):
+        self.shown.append((view, ephemeral))
+        if isinstance(view, ConfirmLayoutView):
+            self.interaction.response.is_done.return_value = True
+            if self.click is None:
+                view.stop()
+                return
+            button = next(b for b in view.walk_children() if isinstance(b, discord.ui.Button) and b.label == self.click)
+            await button.callback(self.click_reply)
+
+    @property
+    def confirm(self) -> ConfirmLayoutView:
+        [view] = [v for v, _ in self.shown if isinstance(v, ConfirmLayoutView)]
+        return view
+
+    @property
+    def last(self) -> discord.ui.LayoutView:
+        return self.shown[-1][0]
+
+
+def _texts(view: discord.ui.LayoutView) -> list[str]:
+    return [c.content for c in view.walk_children() if isinstance(c, discord.ui.TextDisplay)]
+
+
+def _accent(view: discord.ui.LayoutView) -> discord.Colour | int | None:
+    [container] = view.children
+    assert isinstance(container, discord.ui.Container)
+    return container.accent_colour
+
+
+class TestAdminBanCommands:
+    def test_registered_under_admin_members(self):
+        cmds = subcommands(AdminMembersMixIn._members)
+        assert [p.name for p in cmds["ban"].parameters] == ["player", "note", "expires"]
+        assert [p.name for p in cmds["unban"].parameters] == ["player", "note"]
+        assert [p.name for p in cmds["bans"].parameters] == ["player"]
+        assert [p.required for p in cmds["ban"].parameters] == [True, True, False]
+
+    async def test_ban_sends_the_note_admin_and_end_date_at_midnight_guild_time(self, mock_guild):
+        mixin = _ban_mixin()
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing", datetime.fromisoformat("2099-01-05"))
+
+        mixin.ban_member.assert_awaited_once_with(
+            mock_guild, PLAYER_ID, note="Smurfing", expires_at=datetime(2099, 1, 5, tzinfo=EASTERN), executor=ADMIN_ID
+        )
+
+    async def test_confirm_warns_what_the_ban_does_and_does_not_undo(self, mock_guild):
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(_ban_mixin(), admin.interaction, _player(), "Smurfing")
+
+        prompt = "\n".join(_texts(admin.confirm))
+        assert "**Ends:** Permanent" in prompt
+        assert "All their current and upcoming league player rows become Banned" in prompt
+        assert "any team they are on releases them" in prompt
+        assert "Releases in this league are announced in this server's transactions channel like a cut" in prompt
+        assert "An unban restores neither their statuses nor their roster spot" in prompt
+        ban_button = next(b for b in admin.confirm.walk_children() if isinstance(b, discord.ui.Button) and b.label == "Ban")
+        assert ban_button.style == discord.ButtonStyle.danger
+        assert all(ephemeral for _, ephemeral in admin.shown if ephemeral is not None)
+
+    async def test_success_lists_released_rows_and_syncs_a_member_in_the_server(self, mock_guild, mock_member):
+        ends = datetime(2099, 1, 5, 5, tzinfo=UTC)
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=_banned(_ban_release(), expires_at=ends)))
+        mock_guild.get_member = MagicMock(side_effect=lambda i: mock_member if i == PLAYER_ID else None)
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing", datetime.fromisoformat("2099-01-05"))
+
+        title, body = _texts(admin.last)
+        assert title == "## Member Banned"
+        assert f"**Ends:** <t:{int(ends.timestamp())}:D>" in body
+        assert "**Note:** Smurfing" in body
+        assert "**Released**\n- RSC 3v3 · Premier · Waves · Hex" in body
+        assert "Announcement failed" not in body
+        assert _accent(admin.last) == discord.Colour.green()
+        mixin._best_effort_sync_member.assert_awaited_once_with(mock_guild, mock_member)
+
+    async def test_each_release_is_announced_as_a_plain_released_card(self, mock_guild):
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=_banned(_ban_release())))
+
+        await BAN_CMD(mixin, BanAdmin(mock_guild).interaction, _player(), "Smurfing")
+
+        send = mixin.transactions_channel.send
+        [card] = _posted_texts(send)
+        assert card[:3] == ["-# RELEASED · Premier", "## Nimbus", "leaves **Waves** · Hex"]
+        assert f"**Player** <@{PLAYER_ID}> · **GM** <@{GM_ID}>" in card
+        assert "Released.png" in [f.filename for f in send.await_args.kwargs["files"]]
+        assert "ban" not in "\n".join(card).lower()
+
+    async def test_a_failed_announcement_does_not_stop_the_others_or_the_result(self, mock_guild, mock_member):
+        releases = _banned(_ban_release(team="Waves"), _ban_release(team="Tides", franchise="Surf"))
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=releases))
+        mixin.transactions_channel.send.side_effect = [_http_error("Missing Permissions"), None]
+        mock_guild.get_member = MagicMock(return_value=mock_member)
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        [_failed, posted] = _posted_texts(mixin.transactions_channel.send)
+        assert posted[2] == "leaves **Tides** · Surf"
+        title, body = _texts(admin.last)
+        assert title == "## Member Banned"
+        assert "- RSC 3v3 · Premier · Waves · Hex\n- RSC 3v3 · Premier · Tides · Surf" in body
+        assert "Announcement failed for Waves: 403 Forbidden (error code: 0): Missing Permissions" in body
+        assert "Announcement failed for Tides" not in body
+        mixin._best_effort_sync_member.assert_awaited_once_with(mock_guild, mock_member)
+
+    async def test_only_this_leagues_release_is_announced_but_every_release_is_listed(self, mock_guild):
+        releases = _banned(_ban_release(team="Waves"), _ban_release(team="Duos", franchise="Pair", league=TWOS))
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=releases))
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        [card] = _posted_texts(mixin.transactions_channel.send)
+        assert card[2] == "leaves **Waves** · Hex"
+        body = _texts(admin.last)[1]
+        assert "**Released**\n- RSC 3v3 · Premier · Waves · Hex\n- RSC 2v2 · Premier · Duos · Pair" in body
+        assert "Announcement failed" not in body
+
+    async def test_a_release_without_the_players_update_is_listed_but_not_announced(self, mock_guild):
+        release = _ban_release()
+        release.player_updates = []
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=_banned(release)))
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        mixin.transactions_channel.send.assert_not_awaited()
+        title, body = _texts(admin.last)
+        assert title == "## Member Banned"
+        assert body.endswith("**Released**\n- Hex")
+        assert "Announcement failed" not in body
+
+    async def test_ban_with_no_releases_shows_no_released_section_and_announces_nothing(self, mock_guild):
+        mixin = _ban_mixin()
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        assert "Released" not in _texts(admin.last)[1]
+        mixin.transactions_channel.send.assert_not_awaited()
+
+    async def test_member_who_left_the_server_is_banned_without_a_sync(self, mock_guild):
+        mixin = _ban_mixin(ban_member=AsyncMock(return_value=_banned(_ban_release())))
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        mixin.ban_member.assert_awaited_once()
+        mixin._best_effort_sync_member.assert_not_awaited()
+        mixin.transactions_channel.send.assert_awaited_once()
+
+    async def test_cancel_bans_no_one(self, mock_guild):
+        mixin = _ban_mixin()
+        admin = BanAdmin(mock_guild, click="Cancel")
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        mixin.ban_member.assert_not_awaited()
+        cancelled = admin.click_reply.response.edit_message.await_args.kwargs["view"]
+        assert _accent(cancelled) == discord.Colour.red()
+
+    async def test_timeout_bans_no_one(self, mock_guild):
+        mixin = _ban_mixin()
+
+        await BAN_CMD(mixin, BanAdmin(mock_guild, click=None).interaction, _player(), "Smurfing")
+
+        mixin.ban_member.assert_not_awaited()
+
+    async def test_past_end_date_is_refused_before_the_confirm(self, mock_guild):
+        mixin = _ban_mixin()
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing", datetime.fromisoformat("2020-01-01"))
+
+        [(view, ephemeral)] = admin.shown
+        assert _texts(view) == ["## Ban Not Saved", "The end date must be in the future."]
+        assert _accent(view) == discord.Colour.red()
+        assert ephemeral is True
+        mixin.ban_member.assert_not_awaited()
+
+    async def test_already_banned_shows_the_conflict(self, mock_guild):
+        exc = api_error(409, "This member is already banned.", code=ErrorCodeEnum.MEMBER_ALREADY_BANNED)
+        mixin = _ban_mixin(ban_member=AsyncMock(side_effect=exc))
+        admin = BanAdmin(mock_guild)
+
+        await BAN_CMD(mixin, admin.interaction, _player(), "Smurfing")
+
+        assert _texts(admin.last) == ["## Ban Failed", "This member is already banned."]
+        assert _accent(admin.last) == discord.Colour.red()
+        mixin._best_effort_sync_member.assert_not_awaited()
+
+    async def test_unban_says_they_can_sign_up_again_and_syncs(self, mock_guild, mock_member):
+        mixin = _ban_mixin()
+        mock_guild.get_member = MagicMock(return_value=mock_member)
+        admin = BanAdmin(mock_guild)
+
+        await UNBAN_CMD(mixin, admin.interaction, _player(), "Appeal accepted")
+
+        mixin.unban_member.assert_awaited_once_with(mock_guild, PLAYER_ID, note="Appeal accepted", executor=ADMIN_ID)
+        [(view, ephemeral)] = admin.shown
+        assert _texts(view) == ["## Member Unbanned", f"<@{PLAYER_ID}> is no longer banned and can sign up again."]
+        assert _accent(view) == discord.Colour.green()
+        assert ephemeral is True
+        mixin._best_effort_sync_member.assert_awaited_once_with(mock_guild, mock_member)
+
+    async def test_unban_of_someone_not_banned_shows_the_conflict(self, mock_guild):
+        exc = api_error(409, "This member is not banned.", code=ErrorCodeEnum.MEMBER_NOT_BANNED)
+        mixin = _ban_mixin(unban_member=AsyncMock(side_effect=exc))
+        admin = BanAdmin(mock_guild)
+
+        await UNBAN_CMD(mixin, admin.interaction, _player())
+
+        [(view, ephemeral)] = admin.shown
+        assert _texts(view) == ["## Unban Failed", "This member is not banned."]
+        assert _accent(view) == discord.Colour.red()
+        assert ephemeral is True
+        mixin._best_effort_sync_member.assert_not_awaited()
+
+    async def test_history_shows_each_ban_newest_first_with_lift_details(self, mock_guild):
+        banned_at = datetime(2026, 6, 1, tzinfo=UTC)
+        lifted_at = datetime(2026, 7, 1, tzinfo=UTC)
+        bans = [
+            _ban(
+                state=BanStateEnum.ACTIVE,
+                note="Second offence",
+                banned_at=banned_at,
+                banned_by=SimpleMember(discord_id=ADMIN_ID),
+            ),
+            _ban(
+                state=BanStateEnum.LIFTED,
+                note="First offence",
+                banned_at=banned_at,
+                expires_at=datetime(2026, 9, 1, tzinfo=UTC),
+                banned_by=SimpleMember(rsc_name="WebAdmin"),
+                lifted_at=lifted_at,
+                lifted_by=SimpleMember(discord_id=ADMIN_ID),
+                lift_note="Appeal accepted",
+            ),
+        ]
+        admin = BanAdmin(mock_guild)
+
+        await BANS_CMD(_ban_mixin(member_bans=AsyncMock(return_value=bans)), admin.interaction, _player())
+
+        [(view, ephemeral)] = admin.shown
+        _title, _who, newest, oldest = _texts(view)
+        assert newest.startswith(f"**Active** · banned <t:{int(banned_at.timestamp())}:D> by <@{ADMIN_ID}>")
+        assert "**Ends:** Permanent" in newest
+        assert "**Note:** Second offence" in newest
+        assert "Lifted" not in newest
+        assert oldest.startswith("**Lifted** · banned")
+        assert "by WebAdmin" in oldest
+        assert f"**Lifted:** <t:{int(lifted_at.timestamp())}:D> by <@{ADMIN_ID}>" in oldest
+        assert "**Lift Note:** Appeal accepted" in oldest
+        assert ephemeral is True
+
+    async def test_history_of_a_member_never_banned_says_so(self, mock_guild):
+        admin = BanAdmin(mock_guild)
+
+        await BANS_CMD(_ban_mixin(), admin.interaction, _player())
+
+        [(view, ephemeral)] = admin.shown
+        assert _texts(view) == ["## Ban History", f"<@{PLAYER_ID}> has never been banned."]
+        assert ephemeral is True

@@ -1,11 +1,16 @@
 import logging
-from datetime import datetime
+from datetime import UTC, datetime
 
 import discord
+from discord.ui import Container, Separator, TextDisplay
 from redbot.core import app_commands
 from redbot.core.app_commands import Transform
 from rscapi.models.league_player import LeaguePlayer
+from rscapi.models.member_ban import MemberBan
 from rscapi.models.name_change_history import NameChangeHistory
+from rscapi.models.player_transaction_updates import PlayerTransactionUpdates
+from rscapi.models.simple_member import SimpleMember
+from rscapi.models.transaction_response import TransactionResponse
 
 from rsc.admin import AdminMixIn
 from rsc.embeds import (
@@ -20,7 +25,7 @@ from rsc.embeds import (
     OrangeEmbed,
 )
 from rsc.enums import ACTIVE_STATUSES, Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
-from rsc.exceptions import DiscordNameTooLong, LeagueNotConfigured, RscException, SignupsClosedError
+from rsc.exceptions import DiscordNameTooLong, LeagueNotConfigured, MalformedTransactionResponse, RscException, SignupsClosedError
 from rsc.logs import GuildLogAdapter
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
@@ -28,6 +33,7 @@ from rsc.transactions.roles import update_league_player_discord
 from rsc.transformers import DateTransformer, StatusTransformer
 from rsc.utils import utils
 from rsc.utils.pagify import Pagify
+from rsc.views import ConfirmLayoutView, ResultView, send_view
 
 logger = logging.getLogger("red.rsc.admin.members")
 log = GuildLogAdapter(logger)
@@ -36,6 +42,77 @@ log = GuildLogAdapter(logger)
 # cache from turning the report into hundreds of serialized requests.
 NOTINSERVER_VERIFY_LIMIT = 100
 NOTINSERVER_PROGRESS_INTERVAL = 100
+
+# A message's text displays share one 4000 character budget, so the history shows
+# the newest bans only and trims long notes.
+BANS_SHOWN = 5
+BAN_NOTE_LIMIT = 400
+
+
+def _ban_end(expires_at: datetime | None) -> str:
+    return discord.utils.format_dt(expires_at, "D") if expires_at else "Permanent"
+
+
+def _who(member: SimpleMember | None) -> str:
+    if member and member.discord_id:
+        return f"<@{member.discord_id}>"
+    return (member.rsc_name if member else None) or "Unknown"
+
+
+def _trimmed(note: str) -> str:
+    return note if len(note) <= BAN_NOTE_LIMIT else f"{note[: BAN_NOTE_LIMIT - 3]}..."
+
+
+def _release_update(release: TransactionResponse, discord_id: int) -> PlayerTransactionUpdates | None:
+    return next((u for u in release.player_updates or [] if u.player.player.discord_id == discord_id), None)
+
+
+def _release_tokens(release: TransactionResponse, update: PlayerTransactionUpdates | None) -> str:
+    """A ban's roster release as dot-separated tokens, e.g. "RSC 3v3 · Gold · Team Name · Franchise Name"."""
+    team = update.old_team if update else None
+    tokens = [
+        update.player.league.name if update else None,
+        team.tier if team else None,
+        team.name if team else None,
+        release.first_franchise.name if release.first_franchise else None,
+    ]
+    return discord.utils.escape_markdown(" · ".join(t for t in tokens if t) or "Unknown team")
+
+
+def _released_team(update: PlayerTransactionUpdates | None) -> str:
+    name = update.old_team.name if update and update.old_team else None
+    return discord.utils.escape_markdown(name or "Unknown team")
+
+
+def _api_failure(title: str, exc: RscException) -> ResultView:
+    return ResultView(title=title, description=exc.message or str(exc), colour=discord.Colour.red())
+
+
+def _ban_entry(ban: MemberBan) -> str:
+    state = ban.state.value.capitalize() if ban.state else "Unknown"
+    banned_at = discord.utils.format_dt(ban.banned_at, "D") if ban.banned_at else "an unknown date"
+    lines = [
+        f"**{state}** · banned {banned_at} by {_who(ban.banned_by)}",
+        f"**Ends:** {_ban_end(ban.expires_at)}",
+        f"**Note:** {_trimmed(ban.note or 'None')}",
+    ]
+    if ban.lifted_at:
+        lines.append(f"**Lifted:** {discord.utils.format_dt(ban.lifted_at, 'D')} by {_who(ban.lifted_by)}")
+        if ban.lift_note:
+            lines.append(f"**Lift Note:** {_trimmed(ban.lift_note)}")
+    return "\n".join(lines)
+
+
+def _ban_history_view(player: discord.User, bans: list[MemberBan]) -> discord.ui.LayoutView:
+    """Ban history, newest first as the API sends it."""
+    items: list[TextDisplay | Separator] = [TextDisplay("## Ban History"), TextDisplay(player.mention)]
+    for ban in bans[:BANS_SHOWN]:
+        items += [Separator(spacing=discord.SeparatorSpacing.small), TextDisplay(_ban_entry(ban))]
+    if len(bans) > BANS_SHOWN:
+        items.append(TextDisplay(f"-# {len(bans) - BANS_SHOWN} older ban(s) not shown."))
+    view = discord.ui.LayoutView(timeout=None)
+    view.add_item(Container(*items, accent_colour=discord.Colour.blue()))
+    return view
 
 
 class AdminMembersMixIn(AdminMixIn):
@@ -304,6 +381,138 @@ class AdminMembersMixIn(AdminMixIn):
         await interaction.followup.send(
             embed=SuccessEmbed(description=f"Transferred membership of {old} to {new.mention}"),
         )
+
+    @_members.command(name="ban", description="Ban a member from signing up to RSC")
+    @app_commands.describe(
+        player="Discord user to ban",
+        note="Why, for staff only",
+        expires='End date, e.g. "2027-01-05". Blank is permanent',
+    )
+    async def _member_ban_cmd(
+        self,
+        interaction: discord.Interaction,
+        player: discord.User,
+        note: str,
+        expires: Transform[datetime, DateTransformer] | None = None,
+    ):
+        guild = interaction.guild
+        if not guild:
+            return
+
+        if expires and expires.tzinfo is None:
+            expires = expires.replace(tzinfo=await self.timezone(guild))
+        if expires and expires <= datetime.now(UTC):
+            return await send_view(
+                interaction,
+                ResultView(
+                    title="Ban Not Saved",
+                    description="The end date must be in the future.",
+                    colour=discord.Colour.red(),
+                ),
+            )
+
+        view = ConfirmLayoutView(
+            interaction,
+            title="Ban Member",
+            description=(
+                f"Ban {player.mention} from signing up to RSC in every league?\n\n"
+                f"**Ends:** {_ban_end(expires)}\n**Note:** {note}\n\n"
+                "All their current and upcoming league player rows become Banned, and any team they are on releases them. "
+                "Releases in this league are announced in this server's transactions channel like a cut. "
+                "An unban restores neither their statuses nor their roster spot."
+            ),
+            confirm_label="Ban",
+            confirm_style=discord.ButtonStyle.danger,
+            working_title="Banning",
+            working_description="Saving the ban...",
+        )
+        await view.prompt()
+        await view.wait()
+        if not view.result:
+            return
+
+        try:
+            result = await self.ban_member(guild, player.id, note=note, expires_at=expires, executor=interaction.user.id)
+        except RscException as exc:
+            return await interaction.edit_original_response(view=_api_failure("Ban Failed", exc))
+
+        released: list[str] = []
+        failed: list[str] = []
+        league_id = self._league.get(guild.id)
+        for release in result.transactions:
+            update = _release_update(release, player.id)
+            released.append(f"- {_release_tokens(release, update)}")
+            # Each league has its own server, so another league's release is not ours to post.
+            if not update or update.player.league.id != league_id:
+                continue
+            # The ban is already saved, so one release that cannot be announced must not stop the rest.
+            try:
+                card = await self.build_transaction_card(guild, release, player_in=player)
+                await self.announce_transaction(guild, card)
+            except (MalformedTransactionResponse, ValueError, discord.HTTPException) as exc:
+                log.warning(f"Unable to announce ban release {release.id} for {player.id}: {exc}", guild=guild)
+                failed.append(f"Announcement failed for {_released_team(update)}: {exc}")
+
+        if member := guild.get_member(player.id):
+            await self._best_effort_sync_member(guild, member)
+
+        lines = [
+            f"{player.mention} is banned from signing up to RSC.",
+            f"**Ends:** {_ban_end(result.ban.expires_at)}",
+            f"**Note:** {result.ban.note or note}",
+        ]
+        if released:
+            lines += ["\n**Released**", *released]
+        if failed:
+            lines += ["", *failed]
+        await interaction.edit_original_response(
+            view=ResultView(title="Member Banned", description="\n".join(lines), colour=discord.Colour.green())
+        )
+
+    @_members.command(name="unban", description="Lift a member's sign-up ban")
+    @app_commands.describe(player="Discord user to unban", note="Why, for staff only")
+    async def _member_unban_cmd(self, interaction: discord.Interaction, player: discord.User, note: str | None = None):
+        guild = interaction.guild
+        if not guild:
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            await self.unban_member(guild, player.id, note=note, executor=interaction.user.id)
+        except RscException as exc:
+            return await send_view(interaction, _api_failure("Unban Failed", exc))
+
+        if member := guild.get_member(player.id):
+            await self._best_effort_sync_member(guild, member)
+
+        await send_view(
+            interaction,
+            ResultView(
+                title="Member Unbanned",
+                description=f"{player.mention} is no longer banned and can sign up again.",
+                colour=discord.Colour.green(),
+            ),
+        )
+
+    @_members.command(name="bans", description="Show a member's ban history")
+    @app_commands.describe(player="Discord user")
+    async def _member_bans_cmd(self, interaction: discord.Interaction, player: discord.User):
+        guild = interaction.guild
+        if not guild:
+            return
+
+        await interaction.response.defer(ephemeral=True)
+        try:
+            bans = await self.member_bans(guild, player.id)
+        except RscException as exc:
+            return await send_view(interaction, _api_failure("Ban History", exc))
+
+        if not bans:
+            return await send_view(
+                interaction,
+                ResultView(title="Ban History", description=f"{player.mention} has never been banned.", colour=discord.Colour.blue()),
+            )
+        await send_view(interaction, _ban_history_view(player, bans))
 
     @_members.command(name="patch", description="Patch a league player in the API")
     @app_commands.describe(

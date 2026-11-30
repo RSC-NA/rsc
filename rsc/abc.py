@@ -31,6 +31,8 @@ from rscapi.models.pending_series import PendingSeries
 from rscapi.models.match_list import MatchList
 from rscapi.models.match_results import MatchResults
 from rscapi.models.member import Member as RSCMember
+from rscapi.models.member_ban import MemberBan
+from rscapi.models.member_ban_result import MemberBanResult
 from rscapi.models.name_change_history import NameChangeHistory
 from rscapi.models.player_season_stats import PlayerSeasonStats
 from rscapi.models.player_season_stats_in_depth import PlayerSeasonStatsInDepth
@@ -72,6 +74,7 @@ if TYPE_CHECKING:
     from rsc.franchises.franchises import FranchiseStaff
     from rsc.lobbies.runner import LobbyRunner
     from rsc.matches.views import MatchCard, PendingSeriesCard
+    from rsc.transactions.views import TransactionCard
     from rsc.utils.dm import DMHelper
 
 
@@ -168,7 +171,6 @@ class RSCMixIn(ABC):
         *,
         id__gt: int,
         limit: int,
-        include_private: bool = False,
         include_global: bool = False,
     ) -> "EventPage": ...
 
@@ -177,7 +179,6 @@ class RSCMixIn(ABC):
         self,
         guild: discord.Guild,
         *,
-        include_private: bool = False,
         include_global: bool = False,
     ) -> "LeagueEventData | None": ...
 
@@ -574,6 +575,20 @@ class RSCMixIn(ABC):
 
     @abstractmethod
     async def transfer_membership(self, guild: discord.Guild, old: int, new: discord.Member) -> RSCMember: ...
+
+    @abstractmethod
+    async def ban_member(
+        self, guild: discord.Guild, discord_id: int, note: str, expires_at: datetime | None, executor: int
+    ) -> MemberBanResult: ...
+
+    @abstractmethod
+    async def unban_member(self, guild: discord.Guild, discord_id: int, note: str | None, executor: int) -> MemberBan: ...
+
+    @abstractmethod
+    async def member_bans(self, guild: discord.Guild, discord_id: int) -> list[MemberBan]: ...
+
+    @abstractmethod
+    async def _best_effort_sync_member(self, guild: discord.Guild, user: discord.Member) -> None: ...
 
     @abstractmethod
     async def league_player_from_member(self, guild: discord.Guild, member: RSCMember) -> LeaguePlayer | None: ...
@@ -975,6 +990,18 @@ class RSCMixIn(ABC):
 
     @abstractmethod
     async def _trans_channel(self, guild: discord.Guild) -> discord.TextChannel | None: ...
+
+    @abstractmethod
+    async def build_transaction_card(
+        self,
+        guild: discord.Guild,
+        response: TransactionResponse,
+        player_in: discord.Member | discord.User,
+        player_out: discord.Member | None = None,
+    ) -> "TransactionCard": ...
+
+    @abstractmethod
+    async def announce_transaction(self, guild: discord.Guild, card: "TransactionCard") -> discord.Message | None: ...
 
     # Welcome
 

@@ -498,8 +498,8 @@ def transaction_banner(action: TransactionType) -> Path:
     """The banner image for a transaction card, padded to ~70% of the card's width (scripts/make_card_banners.py)."""
     root = Path(__file__).parent.parent / "resources/transactions/card"
     match action:
-        # A cut off Inactive Reserve is still a release.
-        case TransactionType.CUT | TransactionType.IR_CUT:
+        # A cut off Inactive Reserve, or a ban's roster release, is still a release.
+        case TransactionType.CUT | TransactionType.IR_CUT | TransactionType.BAN:
             return root / "Released.png"
         case TransactionType.PICKUP:
             return root / "Signed.png"

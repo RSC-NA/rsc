@@ -16,11 +16,14 @@ This module is designed for RSC admins to perform day to day league management.
 
 ### Member Group
 
+- `/admin members ban` - Ban a member from signing up to RSC in every league, permanently or until an end date. Releases them from any team and posts each release in this league as a RELEASED card
+- `/admin members bans` - Show a member's ban history
 - `/admin members changename` - Change an RSC member name. Allows adding a new tracker.
 - `/admin members create` - Create a new RSC member in API
 - `/admin members delete` - Permanently delete an RSC member from our database
 - `/admin members list` - List RSC members based on search criteria
 - `/admin members notinserver` - Report this season's league players who left the server. Read only; retire them with `/admin bulkretire`.
+- `/admin members unban` - Lift a member's ban so they can sign up again
 
 ### Sync Group
 

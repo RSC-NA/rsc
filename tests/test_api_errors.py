@@ -11,6 +11,7 @@ from rsc.exceptions import (
     ApiError,
     ConflictError,
     LeagueNotConfigured,
+    MemberBannedError,
     NotFoundError,
     RscException,
     ServerError,
@@ -70,10 +71,20 @@ class TestFromException:
             (500, ErrorCodeEnum.SERVER_ERROR, ServerError),
             (503, ErrorCodeEnum.SERVICE_UNAVAILABLE, ServerError),
             (400, ErrorCodeEnum.CUT_MIN_MATCH_DAYS, ApiError),
+            (403, ErrorCodeEnum.MEMBER_BANNED, MemberBannedError),
+            (409, ErrorCodeEnum.MEMBER_ALREADY_BANNED, ConflictError),
+            (409, ErrorCodeEnum.MEMBER_NOT_BANNED, ConflictError),
         ],
     )
     def test_picks_the_most_specific_class(self, status, code, expected):
         assert type(api_error(status, code=code)) is expected
+
+    def test_member_banned_keeps_the_server_notice(self):
+        notice = "This account is banned from league play until January 5, 2027."
+        error = api_error(403, notice, code=ErrorCodeEnum.MEMBER_BANNED)
+
+        assert isinstance(error, MemberBannedError)
+        assert error.message == notice
 
     def test_no_signup_season_is_both_signups_closed_and_not_found(self):
         error = ApiError.from_exception(raw_api_exception(404, NO_SIGNUP_SEASON_BODY))
