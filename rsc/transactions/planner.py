@@ -185,6 +185,7 @@ def plan_member(
 
     if agm:
         roles |= {const.AGM_ROLE, const.LEAGUE_ROLE}
+        roles.discard(const.GM_ROLE)
     if row and row.captain and rule.seat is SeatSource.ROSTER:
         roles.add(const.CAPTAIN_ROLE)
     if row and row.subbed_out:
