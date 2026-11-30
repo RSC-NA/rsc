@@ -55,7 +55,7 @@ EXPECTED: dict[Status | NoRow, Expected] = {
     Status.IR: INACTIVE_RESERVE,
     Status.AGMIR: INACTIVE_RESERVE,
     Status.UNSIGNED_GM: Expected({LEAGUE, "Premier", OCEAN_ROLE}, "OCE"),
-    NoRow.NON_PLAYING_GM: Expected({LEAGUE, OCEAN_ROLE}, "OCE", untouched=frozenset({SUBBED_OUT})),
+    NoRow.NON_PLAYING_GM: Expected({LEAGUE, OCEAN_ROLE}, "OCE"),
     Status.FREE_AGENT: Expected({LEAGUE, const.FREE_AGENT_ROLE, "Premier", "PremierFA"}, "FA"),
     Status.PERM_FA: Expected({LEAGUE, const.PERM_FA_ROLE, "Premier", "PremierFA"}, "PFA"),
     Status.WAIVERS: WAIVERS,
@@ -259,8 +259,16 @@ class TestGeneralManager:
 
         result = plan(standing, EVERY_ROLE, agm=AGM)
 
-        assert result.final_roles == EXPECTED[standing].gives | EXPECTED[standing].untouched | UNMANAGED
+        assert result.final_roles == EXPECTED[standing].gives | UNMANAGED
         assert result.nickname == Rename(name, "OCE")
+
+    @pytest.mark.parametrize("agm", [None, AGM], ids=["not an AGM", "an AGM"])
+    @pytest.mark.parametrize("member", [NO_ROLE, EVERY_ROLE], ids=["no role", "every role"])
+    def test_a_non_playing_gm_holds_what_an_unsigned_gm_holds_but_the_tier_role(self, member, agm):
+        unsigned = plan(Status.UNSIGNED_GM, member, agm=agm).final_roles
+
+        assert "Premier" in unsigned
+        assert plan(NoRow.NON_PLAYING_GM, member, agm=agm).final_roles == unsigned - {"Premier"}
 
 
 WITH_A_ROW = [s for s in STANDINGS if isinstance(s, Status) and s not in OUT_OF_LEAGUE]
@@ -279,9 +287,8 @@ class TestSubbedOut:
     def test_a_member_out_of_the_league_loses_it_whatever_the_row_says(self, standing):
         assert SUBBED_OUT not in plan(standing, EVERY_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
-    def test_a_non_playing_gm_has_no_row_and_keeps_it(self):
-        assert SUBBED_OUT in plan(NoRow.NON_PLAYING_GM, EVERY_ROLE).final_roles
-        assert SUBBED_OUT not in plan(NoRow.NON_PLAYING_GM, NO_ROLE).final_roles
+    def test_a_non_playing_gm_has_no_row_and_loses_it(self):
+        assert SUBBED_OUT not in plan(NoRow.NON_PLAYING_GM, EVERY_ROLE).final_roles
 
 
 def gm_franchise() -> FranchiseList:

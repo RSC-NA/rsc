@@ -65,12 +65,7 @@ UNSIGNED_GM = Rule(
     tier=TierRoles.TIER,
     takes_every_fa_role=True,
 )
-NON_PLAYING_GM = Rule(
-    gives=frozenset({const.LEAGUE_ROLE}),
-    untouched=frozenset({const.SUBBED_OUT_ROLE}),
-    seat=SeatSource.GM,
-    takes_every_fa_role=True,
-)
+NON_PLAYING_GM = replace(UNSIGNED_GM, tier=TierRoles.NONE)
 FREE_AGENT = Rule(
     gives=frozenset({const.LEAGUE_ROLE, const.FREE_AGENT_ROLE}),
     prefix="FA",
