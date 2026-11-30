@@ -37,9 +37,8 @@ class DepartedReport:
 class NonPlayingSyncPlan:
     """Everything `/admin sync nonplaying` would change, worked out before anyone confirms.
 
-    Right after a season rolls over, everyone who has not declared intent has no
-    league player in the new season, so a run can strip hundreds of active
-    players. Staff see `losing_prefix` before confirming for that reason.
+    A run strips the franchise prefix from every non-AGM it syncs, so staff see
+    `losing_prefix` before confirming.
     """
 
     total: int = 0
