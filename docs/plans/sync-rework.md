@@ -1,6 +1,6 @@
 # Sync rework plan
 
-Status on 2026-11-30. In progress. A1 through D are merged to `master`, with the GM check (PR 44) and the sign-ups-closed fix (PR 40). E is being built and waits for the operator's live review. F follows E and must be deployed before 2026-12-30 21:59 ET. G waits for website issue 233. The hand-run checks are in `docs/plans/sync-rework-test-checklist.md`. Appendix F records the rulings and Appendix G records what execution found.
+Status on 2026-11-30. In progress. A1 through D are merged to `master`, with the GM check (PR 44) and the sign-ups-closed fix (PR 40). E is PR 59 and F is the PR on top of it. The operator approved E without the live review. F must be deployed before 2026-12-30 21:59 ET. G waits for website issue 233. The hand-run checks are in `docs/plans/sync-rework-test-checklist.md`. Appendix F records the rulings and Appendix G records what execution found.
 
 The Discord sync commands and the nightly task get three changes for league staff and members.
 They read the right season's rows, so a member who has not declared intent yet is never stripped.
@@ -636,6 +636,11 @@ The operator answered these on 2026-11-23.
 | Live checks | The PRs land on the offline checks. The test-server lanes become a written checklist the operator can run. A sync that goes wrong is corrected by a later sync. Ruled 2026-11-24 | All |
 | Extra fixes | The GM check in `/admin sync nonplaying`, issue 35, issue 38, and issue 39 each get their own PR. Ruled 2026-11-24 | Outside the lettered PRs |
 | A cut GM | Does not become a free agent, because a GM cannot be rostered by another franchise. Ruled 2026-11-24 | Issue 39, D |
+| A franchise's GM | Always management, whatever their league player row says. Ruled 2026-11-30 | F |
+| GM and AGM roles | A GM, Unsigned or non-playing, never holds Assistant GM. An AGM never holds General Manager, even when non-playing. The API cannot list one member as both in the same league. Ruled 2026-11-30 | F |
+| Unsigned GM and non-playing GM | The same roles, except that only the Unsigned GM has a tier role. Neither holds Subbed Out. Ruled 2026-11-30 | F |
+| Dropped, Former and Banned rows | The non-playing sync handles them. The player sync leaves them alone. Ruled 2026-11-30 | F |
+| A short player read | No code check. Staff run `/admin sync nonplaying dryrun:True` on 2026-12-30 before 07:00 UTC and check the list. Ruled 2026-11-30 | F |
 
 ## Appendix G. Findings during execution
 

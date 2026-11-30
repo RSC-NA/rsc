@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
-from enum import Enum, auto
 
 import discord
 from pydantic import BaseModel, Field
+from rscapi.models.league_player import LeaguePlayer
 
 from rsc.enums import MatchFormat, MatchType
 
@@ -33,32 +33,19 @@ class DepartedReport:
     aborted: str | None = None
 
 
-class NonPlayingChange(Enum):
-    """What `/admin sync nonplaying` does to one member."""
-
-    # Non-playing roles. A GM or AGM keeps their franchise role and prefix.
-    RESET = auto()
-    # Only the Assistant GM role comes off. The API has no AGM record for them.
-    REMOVE_AGM_ROLE = auto()
-
-
-@dataclass
+@dataclass(frozen=True)
 class NonPlayingSyncPlan:
-    """Everything `/admin sync nonplaying` would change, worked out before anyone confirms.
+    """Who `/admin sync nonplaying` and the nightly pass would sync, worked out before anyone confirms.
 
-    A run strips the franchise prefix from every non-AGM it syncs, so staff see
+    Each target holds a league role or a nickname prefix, or is a GM or AGM, and
+    has no effective row or a Dropped, Former or Banned one. A run strips the
+    franchise prefix from every target who is not a GM or AGM, so staff see
     `losing_prefix` before confirming.
     """
 
-    total: int = 0
-    targets: list[discord.Member] = field(default_factory=list)
-    losing_prefix: list[discord.Member] = field(default_factory=list)
-    agm_role: discord.Role | None = None
-    stale_agms: list[discord.Member] = field(default_factory=list)
-
-    def changes(self) -> list[tuple[discord.Member, NonPlayingChange]]:
-        reset = [(m, NonPlayingChange.RESET) for m in self.targets]
-        return reset + [(m, NonPlayingChange.REMOVE_AGM_ROLE) for m in self.stale_agms]
+    scanned: int
+    targets: list[tuple[discord.Member, LeaguePlayer | None]]
+    losing_prefix: list[discord.Member]
 
 
 class CreateMatchData(BaseModel):

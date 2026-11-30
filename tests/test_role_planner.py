@@ -8,7 +8,18 @@ from rscapi.models.franchise_list import FranchiseList
 from rsc import const
 from rsc.enums import Status, SubStatus
 from rsc.transactions import roles
-from rsc.transactions.planner import MemberState, NoRow, Plan, Rename, Row, Seat, SeatWithoutRole, StripPrefix, plan_member
+from rsc.transactions.planner import (
+    MemberState,
+    NoRow,
+    Plan,
+    Rename,
+    Row,
+    Seat,
+    SeatWithoutRole,
+    StripPrefix,
+    holds_league_state,
+    plan_member,
+)
 
 from .sync_fakes import (
     DESERT_ROLE,
@@ -54,8 +65,8 @@ EXPECTED: dict[Status | NoRow, Expected] = {
     Status.RENEWED: ROSTERED,
     Status.IR: INACTIVE_RESERVE,
     Status.AGMIR: INACTIVE_RESERVE,
-    Status.UNSIGNED_GM: Expected({LEAGUE, "Premier", OCEAN_ROLE}, "OCE", untouched=frozenset({const.AGM_ROLE})),
-    NoRow.NON_PLAYING_GM: Expected({LEAGUE, OCEAN_ROLE}, "OCE", untouched=frozenset({SUBBED_OUT})),
+    Status.UNSIGNED_GM: Expected({LEAGUE, "Premier", OCEAN_ROLE}, "OCE"),
+    NoRow.NON_PLAYING_GM: Expected({LEAGUE, OCEAN_ROLE}, "OCE"),
     Status.FREE_AGENT: Expected({LEAGUE, const.FREE_AGENT_ROLE, "Premier", "PremierFA"}, "FA"),
     Status.PERM_FA: Expected({LEAGUE, const.PERM_FA_ROLE, "Premier", "PremierFA"}, "PFA"),
     Status.WAIVERS: WAIVERS,
@@ -241,19 +252,61 @@ class TestAgmSeat:
     def test_a_member_who_is_not_an_agm_loses_a_stale_agm_role(self, standing):
         assert const.AGM_ROLE not in plan(standing, MemberState(frozenset({const.AGM_ROLE}), "nickm")).final_roles
 
-    def test_an_unsigned_gm_sync_leaves_the_agm_role_as_it_finds_it(self):
-        assert const.AGM_ROLE in plan(Status.UNSIGNED_GM, MemberState(frozenset({const.AGM_ROLE}), "nickm")).final_roles
-        assert const.AGM_ROLE not in plan(Status.UNSIGNED_GM, NO_ROLE).final_roles
-
     def test_a_member_who_is_not_an_agm_off_a_roster_loses_every_franchise_role(self):
         assert plan(Status.DRAFT_ELIGIBLE, EVERY_ROLE).final_roles & {OCEAN_ROLE, DESERT_ROLE} == set()
 
 
+GM_STANDINGS = (Status.UNSIGNED_GM, NoRow.NON_PLAYING_GM)
+
+
+class TestGmStandings:
+    @pytest.mark.parametrize("standing", GM_STANDINGS)
+    def test_a_gm_loses_a_stale_agm_role(self, standing):
+        assert const.AGM_ROLE not in plan(standing, MemberState(frozenset({const.AGM_ROLE}), "nickm")).final_roles
+
+    @pytest.mark.parametrize("standing", GM_STANDINGS)
+    def test_a_gm_the_api_also_lists_as_an_agm_holds_no_agm_role_and_only_their_own_franchise(self, standing):
+        name = "someone" if standing is NoRow.NON_PLAYING_GM else "nickm"
+
+        result = plan(standing, EVERY_ROLE, agm=AGM)
+
+        assert result.final_roles == EXPECTED[standing].gives | UNMANAGED
+        assert result.nickname == Rename(name, "OCE")
+
+    @pytest.mark.parametrize("agm", [None, AGM], ids=["not an AGM", "an AGM"])
+    @pytest.mark.parametrize("member", [NO_ROLE, EVERY_ROLE], ids=["no role", "every role"])
+    def test_a_non_playing_gm_holds_what_an_unsigned_gm_holds_but_the_tier_role(self, member, agm):
+        unsigned = plan(Status.UNSIGNED_GM, member, agm=agm).final_roles
+
+        assert "Premier" in unsigned
+        assert plan(NoRow.NON_PLAYING_GM, member, agm=agm).final_roles == unsigned - {"Premier"}
+
+
+class TestGeneralManagerRole:
+    @pytest.mark.parametrize("standing", [s for s in STANDINGS if s not in GM_STANDINGS])
+    def test_an_agm_loses_the_general_manager_role(self, standing):
+        assert const.GM_ROLE not in plan(standing, EVERY_ROLE, agm=AGM).final_roles
+
+    @pytest.mark.parametrize("agm", [None, AGM], ids=["not an AGM", "an AGM"])
+    @pytest.mark.parametrize("standing", GM_STANDINGS)
+    def test_a_gm_keeps_the_general_manager_role(self, standing, agm):
+        assert const.GM_ROLE in plan(standing, EVERY_ROLE, agm=agm).final_roles
+
+    @pytest.mark.parametrize("standing", STANDINGS)
+    def test_a_member_who_is_not_an_agm_keeps_the_general_manager_role_and_nobody_is_given_it(self, standing):
+        assert const.GM_ROLE in plan(standing, MemberState(frozenset({const.GM_ROLE}), "nickm")).final_roles
+        assert const.GM_ROLE not in plan(standing, NO_ROLE).final_roles
+
+    def test_holding_the_general_manager_role_alone_does_not_make_a_member_a_non_playing_candidate(self):
+        assert not holds_league_state(MemberState(frozenset({const.GM_ROLE}), "nickm"), TIER_NAMES)
+
+
 WITH_A_ROW = [s for s in STANDINGS if isinstance(s, Status) and s not in OUT_OF_LEAGUE]
+SUBBED_OUT_ROWS = [s for s in WITH_A_ROW if s not in GM_STANDINGS]
 
 
 class TestSubbedOut:
-    @pytest.mark.parametrize("standing", WITH_A_ROW)
+    @pytest.mark.parametrize("standing", SUBBED_OUT_ROWS)
     def test_a_member_whose_row_is_subbing_out_holds_it(self, standing):
         assert SUBBED_OUT in plan(standing, NO_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
@@ -265,9 +318,11 @@ class TestSubbedOut:
     def test_a_member_out_of_the_league_loses_it_whatever_the_row_says(self, standing):
         assert SUBBED_OUT not in plan(standing, EVERY_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
-    def test_a_non_playing_gm_has_no_row_and_keeps_it(self):
-        assert SUBBED_OUT in plan(NoRow.NON_PLAYING_GM, EVERY_ROLE).final_roles
-        assert SUBBED_OUT not in plan(NoRow.NON_PLAYING_GM, NO_ROLE).final_roles
+    def test_a_non_playing_gm_has_no_row_and_loses_it(self):
+        assert SUBBED_OUT not in plan(NoRow.NON_PLAYING_GM, EVERY_ROLE).final_roles
+
+    def test_an_unsigned_gm_never_holds_it_whatever_the_row_says(self):
+        assert SUBBED_OUT not in plan(Status.UNSIGNED_GM, EVERY_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
 
 def gm_franchise() -> FranchiseList:
@@ -302,7 +357,39 @@ class TestTheSyncFunctions:
 
         assert discord_requests(member) == 0
 
-    @pytest.mark.parametrize("standing", WITH_A_ROW)
+    @pytest.mark.parametrize("agm", [False, True], ids=["not an AGM", "an AGM"])
+    async def test_an_unsigned_gm_loses_the_agm_role_and_a_second_sync_sends_no_request(self, agm):
+        member = sync_member(sync_guild(), held=[const.AGM_ROLE, const.GM_ROLE, DESERT_ROLE], nick="DES | nickm")
+
+        await sync(member, Status.UNSIGNED_GM, agm=agm)
+
+        assert role_names(member) == {LEAGUE, const.GM_ROLE, "Premier", OCEAN_ROLE}
+        assert member.display_name == "OCE | nickm"
+        forget_writes(member)
+        await sync(member, Status.UNSIGNED_GM, agm=agm)
+        assert discord_requests(member) == 0
+
+    @pytest.mark.parametrize("standing", [Status.ROSTERED, Status.FREE_AGENT, NoRow.NON_PLAYING])
+    async def test_an_agm_loses_the_general_manager_role_and_a_second_sync_sends_no_request(self, standing):
+        member = sync_member(sync_guild(), held=[const.GM_ROLE], nick="nickm")
+
+        await sync(member, standing, agm=True)
+
+        assert {const.AGM_ROLE, LEAGUE} <= role_names(member)
+        assert const.GM_ROLE not in role_names(member)
+        forget_writes(member)
+        await sync(member, standing, agm=True)
+        assert discord_requests(member) == 0
+
+    @pytest.mark.parametrize("standing", STANDINGS)
+    async def test_a_member_who_is_not_an_agm_keeps_the_general_manager_role(self, standing):
+        member = sync_member(sync_guild(), held=[const.GM_ROLE], nick="nickm")
+
+        await sync(member, standing)
+
+        assert const.GM_ROLE in role_names(member)
+
+    @pytest.mark.parametrize("standing", SUBBED_OUT_ROWS)
     async def test_subbed_out_follows_the_row_s_sub_status(self, standing):
         member = sync_member(sync_guild(), nick="nickm")
 

@@ -10,7 +10,7 @@ from redbot.core import app_commands
 
 from rsc import const
 from rsc.admin import AdminMixIn
-from rsc.admin.models import NonPlayingChange, NonPlayingSyncPlan
+from rsc.admin.models import NonPlayingSyncPlan
 from rsc.admin.sync_job import (
     NO_PINGS,
     TITLES,
@@ -33,19 +33,20 @@ from rsc.enums import Status
 from rsc.exceptions import RscException
 from rsc.leagues.effective import is_playing
 from rsc.logs import GuildLogAdapter
+from rsc.transactions import planner
 from rsc.transactions.roles import (
+    member_state,
     update_draft_eligible_discord,
     update_free_agent_discord,
     update_league_player_discord,
     update_nonplaying_discord,
     update_nonplaying_gm_discord,
 )
-from rsc.transactions.writer import SyncKind, SyncStats, api_pages, api_read, apply_member_changes, sync_run, waiting_for_staff
+from rsc.transactions.writer import SyncKind, SyncStats, api_pages, api_read, sync_run, waiting_for_staff
 from rsc.utils import utils
 
 if TYPE_CHECKING:
     from rscapi.models.league_player import LeaguePlayer
-    from rscapi.models.member import Member as RSCMember
     from rscapi.models.tier import Tier
 
     from rsc.franchises.franchises import FranchiseStaff
@@ -75,6 +76,18 @@ class PreparedSync:
     preview: discord.Embed | None = None
 
 
+@dataclass(frozen=True)
+class LeagueRead:
+    """The API reads a player or non-playing sync works from, read once per run."""
+
+    tiers: list["Tier"]
+    staff: "FranchiseStaff"
+    rows: list["LeaguePlayer"]
+
+    def has_playing_member(self) -> bool:
+        return any(is_playing(row) for row in self.rows)
+
+
 def members_in_guild(guild: discord.Guild, rows: list["LeaguePlayer"]) -> tuple[list[tuple[discord.Member, "LeaguePlayer"]], int]:
     """Each row's member, and how many active rows have no member in the server."""
     targets: list[tuple[discord.Member, LeaguePlayer]] = []
@@ -90,6 +103,30 @@ def members_in_guild(guild: discord.Guild, rows: list["LeaguePlayer"]) -> tuple[
     return targets, missing
 
 
+async def plan_nonplaying(guild: discord.Guild, read: LeagueRead) -> NonPlayingSyncPlan:
+    """Find the members a non-playing sync changes, from the member cache. Reads nothing from the API.
+
+    A member is a target when their effective row is missing or not playing, and
+    they hold a league role or a nickname prefix, or are a GM or AGM.
+    """
+    rows = {did: row for row in read.rows if (did := row.player.discord_id)}
+    staff = read.staff.gms.keys() | read.staff.agms.keys()
+    tiers = [tier.name for tier in read.tiers if tier.name]
+    targets: list[tuple[discord.Member, LeaguePlayer | None]] = []
+    losing_prefix: list[discord.Member] = []
+    for member in guild.members:
+        row = rows.get(member.id)
+        if is_playing(row):
+            continue
+        if member.id in staff:
+            targets.append((member, row))
+        elif planner.holds_league_state(member_state(member), tiers):
+            targets.append((member, row))
+            if await utils.get_prefix(member):
+                losing_prefix.append(member)
+    return NonPlayingSyncPlan(len(guild.members), targets, losing_prefix)
+
+
 async def sync_league_row(
     guild: discord.Guild,
     member: discord.Member,
@@ -99,16 +136,14 @@ async def sync_league_row(
     staff: "FranchiseStaff",
     devleague: bool = False,
 ) -> None:
-    franchise = None
-    if row.status == Status.UNSIGNED_GM:
-        franchise = staff.gms.get(member.id)
-        if franchise is None:
-            raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
+    gm_franchise = staff.gms.get(member.id)
+    if row.status == Status.UNSIGNED_GM and gm_franchise is None:
+        raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
     await update_league_player_discord(
         guild=guild,
         player=member,
         league_player=row,
-        franchise=franchise,
+        franchise=gm_franchise,
         tiers=tiers,
         devleague=devleague,
         agm_franchise=staff.agms.get(member.id),
@@ -170,9 +205,16 @@ class AdminSyncMixIn(AdminMixIn):
 
             log.info("Syncing discord roles", guild=guild)
             try:
-                with hold_guild(guild.id, SyncHolder(SyncKind.NIGHTLY, NIGHTLY_HOLDER)), sync_run(SyncKind.NIGHTLY, guild) as stats:
-                    job = await self._league_player_job(guild, SyncKind.NIGHTLY, devleague=True)
-                    await job.run(stats)
+                with hold_guild(guild.id, SyncHolder(SyncKind.NIGHTLY, NIGHTLY_HOLDER)):
+                    with sync_run(SyncKind.NIGHTLY, guild) as stats:
+                        read = await self._read_league(guild)
+                        await self._league_player_job(guild, SyncKind.NIGHTLY, read, devleague=True).run(stats)
+                    with sync_run(SyncKind.NONPLAYING, guild) as stats:
+                        if read.has_playing_member():
+                            job = await self._nonplaying_job(guild, read, await plan_nonplaying(guild, read))
+                            await job.run(stats)
+                        else:
+                            log.warning("No league players were read from the API. Skipping the non-playing pass.", guild=guild)
             except SyncAlreadyRunningError as exc:
                 log.warning("Skipping the nightly sync. %s", exc, guild=guild)
             except (RscException, RuntimeError) as exc:
@@ -188,20 +230,34 @@ class AdminSyncMixIn(AdminMixIn):
         logger.error("Discord role sync loop crashed. Restarting.", exc_info=exc)
         self.sync_discord_roles.restart()
 
-    async def _league_player_job(
-        self, guild: discord.Guild, kind: SyncKind, *, dry_run: bool = False, devleague: bool = False
-    ) -> SyncJob["LeaguePlayer"]:
+    async def _read_league(self, guild: discord.Guild) -> LeagueRead:
         tiers = await api_read(self.tiers(guild))
         # One read gives every GM and AGM, for the whole run.
         staff = await api_read(self.franchise_staff(guild))
         rows = [row async for row in api_pages(self.effective_players(guild))]
-        targets, missing = members_in_guild(guild, rows)
+        return LeagueRead(tiers, staff, rows)
+
+    def _league_player_job(
+        self, guild: discord.Guild, kind: SyncKind, read: LeagueRead, *, dry_run: bool = False, devleague: bool = False
+    ) -> SyncJob["LeaguePlayer"]:
+        """Sync every playing row. Dropped, Former and Banned rows are the non-playing sync's."""
+        targets, missing = members_in_guild(guild, [row for row in read.rows if is_playing(row)])
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
             dev = devleague and await self.should_get_devleague_role(member)
-            await sync_league_row(guild, member, row, tiers=tiers, staff=staff, devleague=dev)
+            await sync_league_row(guild, member, row, tiers=read.tiers, staff=read.staff, devleague=dev)
 
         return SyncJob(kind, guild, targets, sync_one, dry_run=dry_run, skipped=missing)
+
+    async def _nonplaying_job(
+        self, guild: discord.Guild, read: LeagueRead, plan: NonPlayingSyncPlan, *, dry_run: bool = False
+    ) -> SyncJob["LeaguePlayer | None"]:
+        default_roles = await self._get_welcome_roles(guild)
+
+        async def sync_one(member: discord.Member, _row: "LeaguePlayer | None") -> None:
+            await sync_without_row(guild, member, tiers=read.tiers, staff=read.staff, default_roles=default_roles)
+
+        return SyncJob(SyncKind.NONPLAYING, guild, plan.targets, sync_one, dry_run=dry_run)
 
     async def _run_sync(
         self, interaction: discord.Interaction, kind: SyncKind, prepare: Callable[[discord.Guild], Awaitable[PreparedSync | None]]
@@ -841,26 +897,17 @@ class AdminSyncMixIn(AdminMixIn):
         await self._run_sync(interaction, SyncKind.NONPLAYING, lambda guild: self._prepare_nonplaying(interaction, guild, dryrun))
 
     async def _prepare_nonplaying(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
-        # Working out the plan pages every API member, far past the 3 second
-        # window to answer the command.
+        # Reading every league player takes far past the 3 second window to answer the command.
         await interaction.response.defer(ephemeral=True)
 
-        # GMs and AGMs are fetched once for the whole run. Non-playing staff are
-        # the population this command exists to get right, and they have no
-        # league player to read a franchise off.
-        log.debug("Fetching tiers", guild=guild)
-        tiers: list[Tier] = await api_read(self.tiers(guild))
-        log.debug("Fetching GMs and AGMs", guild=guild)
-        staff = await api_read(self.franchise_staff(guild))
-        log.debug("Fetching league players", guild=guild)
-        playing = {did async for row in api_pages(self.effective_players(guild)) if is_playing(row) and (did := row.player.discord_id)}
-        # With no playing members, the plan would strip everyone it visits.
-        if not playing:
+        read = await self._read_league(guild)
+        # With no playing members, every member with a league role would be stripped.
+        if not read.has_playing_member():
             await interaction.edit_original_response(
                 embed=ErrorEmbed(description="No league players were read from the API. Nobody was changed.")
             )
             return None
-        plan = await self._plan_nonplaying_sync(guild, staff, playing)
+        plan = await plan_nonplaying(guild, read)
 
         preview = self._nonplaying_preview_embed(plan)
         if dry_run:
@@ -873,83 +920,23 @@ class AdminSyncMixIn(AdminMixIn):
             if not sync_view.result:
                 return None
 
-        default_roles = await self._get_welcome_roles(guild)
-
-        async def sync_one(member: discord.Member, change: NonPlayingChange) -> None:
-            match change:
-                case NonPlayingChange.RESET:
-                    await sync_without_row(guild, member, tiers=tiers, staff=staff, default_roles=default_roles)
-                case NonPlayingChange.REMOVE_AGM_ROLE if plan.agm_role:
-                    log.info("Removing stale AGM role: %s (%d)", member.display_name, member.id, guild=guild)
-                    await apply_member_changes(member, remove=[plan.agm_role], reason="API has no AGM record for this member")
-
-        job = SyncJob(SyncKind.NONPLAYING, guild, plan.changes(), sync_one, dry_run=dry_run)
-        return PreparedSync(job, preview)
-
-    async def _plan_nonplaying_sync(self, guild: discord.Guild, staff: "FranchiseStaff", playing: set[int]) -> NonPlayingSyncPlan:
-        """Work out who `/admin sync nonplaying` would change. Reads only."""
-        plan = NonPlayingSyncPlan()
-        api_member: RSCMember
-        async for api_member in api_pages(self.paged_members(guild=guild, per_page=250)):
-            plan.total += 1
-            if not api_member.discord_id:
-                continue
-
-            # Only a member with no effective league player row is non-playing.
-            if api_member.discord_id in playing:
-                continue
-
-            m = guild.get_member(api_member.discord_id)
-            if not m:
-                continue
-
-            plan.targets.append(m)
-            # `update_nonplaying_discord` strips any prefix from a non-AGM. A GM
-            # is synced as a GM instead, which sets their franchise prefix.
-            if m.id not in staff.agms and m.id not in staff.gms and await utils.get_prefix(m):
-                plan.losing_prefix.append(m)
-
-        # Reverse sweep.
-        #
-        # The loop above can only reconcile members the API returns. Someone
-        # holding the Assistant GM role who has no member record at all -- they
-        # left the league, or predate the API -- is invisible to it, and the role
-        # is the one piece of AGM state nothing else would ever take back.
-        #
-        # Only the role comes off here. A stale AGM who is still a rostered
-        # player legitimately keeps their franchise role and prefix; `/admin sync
-        # players` owns the rest of their state. Members the loop syncs are left
-        # out, since `update_nonplaying_discord` already removes their role.
-        try:
-            plan.agm_role = await utils.get_agm_role(guild)
-        except ValueError as exc:
-            log.warning(f"Skipping stale AGM sweep: {exc}", guild=guild)
-        else:
-            planned = {m.id for m in plan.targets}
-            plan.stale_agms = [m for m in plan.agm_role.members if m.id not in staff.agms and m.id not in planned]
-
-        return plan
+        return PreparedSync(await self._nonplaying_job(guild, read, plan, dry_run=dry_run), preview)
 
     @staticmethod
     def _nonplaying_preview_embed(plan: NonPlayingSyncPlan) -> discord.Embed:
         embed = BlueEmbed(
             title="Non-Playing Sync Preview",
             description=(
-                f"**{len(plan.targets)}** of {plan.total} RSC member(s) have no league player row that counts as playing. "
-                "Each will lose their tier and player roles, and anyone who is not an AGM also loses their franchise role "
-                "and the prefix on their nickname."
+                f"**{len(plan.targets)}** of {plan.scanned} server member(s) hold a league role or a nickname prefix, "
+                "or are a GM or AGM, and have no league player row that counts as playing. "
+                "Each will lose their tier and player roles, and anyone who is not a GM or AGM also loses their "
+                "franchise role and the prefix on their nickname."
             ),
         )
         if plan.losing_prefix:
             embed.add_field(
                 name=f"Losing a Prefix ({len(plan.losing_prefix)})",
                 value=_mention_list(plan.losing_prefix),
-                inline=False,
-            )
-        if plan.stale_agms:
-            embed.add_field(
-                name=f"Stale AGM Roles ({len(plan.stale_agms)})",
-                value=f"Would remove the AGM role from:\n{_mention_list(plan.stale_agms)}",
                 inline=False,
             )
         return embed
@@ -965,7 +952,7 @@ class AdminSyncMixIn(AdminMixIn):
     async def _prepare_players(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
         if not await _confirm(interaction, dry_run):
             return None
-        return PreparedSync(await self._league_player_job(guild, SyncKind.PLAYERS, dry_run=dry_run))
+        return PreparedSync(self._league_player_job(guild, SyncKind.PLAYERS, await self._read_league(guild), dry_run=dry_run))
 
     @_sync.command(
         name="member",
@@ -983,7 +970,7 @@ class AdminSyncMixIn(AdminMixIn):
         staff = await api_read(self.franchise_staff(guild))
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer | None") -> None:
-            if row is None:
+            if row is None or not is_playing(row):
                 await sync_without_row(guild, member, tiers=tiers, staff=staff, default_roles=default_roles)
             else:
                 await sync_league_row(guild, member, row, tiers=tiers, staff=staff)
