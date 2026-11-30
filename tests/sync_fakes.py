@@ -117,14 +117,17 @@ def forget_writes(member: MagicMock) -> None:
         write.reset_mock()
 
 
-def league_player(status: Status, name: str = "nickm", sub_status: SubStatus = SubStatus.NOT) -> LeaguePlayer:
+def league_player(
+    status: Status, name: str = "nickm", sub_status: SubStatus = SubStatus.NOT, *, season: int = 28, discord_id: int = MEMBER_ID
+) -> LeaguePlayer:
     franchise = PlayerFranchise(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=7))
     return LeaguePlayer.model_construct(
+        season=season,
         status=LeaguePlayerStatusEnum(status.value),
         captain=False,
         tier=TIERS[0],
         team=PlayerTeam(name="Waves", franchise=franchise),
-        player=LeaguePlayerMember(name=name, discord_id=MEMBER_ID),
+        player=LeaguePlayerMember(name=name, discord_id=discord_id),
         sub_status=SubStatusEnum(sub_status),
     )
 

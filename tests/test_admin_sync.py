@@ -1,20 +1,27 @@
 import ast
 import re
+from datetime import UTC, datetime
 from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.franchise_list import FranchiseList
+from rscapi.models.intent_to_play import IntentToPlay
+from rscapi.models.member_intent import MemberIntent
+from rscapi.models.member_intent_data import MemberIntentData
+from rscapi.models.season import Season
 
 from rsc import const
 from rsc.admin.sync import AdminSyncMixIn
 from rsc.admin.sync_job import SyncHolder, hold_guild
 from rsc.admin.views import ConfirmSyncView
 from rsc.enums import Status
-from rsc.exceptions import DiscordNameTooLong, RscException
+from rsc.exceptions import DiscordNameTooLong
 from rsc.franchises.franchises import FranchiseMixIn, FranchiseStaff
+from rsc.leagues.leagues import LeagueMixIn
 from rsc.transactions import writer
 from rsc.transactions.writer import SyncKind
 
@@ -182,246 +189,341 @@ class TestTransactionChannelSync:
         assert deleted_field.value == "old-transactions"
 
 
-class TestNonPlayingSyncAgmSweep:
-    """`/admin sync nonplaying` reconciles AGM state against the API.
+async def _sync_nonplaying(guild, members, rows=(), *, franchises=None, effective_players=None, dryrun=False, confirmed=True):
+    """Run `/admin sync nonplaying` over a server holding `members`, with `rows` as the effective league player read."""
+    guild.members = members
+    guild.get_member = MagicMock(side_effect={m.id: m for m in members}.get)
+    mixin = object.__new__(_SyncOverTheFranchiseList)
+    mixin.tiers = AsyncMock(return_value=TIERS)
+    mixin._get_welcome_roles = AsyncMock(return_value=[])
+    mixin.franchises = AsyncMock(return_value=[_ocean()] if franchises is None else franchises)
+    mixin.paged_members = MagicMock()
+    mixin.effective_players = MagicMock(return_value=effective_players or _rows(*rows, _another_playing_member()))
+    interaction = sync_interaction(guild)
 
-    The per-member loop can only reach members the API returns. The reverse
-    sweep is what catches someone still holding the Assistant GM role who has no
-    member record at all -- the role is the one piece of AGM state that nothing
-    else would ever take back.
+    with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
+        confirm.return_value.prompt = AsyncMock()
+        confirm.return_value.wait = AsyncMock()
+        confirm.return_value.result = confirmed
+        await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, dryrun)
+    return interaction, mixin, confirm
+
+
+def _member(guild, discord_id, held=(), nick="someone"):
+    member = sync_member(guild, held, nick)
+    member.id = discord_id
+    member.mention = f"<@{discord_id}>"
+    return member
+
+
+def _ocean(gm_id=7):
+    return FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=gm_id))
+
+
+def _preview(interaction, confirm):
+    if confirm.called:
+        return confirm.return_value.prompt.await_args.kwargs["embed"]
+    return interaction.edit_original_response.await_args.kwargs["embeds"][0]
+
+
+class TestNonPlayingCandidates:
+    """`/admin sync nonplaying` finds its members in the server, not in the API's member list.
+
+    A member is synced when they hold a league role or a nickname prefix, or are a
+    GM or AGM, and their effective row is missing or Dropped, Former or Banned.
     """
 
     @pytest.fixture
-    def interaction(self, mock_guild):
-        return sync_interaction(mock_guild)
+    def guild(self):
+        return sync_guild()
 
-    @staticmethod
-    def _member(discord_id, name="someone", held=()):
-        m = MagicMock(spec=discord.Member)
-        m.id = discord_id
-        m.display_name = name
-        m.mention = f"<@{discord_id}>"
-        m.roles = list(held)
-        m.guild.get_member.return_value = None
-        m.edit = AsyncMock()
-        return m
+    async def test_a_stale_agm_with_no_member_record_loses_the_agm_role(self, guild):
+        stale = _member(guild, 111, held=[const.AGM_ROLE])
 
-    @pytest.fixture
-    def agm_role(self):
-        role = MagicMock(spec=discord.Role)
-        role.name = "Assistant GM"
-        role.members = []
-        return role
+        interaction, _, _ = await _sync_nonplaying(guild, [stale])
 
-    @pytest.fixture
-    def mixin(self, agm_franchise_map):
-        mixin = _create_mixin()
-        mixin.tiers = AsyncMock(return_value=[])
-        mixin._get_welcome_roles = AsyncMock(return_value=[])
-        mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms=agm_franchise_map))
-        mixin.paged_members = MagicMock(return_value=_rows())
-        mixin.effective_players = MagicMock(return_value=_rows(_another_playing_member()))
-        return mixin
-
-    @pytest.fixture
-    def agm_franchise_map(self):
-        return {}
-
-    async def _run(self, mixin, interaction, agm_role, dryrun=False, confirmed=True):
-        with (
-            patch("rsc.admin.sync.ConfirmSyncView") as view_cls,
-            patch("rsc.admin.sync.utils.get_agm_role", AsyncMock(return_value=agm_role)),
-        ):
-            view = MagicMock()
-            view.prompt = AsyncMock()
-            view.wait = AsyncMock()
-            view.result = confirmed
-            view_cls.return_value = view
-            self.view_cls = view_cls
-            self.view = view
-
-            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, dryrun)
-        if not interaction.edit_original_response.await_args:
-            return None
-        return interaction.edit_original_response.await_args.kwargs.get("embed")
-
-    def _api_members(self, mixin, interaction, members):
-        """`paged_members` yields one API member per discord member, none of them playing."""
-
-        async def _yield():
-            for m in members:
-                api_member = MagicMock()
-                api_member.discord_id = m.id
-                yield api_member
-
-        by_id = {m.id: m for m in members}
-        mixin.paged_members = MagicMock(return_value=_yield())
-        interaction.guild.get_member = MagicMock(side_effect=by_id.get)
-
-    async def test_preview_lists_who_would_lose_a_prefix(self, mixin, interaction, agm_role):
-        """Staff must see how many prefixes a run strips before confirming."""
-        player = self._member(1, "ABC | alice")
-        unprefixed = self._member(2, "bob")
-        agm = self._member(3, "XYZ | carol")
-        self._api_members(mixin, interaction, [player, unprefixed, agm])
-        mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={3: MagicMock()}))
-
-        with patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()):
-            await self._run(mixin, interaction, agm_role)
-
-        preview = self.view.prompt.await_args.kwargs["embed"]
-        field = next(f for f in preview.fields if f.name.startswith("Losing a Prefix"))
-        assert field.name == "Losing a Prefix (1)"
-        assert player.mention in field.value
-        assert agm.mention not in field.value
-        assert "**3** of 3" in preview.description
-
-    async def test_dryrun_changes_nobody_and_skips_the_prompt(self, mixin, interaction, agm_role):
-        player = self._member(1, "ABC | alice")
-        self._api_members(mixin, interaction, [player])
-
-        await self._run(mixin, interaction, agm_role, dryrun=True)
-
-        player.edit.assert_not_awaited()
-        self.view_cls.assert_not_called()
-        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
-        assert preview.footer.text == "Dry run. Nothing was changed."
-        assert "Losing a Prefix (1)" in [f.name for f in preview.fields]
-
-    async def test_declining_changes_nobody(self, mixin, interaction, agm_role):
-        player = self._member(1, "ABC | alice")
-        stale = self._member(111)
-        agm_role.members = [stale]
-        self._api_members(mixin, interaction, [player])
-
-        with patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()) as sync:
-            await self._run(mixin, interaction, agm_role, confirmed=False)
-
-        sync.assert_not_awaited()
-        stale.edit.assert_not_awaited()
-
-    async def test_api_failure_while_planning_is_reported(self, mixin, interaction, agm_role):
-        """The command has deferred, so an unhandled error would leave it thinking forever."""
-        mixin.paged_members = MagicMock(side_effect=RscException("API down"))
-
-        with patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()) as sync:
-            await self._run(mixin, interaction, agm_role)
-
-        sync.assert_not_awaited()
-        self.view_cls.assert_not_called()
-        interaction.edit_original_response.assert_awaited_once()
-
-    async def test_strips_the_role_from_a_member_the_api_does_not_list(self, mixin, interaction, agm_role):
-        other_role = MagicMock(spec=discord.Role)
-        stale = self._member(111, held=[other_role, agm_role])
-        agm_role.members = [stale]
-
-        await self._run(mixin, interaction, agm_role)
-
-        stale.edit.assert_awaited_once_with(roles=[other_role], reason="API has no AGM record for this member")
+        assert role_names(stale) == set()
         assert "**Changed** 1" in summary_card(interaction)
 
-    async def test_leaves_a_real_agm_alone(self, mixin, interaction, agm_role):
-        real = self._member(111, held=[agm_role])
-        agm_role.members = [real]
-        mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={111: MagicMock()}))
+    async def test_a_member_with_only_a_prefix_loses_it(self, guild):
+        prefixed = _member(guild, 111, nick="OCE | someone")
 
-        await self._run(mixin, interaction, agm_role)
+        await _sync_nonplaying(guild, [prefixed])
 
-        real.edit.assert_not_awaited()
-        assert "**Changed** 0" in summary_card(interaction)
+        assert prefixed.display_name == "someone"
+        assert role_names(prefixed) == {const.FORMER_PLAYER_ROLE}
 
-    async def test_dryrun_reports_without_removing(self, mixin, interaction, agm_role):
-        """This is the first sync that can remove the role at scale, so the
-        rehearsal has to show exactly what a live run would do."""
-        stale = self._member(111, held=[agm_role])
-        agm_role.members = [stale]
+    @pytest.mark.parametrize("held", [[], [const.SPECTATOR_ROLE], [const.FORMER_PLAYER_ROLE]], ids=["no roles", "spectator", "former"])
+    async def test_a_member_with_no_league_role_and_no_prefix_is_left_alone(self, guild, held):
+        plain = _member(guild, 111, held=held)
 
-        await self._run(mixin, interaction, agm_role, dryrun=True)
+        interaction, _, confirm = await _sync_nonplaying(guild, [plain])
 
-        stale.edit.assert_not_awaited()
-        card, changes = interaction.channel.posted
-        assert "**Would change** 1" in view_text(card.views[-1])
-        assert f"{stale.mention}\nRemoves Assistant GM" in view_text(changes.views[-1])
+        assert discord_requests(plain) == 0
+        assert "**0** of 1" in _preview(interaction, confirm).description
 
-    async def test_long_sweep_is_truncated_in_the_preview(self, mixin, interaction, agm_role):
+    @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
+    async def test_a_member_whose_row_says_they_left_is_stripped(self, guild, status):
+        left = _member(guild, 111, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
+
+        await _sync_nonplaying(guild, [left], [_league_player(111, status)])
+
+        assert role_names(left) == {const.FORMER_PLAYER_ROLE}
+        assert left.display_name == "someone"
+
+    async def test_a_playing_member_is_left_alone(self, guild):
+        rostered = _member(guild, 111, held=[const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
+
+        await _sync_nonplaying(guild, [rostered], [_league_player(111, Status.ROSTERED)])
+
+        assert discord_requests(rostered) == 0
+
+    async def test_the_run_reads_no_member_list_from_the_api(self, guild):
+        member = _member(guild, 111, held=[const.LEAGUE_ROLE])
+
+        _, mixin, _ = await _sync_nonplaying(guild, [member])
+
+        mixin.paged_members.assert_not_called()
+        assert role_names(member) == set()
+
+    async def test_the_preview_counts_the_members_and_lists_who_would_lose_a_prefix(self, guild):
+        """Staff must see how many prefixes a run strips before confirming."""
+        player = _member(guild, 1, held=[const.LEAGUE_ROLE], nick="ABC | alice")
+        unprefixed = _member(guild, 2, held=[const.LEAGUE_ROLE], nick="bob")
+        agm = _member(guild, MEMBER_ID, held=[const.AGM_ROLE, OCEAN_ROLE], nick="OCE | nickm")
+        gm = _member(guild, 7, held=[const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
+        plain = _member(guild, 5, nick="dave")
+
+        interaction, _, confirm = await _sync_nonplaying(guild, [player, unprefixed, agm, gm, plain], franchises=[agm_franchise()])
+
+        preview = _preview(interaction, confirm)
+        assert "**4** of 5" in preview.description
+        (field,) = preview.fields
+        assert field.name == "Losing a Prefix (1)"
+        assert field.value == player.mention
+
+    async def test_a_long_prefix_list_is_cut_to_fit_the_preview(self, guild):
         """Discord caps a field value at 1024 characters."""
-        agm_role.members = [self._member(i) for i in range(1, 26)]
+        members = [_member(guild, i, nick=f"ABC | p{i}") for i in range(101, 126)]
 
-        await self._run(mixin, interaction, agm_role)
+        interaction, _, confirm = await _sync_nonplaying(guild, members, dryrun=True)
 
-        preview = self.view.prompt.await_args.kwargs["embed"]
-        field = next(f for f in preview.fields if f.name.startswith("Stale AGM Roles"))
-        assert field.name == "Stale AGM Roles (25)"
+        (field,) = _preview(interaction, confirm).fields
+        assert field.name == "Losing a Prefix (25)"
         assert "...and 5 more" in field.value
         assert len(field.value) <= 1024
 
-    async def test_missing_agm_role_skips_the_sweep(self, mixin, interaction, agm_role):
-        """A guild without the role configured must still finish the sync."""
-        with (
-            patch("rsc.admin.sync.ConfirmSyncView") as view_cls,
-            patch("rsc.admin.sync.utils.get_agm_role", AsyncMock(side_effect=ValueError("no role"))),
-        ):
-            view = MagicMock()
-            view.prompt = AsyncMock()
-            view.wait = AsyncMock()
-            view.result = True
-            view_cls.return_value = view
+    async def test_a_dry_run_lists_a_member_with_league_roles_and_no_api_record(self, guild):
+        member = _member(guild, 111, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | someone")
 
-            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, False)
+        interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
 
-        assert summary_card(interaction).startswith("## Non-Playing Sync\nFinished.")
+        assert discord_requests(member) == 0
+        confirm.assert_not_called()
+        assert _preview(interaction, confirm).footer.text == "Dry run. Nothing was changed."
+        card, changes = interaction.channel.posted
+        assert "**Would change** 1" in view_text(card.views[-1])
+        listed = f"{member.mention}\nAdds {const.FORMER_PLAYER_ROLE}\nRemoves {const.LEAGUE_ROLE}, {DESERT_ROLE}"
+        assert listed in view_text(changes.views[-1])
 
-    async def test_empty_franchise_list_aborts_before_touching_anyone(self, mixin, interaction, agm_role):
-        stale = self._member(111, held=[agm_role])
-        agm_role.members = [stale]
-        mixin.franchise_staff = AsyncMock(side_effect=RuntimeError("Refusing to build an AGM map"))
+    async def test_declining_changes_nobody(self, guild):
+        member = _member(guild, 111, held=[const.LEAGUE_ROLE], nick="OCE | someone")
 
-        embed = await self._run(mixin, interaction, agm_role)
+        await _sync_nonplaying(guild, [member], confirmed=False)
 
-        stale.edit.assert_not_awaited()
-        assert "Refusing to build an AGM map" in embed.description
+        assert discord_requests(member) == 0
 
-    async def test_does_not_double_remove_a_member_the_loop_handled(self, mixin, interaction, agm_role):
-        """`update_nonplaying_discord` already strips the role for members the
-        API returns. Discord's role cache lags a removal, so without this the
-        sweep would spend a second call on the same member."""
-        stale = self._member(111, held=[agm_role])
-        agm_role.members = [stale]
+    async def test_an_api_failure_is_reported_and_changes_nobody(self, guild):
+        member = _member(guild, 111, held=[const.LEAGUE_ROLE])
 
-        api_member = MagicMock()
-        api_member.discord_id = 111
+        async def failing():
+            raise api_error(500, "Down")
+            yield
 
-        mixin.paged_members = MagicMock(return_value=_rows(api_member))
-        interaction.guild.get_member = MagicMock(return_value=stale)
+        interaction, _, confirm = await _sync_nonplaying(guild, [member], effective_players=failing())
 
-        with patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()) as sync:
-            await self._run(mixin, interaction, agm_role)
+        assert discord_requests(member) == 0
+        confirm.assert_not_called()
+        assert "Down" in interaction.edit_original_response.await_args.kwargs["embed"].description
 
-        sync.assert_awaited_once()
-        assert sync.await_args is not None
-        assert sync.await_args.kwargs["agm_franchise"] is None
-        stale.edit.assert_not_awaited()
+    async def test_an_empty_franchise_list_stops_before_anyone_is_changed(self, guild):
+        member = _member(guild, 111, held=[const.AGM_ROLE])
+
+        interaction, _, _ = await _sync_nonplaying(guild, [member], franchises=[])
+
+        assert discord_requests(member) == 0
+        assert "Refusing to build an AGM map" in interaction.edit_original_response.await_args.kwargs["embed"].description
 
     @pytest.mark.parametrize("rows", [[], [_league_player(222, Status.DROPPED)]], ids=["no rows", "only a row that left"])
-    async def test_a_read_with_no_playing_members_stops_before_anyone_is_changed(self, mixin, interaction, agm_role, rows):
-        league_member, stale = self._member(111, held=[agm_role]), self._member(333, held=[agm_role])
-        agm_role.members = [league_member, stale]
+    async def test_a_read_with_no_playing_members_stops_before_anyone_is_changed(self, guild, rows):
+        member = _member(guild, 111, held=[const.AGM_ROLE])
 
-        api_member = MagicMock()
-        api_member.discord_id = 111
+        interaction, _, confirm = await _sync_nonplaying(guild, [member], effective_players=_rows(*rows))
 
-        mixin.paged_members = MagicMock(return_value=_rows(api_member))
-        mixin.effective_players = MagicMock(return_value=_rows(*rows))
-        interaction.guild.get_member = MagicMock(return_value=league_member)
-
-        embed = await self._run(mixin, interaction, agm_role)
-
-        for member in (league_member, stale):
-            member.edit.assert_not_awaited()
+        assert discord_requests(member) == 0
+        confirm.assert_not_called()
+        embed = interaction.edit_original_response.await_args.kwargs["embed"]
         assert embed.title == "Error"
         assert "No league players were read" in embed.description
         assert "Nobody was changed" in embed.description
+
+
+class _SyncOverTheLeague(AdminSyncMixIn, FranchiseMixIn, LeagueMixIn):
+    """Runs the real season rule too, so a test fakes only the seasons, rows and intents the API returns."""
+
+
+_SyncOverTheLeague.__abstractmethods__ = frozenset()
+
+S27 = Season.model_construct(id=11, number=27, end_date=datetime(2026, 11, 22, tzinfo=UTC))
+S28 = Season.model_construct(id=12, number=28, end_date=datetime(2027, 4, 4, tzinfo=UTC))
+
+
+class TestNonPlayingCandidatesAcrossSeasons:
+    """A member whose only row is in the season that ended keeps it while sign-ups are open, unless they declared "not returning"."""
+
+    @staticmethod
+    async def _run(*, signups_open, not_returning=False):
+        guild = sync_guild()
+        pending = _member(guild, MEMBER_ID, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
+        guild.members = [pending]
+        guild.get_member = MagicMock(side_effect={MEMBER_ID: pending}.get)
+        rows = [league_player(Status.ROSTERED, season=27), league_player(Status.FREE_AGENT, season=28, discord_id=999)]
+        number_of = {S27.id: S27.number, S28.id: S28.number}
+        declared = MemberIntent(player=MemberIntentData(rsc_name="nickm", discord_id=MEMBER_ID))
+        closed = api_error(404, "Signups are closed.", code=ErrorCodeEnum.NO_SIGNUP_SEASON)
+
+        mixin = object.__new__(_SyncOverTheLeague)
+        mixin.tiers = AsyncMock(return_value=TIERS)
+        mixin._get_welcome_roles = AsyncMock(return_value=[])
+        mixin.franchises = AsyncMock(return_value=[_ocean()])
+        mixin.current_season = AsyncMock(return_value=S28)
+        mixin.next_signup_season = AsyncMock(return_value=S28) if signups_open else AsyncMock(side_effect=closed)
+        mixin.seasons = AsyncMock(side_effect=lambda _guild, number=None: [s for s in (S27, S28) if s.number == number])
+        intents = [IntentToPlay(season=28, missing=False, returning=False, player=declared)] if not_returning else []
+        mixin.player_intents = AsyncMock(return_value=intents)
+        mixin.paged_players = MagicMock(side_effect=lambda _guild, season=None: _rows(*(r for r in rows if r.season == number_of[season])))
+
+        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
+            confirm.return_value.prompt = AsyncMock()
+            confirm.return_value.wait = AsyncMock()
+            confirm.return_value.result = True
+            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, sync_interaction(guild), False)
+        return pending
+
+    async def test_a_member_who_has_not_declared_keeps_their_roles_while_sign_ups_are_open(self):
+        pending = await self._run(signups_open=True)
+
+        assert discord_requests(pending) == 0
+        assert role_names(pending) == {const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"}
+
+    async def test_a_member_who_declared_not_returning_is_stripped(self):
+        leaving = await self._run(signups_open=True, not_returning=True)
+
+        assert role_names(leaving) == {const.FORMER_PLAYER_ROLE}
+        assert leaving.display_name == "nickm"
+
+    async def test_a_member_who_has_not_declared_is_stripped_once_sign_ups_close(self):
+        pending = await self._run(signups_open=False)
+
+        assert role_names(pending) == {const.FORMER_PLAYER_ROLE}
+        assert pending.display_name == "nickm"
+
+
+class TestNonPlayingSyncGeneralManager:
+    @pytest.fixture
+    def guild(self):
+        return sync_guild()
+
+    @staticmethod
+    async def _run(guild, members, franchise, rows=(), *, dryrun=False):
+        interaction, mixin, _ = await _sync_nonplaying(guild, members, rows, franchises=[franchise], dryrun=dryrun)
+        return interaction, mixin
+
+    @pytest.mark.parametrize(
+        "rows",
+        [[], *([_league_player(MEMBER_ID, status)] for status in (Status.DROPPED, Status.FORMER, Status.BANNED))],
+        ids=["no row", "dropped", "former", "banned"],
+    )
+    async def test_a_general_manager_who_is_not_playing_keeps_the_franchise_role_and_prefix(self, guild, rows):
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
+
+        await self._run(guild, [gm], _ocean(gm.id), rows)
+
+        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
+        assert gm.display_name == "OCE | someone"
+
+    async def test_a_general_manager_who_lost_the_franchise_role_and_prefix_gets_them_back(self, guild):
+        gm = sync_member(guild, held=[const.GM_ROLE, const.FORMER_PLAYER_ROLE], nick="someone")
+
+        await self._run(guild, [gm], _ocean(gm.id))
+
+        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
+        assert gm.display_name == "OCE | someone"
+
+    async def test_a_franchise_without_its_role_is_reported_and_the_run_goes_on(self, guild):
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
+        other = _member(guild, MEMBER_ID + 1, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
+        tundra = FranchiseList(name="The Tundra", prefix="TUN", gm=FranchiseGM(rsc_name="someone", discord_id=gm.id))
+
+        interaction, _ = await self._run(guild, [gm, other], tundra)
+
+        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
+        assert gm.display_name == "OCE | someone"
+        assert role_names(other) == {const.FORMER_PLAYER_ROLE}
+        assert other.display_name == "other"
+        card = summary_card(interaction)
+        assert "### Failures (1)" in card
+        assert f"{gm.mention} [RSC 3v3] Expected franchise role does not exist: The Tundra (someone)" in card
+
+    async def test_a_dry_run_counts_a_general_manager_and_writes_nothing(self, guild):
+        gm = sync_member(guild, held=[const.GM_ROLE, const.FORMER_PLAYER_ROLE], nick="someone")
+
+        interaction, _ = await self._run(guild, [gm], _ocean(gm.id), dryrun=True)
+
+        assert discord_requests(gm) == 0
+        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
+        assert preview.footer.text == "Dry run. Nothing was changed."
+        assert "**1** of 1" in preview.description
+
+    async def test_the_preview_does_not_list_a_general_manager_as_losing_a_prefix(self, guild):
+        """A non-playing GM is synced as a GM, which sets the franchise prefix."""
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
+
+        interaction, _ = await self._run(guild, [gm], _ocean(gm.id), dryrun=True)
+
+        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
+        assert not [f for f in preview.fields if f.name.startswith("Losing a Prefix")]
+
+    async def test_a_general_manager_who_is_playing_is_not_touched(self, guild):
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
+
+        await self._run(guild, [gm], _ocean(gm.id), [_league_player(MEMBER_ID, Status.ROSTERED)])
+
+        assert discord_requests(gm) == 0
+
+    async def test_an_assistant_gm_who_is_not_playing_keeps_the_franchise_role_and_prefix(self, guild):
+        agm = sync_member(guild, held=[const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
+
+        await self._run(guild, [agm], agm_franchise())
+
+        assert role_names(agm) == {const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE}
+        assert agm.display_name == "OCE | nickm"
+
+    async def test_a_member_who_is_not_playing_and_holds_no_franchise_post_is_stripped(self, guild):
+        member = sync_member(guild, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
+
+        await self._run(guild, [member], _ocean(gm_id=7))
+
+        assert role_names(member) == {const.FORMER_PLAYER_ROLE}
+        assert member.display_name == "nickm"
+
+    async def test_the_run_reads_the_franchise_list_once(self, guild):
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
+        other = _member(guild, MEMBER_ID + 1, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
+
+        _, mixin = await self._run(guild, [gm, other], _ocean(gm.id))
+
+        assert mixin.franchises.await_count == 1
 
 
 class TestConfirmSyncViewPrompt:
@@ -524,185 +626,6 @@ class TestPlayerSyncNicknameTooLong:
         card = summary_card(interaction)
         assert card.startswith("## League Player Sync\nFinished. Checked 2 of 2 members.")
         assert f"{members[111].mention} Nickname too long, 42 characters where Discord allows 32." in card
-
-
-class TestNonPlayingSyncAcrossSeasons:
-    @pytest.fixture
-    def interaction(self, mock_guild):
-        return sync_interaction(mock_guild)
-
-    async def _run(self, interaction, effective_players):
-        member = MagicMock(spec=discord.Member)
-        member.id = 111
-        member.display_name = "someone"
-        interaction.guild.get_member = MagicMock(return_value=member)
-
-        api_member = MagicMock()
-        api_member.discord_id = 111
-
-        mixin = _create_mixin()
-        mixin.tiers = AsyncMock(return_value=[])
-        mixin._get_welcome_roles = AsyncMock(return_value=[])
-        mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={}))
-        mixin.paged_members = MagicMock(return_value=_rows(api_member))
-        mixin.effective_players = MagicMock(return_value=effective_players)
-
-        with (
-            patch("rsc.admin.sync.ConfirmSyncView") as view_cls,
-            patch("rsc.admin.sync.utils.get_agm_role", AsyncMock(side_effect=ValueError("no role"))),
-            patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()) as strip,
-        ):
-            view = MagicMock()
-            view.prompt = AsyncMock()
-            view.wait = AsyncMock()
-            view.result = True
-            view_cls.return_value = view
-
-            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, False)
-        return strip
-
-    async def test_leaves_a_member_whose_only_row_is_in_the_older_season(self, interaction):
-        strip = await self._run(interaction, _rows(_league_player(111, Status.ROSTERED)))
-
-        strip.assert_not_awaited()
-
-    async def test_strips_a_member_with_no_row(self, interaction):
-        strip = await self._run(interaction, _rows(_another_playing_member()))
-
-        strip.assert_awaited_once()
-
-    @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
-    async def test_strips_a_member_whose_row_says_they_left(self, interaction, status):
-        strip = await self._run(interaction, _rows(_league_player(111, status), _another_playing_member()))
-
-        strip.assert_awaited_once()
-
-    async def test_reports_an_api_failure_without_touching_anyone(self, interaction):
-        async def failing():
-            raise api_error(500, "Down")
-            yield
-
-        strip = await self._run(interaction, failing())
-
-        strip.assert_not_awaited()
-        assert "Down" in interaction.edit_original_response.await_args.kwargs["embed"].description
-
-
-class TestNonPlayingSyncGeneralManager:
-    @pytest.fixture
-    def guild(self):
-        guild = sync_guild()
-        next(r for r in guild.roles if r.name == const.AGM_ROLE).members = []
-        return guild
-
-    @staticmethod
-    def _ocean(gm_id):
-        return FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=gm_id))
-
-    async def _run(self, guild, members, franchise, rows=(), *, dryrun=False):
-        guild.get_member = MagicMock(side_effect={m.id: m for m in members}.get)
-        mixin = object.__new__(_SyncOverTheFranchiseList)
-        mixin.tiers = AsyncMock(return_value=TIERS)
-        mixin._get_welcome_roles = AsyncMock(return_value=[])
-        mixin.franchises = AsyncMock(return_value=[franchise])
-        mixin.paged_members = MagicMock(return_value=_rows(*(MagicMock(discord_id=m.id) for m in members)))
-        mixin.effective_players = MagicMock(return_value=_rows(*rows, _another_playing_member()))
-        interaction = sync_interaction(guild)
-
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = AsyncMock()
-            confirm.return_value.result = True
-            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, dryrun)
-        return interaction, mixin
-
-    @pytest.mark.parametrize(
-        "rows",
-        [[], *([_league_player(MEMBER_ID, status)] for status in (Status.DROPPED, Status.FORMER, Status.BANNED))],
-        ids=["no row", "dropped", "former", "banned"],
-    )
-    async def test_a_general_manager_who_is_not_playing_keeps_the_franchise_role_and_prefix(self, guild, rows):
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
-
-        await self._run(guild, [gm], self._ocean(gm.id), rows)
-
-        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
-        assert gm.display_name == "OCE | someone"
-
-    async def test_a_general_manager_who_lost_the_franchise_role_and_prefix_gets_them_back(self, guild):
-        gm = sync_member(guild, held=[const.GM_ROLE, const.FORMER_PLAYER_ROLE], nick="someone")
-
-        await self._run(guild, [gm], self._ocean(gm.id))
-
-        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
-        assert gm.display_name == "OCE | someone"
-
-    async def test_a_franchise_without_its_role_is_reported_and_the_run_goes_on(self, guild):
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
-        other = sync_member(guild, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
-        other.id = MEMBER_ID + 1
-        tundra = FranchiseList(name="The Tundra", prefix="TUN", gm=FranchiseGM(rsc_name="someone", discord_id=gm.id))
-
-        interaction, _ = await self._run(guild, [gm, other], tundra)
-
-        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
-        assert gm.display_name == "OCE | someone"
-        assert role_names(other) == {const.FORMER_PLAYER_ROLE}
-        assert other.display_name == "other"
-        card = summary_card(interaction)
-        assert "### Failures (1)" in card
-        assert f"{gm.mention} [RSC 3v3] Expected franchise role does not exist: The Tundra (someone)" in card
-
-    async def test_a_dry_run_counts_a_general_manager_and_writes_nothing(self, guild):
-        gm = sync_member(guild, held=[const.GM_ROLE, const.FORMER_PLAYER_ROLE], nick="someone")
-
-        interaction, _ = await self._run(guild, [gm], self._ocean(gm.id), dryrun=True)
-
-        assert discord_requests(gm) == 0
-        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
-        assert preview.footer.text == "Dry run. Nothing was changed."
-        assert "**1** of 1" in preview.description
-
-    async def test_the_preview_does_not_list_a_general_manager_as_losing_a_prefix(self, guild):
-        """A non-playing GM is synced as a GM, which sets the franchise prefix."""
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
-
-        interaction, _ = await self._run(guild, [gm], self._ocean(gm.id), dryrun=True)
-
-        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
-        assert not [f for f in preview.fields if f.name.startswith("Losing a Prefix")]
-
-    async def test_a_general_manager_who_is_playing_is_not_touched(self, guild):
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
-
-        await self._run(guild, [gm], self._ocean(gm.id), [_league_player(MEMBER_ID, Status.ROSTERED)])
-
-        assert discord_requests(gm) == 0
-
-    async def test_an_assistant_gm_who_is_not_playing_keeps_the_franchise_role_and_prefix(self, guild):
-        agm = sync_member(guild, held=[const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
-
-        await self._run(guild, [agm], agm_franchise())
-
-        assert role_names(agm) == {const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE}
-        assert agm.display_name == "OCE | nickm"
-
-    async def test_a_member_who_is_not_playing_and_holds_no_franchise_post_is_stripped(self, guild):
-        member = sync_member(guild, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
-
-        await self._run(guild, [member], self._ocean(gm_id=7))
-
-        assert role_names(member) == {const.FORMER_PLAYER_ROLE}
-        assert member.display_name == "nickm"
-
-    async def test_the_run_reads_the_franchise_list_once(self, guild):
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
-        other = sync_member(guild, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
-        other.id = MEMBER_ID + 1
-
-        _, mixin = await self._run(guild, [gm, other], self._ocean(gm.id))
-
-        assert mixin.franchises.await_count == 1
 
 
 class TestMemberSyncAcrossSeasons:
@@ -820,11 +743,11 @@ class TestSyncSummaryLine:
             effective_player=AsyncMock(return_value=row),
             effective_players=MagicMock(return_value=_rows(_another_playing_member() if kind == "nonplaying" else row)),
             paged_players=players_with,
-            paged_members=MagicMock(return_value=_rows(MagicMock(discord_id=member.id))),
         )
 
     async def _sync(self, kind, member, mixin=None, *, dryrun=False, staff_wait=None):
         guild = member.guild
+        guild.members = [member]
         guild.get_member = MagicMock(side_effect={member.id: member}.get)
         mixin = mixin or self._mixin(kind, member)
         interaction = sync_interaction(guild)
@@ -841,8 +764,8 @@ class TestSyncSummaryLine:
                 await command_callback(self.COMMANDS[kind])(mixin, interaction, dryrun)
 
     @staticmethod
-    def _summaries(caplog):
-        return [r.getMessage() for r in caplog.records if "Sync summary." in r.getMessage()]
+    def _summaries(caplog, kind):
+        return [r.getMessage() for r in caplog.records if f"Sync summary. kind={kind} " in r.getMessage()]
 
     @staticmethod
     def _requests(line):
@@ -855,7 +778,7 @@ class TestSyncSummaryLine:
         with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
             await self._sync(kind, member)
 
-        (line,) = self._summaries(caplog)
+        (line,) = self._summaries(caplog, kind)
         assert f"Sync summary. kind={kind} visited=1 changed=1 " in line
         assert "failed=0" in line
         assert discord_requests(member) > 0
@@ -865,7 +788,7 @@ class TestSyncSummaryLine:
         with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
             await self._sync("players", member, dryrun=True)
 
-        (line,) = self._summaries(caplog)
+        (line,) = self._summaries(caplog, "players")
         assert "kind=players visited=1 changed=0 requests={} failed=0" in line
 
     async def test_a_refused_member_is_counted_as_failed(self, member, caplog):
@@ -874,7 +797,7 @@ class TestSyncSummaryLine:
         with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
             await self._sync("nightly", member)
 
-        (line,) = self._summaries(caplog)
+        (line,) = self._summaries(caplog, "nightly")
         assert "kind=nightly visited=1 changed=1" in line
         assert "failed=1" in line
 
@@ -889,22 +812,8 @@ class TestSyncSummaryLine:
         with caplog.at_level("INFO", logger="red.rsc.transactions.writer"), pytest.raises(ConnectionResetError):
             await self._sync("players", member, mixin)
 
-        (line,) = self._summaries(caplog)
+        (line,) = self._summaries(caplog, "players")
         assert "kind=players visited=0 changed=0" in line
-
-    async def test_the_stale_agm_sweep_is_counted(self, guild, member, caplog):
-        stale = sync_member(guild, held=[const.AGM_ROLE])
-        stale.id = member.id + 1
-        next(r for r in guild.roles if r.name == const.AGM_ROLE).members = [stale]
-        mixin = self._mixin("nonplaying", member)
-        mixin.paged_members = MagicMock(return_value=_rows())
-
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
-            await self._sync("nonplaying", member, mixin)
-
-        (line,) = self._summaries(caplog)
-        assert "kind=nonplaying visited=1 changed=1 requests={'edit': 1} failed=0" in line
-        assert role_names(stale) == set()
 
     async def test_api_reads_are_timed_and_the_wait_for_staff_is_not(self, member, caplog, monkeypatch):
         now = 0.0
@@ -930,7 +839,7 @@ class TestSyncSummaryLine:
         with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
             await self._sync("players", member, mixin, staff_wait=takes(60.0))
 
-        (line,) = self._summaries(caplog)
+        (line,) = self._summaries(caplog, "players")
         assert line.endswith("api_s=3.500 discord_s=0.000 elapsed_s=3.500")
 
     @pytest.mark.parametrize(

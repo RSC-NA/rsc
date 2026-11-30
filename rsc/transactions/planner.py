@@ -214,6 +214,15 @@ def plan_member(
     return Plan(frozenset(roles), _nickname(rule, member, row, seat))
 
 
+def holds_league_state(member: MemberState, tiers: Collection[str] = ()) -> bool:
+    """Whether the non-playing rule would take a role or the nickname prefix off this member.
+
+    The roles the rule leaves or gives, such as Former Player, Spectator and the welcome roles, do not count.
+    """
+    plan = plan_member(NoRow.NON_PLAYING, member, tiers=tiers)
+    return bool(member.roles - plan.final_roles) or _has_tag(member.nick)
+
+
 def _seat(rule: Rule, row: Row | None, agm: Seat | SeatWithoutRole | None, gm: Seat | None) -> Seat | SeatWithoutRole | None:
     match rule.seat:
         case SeatSource.ROSTER:
@@ -252,6 +261,10 @@ def _nickname(rule: Rule, member: MemberState, row: Row | None, seat: Seat | Sea
     return StripPrefix()
 
 
+def _has_tag(nick: str) -> bool:
+    tag, separator, _name = nick.partition(" | ")
+    return bool(separator and tag.strip())
+
+
 def _tag_is_from_playing(member: MemberState, seat: Seat | SeatWithoutRole | None) -> bool:
-    tag, separator, _name = member.nick.partition(" | ")
-    return seat is None and bool(separator and tag.strip())
+    return seat is None and _has_tag(member.nick)
