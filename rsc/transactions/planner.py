@@ -61,7 +61,6 @@ ROSTERED = Rule(
 INACTIVE_RESERVE = replace(ROSTERED, gives=frozenset({const.LEAGUE_ROLE, const.IR_ROLE}))
 UNSIGNED_GM = Rule(
     gives=frozenset({const.LEAGUE_ROLE}),
-    untouched=frozenset({const.AGM_ROLE}),
     seat=SeatSource.GM,
     tier=TierRoles.TIER,
     takes_every_fa_role=True,
@@ -182,6 +181,9 @@ def plan_member(
     rule = RULES[standing]
     if not rule.in_league:
         row = None
+    if rule.seat is SeatSource.GM:
+        # A franchise's GM is never an AGM, whatever the staff list says.
+        agm = None
     seat = _seat(rule, row, agm, gm)
 
     roles = (set(member.roles) - (STATUS_ROLES - rule.untouched)) | rule.gives

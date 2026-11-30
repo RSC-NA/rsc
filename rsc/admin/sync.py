@@ -136,19 +136,17 @@ async def sync_league_row(
     staff: "FranchiseStaff",
     devleague: bool = False,
 ) -> None:
-    franchise = None
-    if row.status == Status.UNSIGNED_GM:
-        franchise = staff.gms.get(member.id)
-        if franchise is None:
-            raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
+    gm_franchise = staff.gms.get(member.id)
+    if row.status == Status.UNSIGNED_GM and gm_franchise is None:
+        raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
     await update_league_player_discord(
         guild=guild,
         player=member,
         league_player=row,
-        franchise=franchise,
+        franchise=gm_franchise,
         tiers=tiers,
         devleague=devleague,
-        agm_franchise=staff.agms.get(member.id),
+        agm_franchise=None if gm_franchise else staff.agms.get(member.id),
     )
 
 
