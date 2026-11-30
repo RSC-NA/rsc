@@ -14,6 +14,7 @@ from rsc.const import MODAL_TIMEOUT
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
+    EmbedLimits,
     ErrorEmbed,
     ExceptionErrorEmbed,
     GreenEmbed,
@@ -103,7 +104,11 @@ class AdminMixIn(RSCMixIn):
         )
         intent_embed.add_field(name="Intent Missing Channel", value=intent_channel_fmt, inline=False)
         intent_embed.add_field(name="Intent Missing Role", value=intent_role_fmt, inline=False)
-        intent_embed.add_field(name="Intent Missing Message", value=intent_missing_msg, inline=False)
+        intent_embed.add_field(
+            name="Intent Missing Message",
+            value=(intent_missing_msg or "None")[: EmbedLimits.Field.Value],
+            inline=False,
+        )
 
         # AGM & Dates
 

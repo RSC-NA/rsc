@@ -38,6 +38,10 @@ API_RETRY_EXCEPTIONS = frozenset({ServerDisconnectedError, ClientOSError})
 TEAM_NAME_MAX_LENGTH = 16
 FRANCHISE_PREFIX_MAX_LENGTH = 3
 
+MESSAGE_CONTENT_MAX_LENGTH = 2000
+# `/admin intents ping` posts "<@&role_id> message" as one message. Snowflakes run to 20 digits.
+INTENT_MISSING_MSG_MAX_LENGTH = MESSAGE_CONTENT_MAX_LENGTH - len("<@&00000000000000000000> ")
+
 # Role Names
 AGM_ROLE = "Assistant GM"
 ADMIN_ROLE = "Admin"

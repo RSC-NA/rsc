@@ -102,6 +102,7 @@ class IntentMissingModal(discord.ui.Modal, title="Missing Intent to Play Message
         style=discord.TextStyle.paragraph,
         placeholder="Enter the message to ping missing intent players here...",
         required=True,
+        max_length=const.INTENT_MISSING_MSG_MAX_LENGTH,
     )
 
     async def on_submit(self, interaction: discord.Interaction):

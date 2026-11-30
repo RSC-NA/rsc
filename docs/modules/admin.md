@@ -80,9 +80,9 @@ Several commands reply **publicly** in the channel rather than ephemerally: `mem
 | `/admin intents setbyid member returning [override]` | Manage Server | Same, using a Discord ID (integer option). |
 | `/admin intents missingrole role` | Manage Server | Sets the role used to tag players with a missing intent. |
 | `/admin intents missingchannel channel` | Manage Server | Sets the channel that `ping` posts in. This channel is also linked in the intent DM. |
-| `/admin intents missingmsg` | Manage Server | Modal. Sets the text that `ping` posts after the role mention. |
+| `/admin intents missingmsg` | Manage Server | Modal. Sets the text that `ping` posts after the role mention, up to 1975 characters so the ping fits in one message. |
 | `/admin intents populate` | Manage Server | Adds the missing role to players with no intent for the signup season (or the current season if signups are closed) and removes it from players who have since declared. |
-| `/admin intents ping` | Manage Server | Posts `@missing-role <message>` in the missing channel. |
+| `/admin intents ping` | Manage Server | Posts `@missing-role <message>` in the missing channel. Refuses with an error, and posts nothing, if the saved message is too long for one post. |
 | `/admin intents dmtest [message]` | Manage Server | Sends you the intent DM, buttons included. |
 | `/admin intents dm [member] [message]` | Manage Server | With `member`, DMs that one player straight away. Without it, shows a recipient list and confirmation, then queues a DM with Returning / Not Returning buttons to every player still missing an intent. Warns if DMs were already sent this season. Refuses when signups are closed. |
 
