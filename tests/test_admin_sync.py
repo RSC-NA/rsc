@@ -671,6 +671,44 @@ class TestMemberSyncAcrossSeasons:
         sync.assert_not_awaited()
         strip.assert_awaited_once()
 
+    @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
+    async def test_a_general_manager_whose_row_says_they_left_keeps_the_franchise_role_and_prefix(self, status):
+        guild = sync_guild()
+        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
+        mixin = object.__new__(_SyncOverTheFranchiseList)
+        mixin.tiers = AsyncMock(return_value=TIERS)
+        mixin._get_welcome_roles = AsyncMock(return_value=[])
+        mixin.franchises = AsyncMock(return_value=[_ocean(gm.id)])
+        mixin.effective_player = AsyncMock(return_value=league_player(status))
+
+        await command_callback(AdminSyncMixIn._sync_member_cmd)(mixin, sync_interaction(guild), gm)
+
+        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
+        assert gm.display_name == "OCE | someone"
+
+
+class TestPlayerSyncLeavesRowsThatLeft:
+    @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
+    async def test_a_member_whose_row_says_they_left_is_left_to_the_non_playing_sync(self, status):
+        guild = sync_guild()
+        left = sync_member(guild, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
+        guild.get_member = MagicMock(return_value=left)
+        mixin = _create_mixin(
+            tiers=AsyncMock(return_value=TIERS),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
+            effective_players=MagicMock(return_value=_rows(league_player(status))),
+        )
+        interaction = sync_interaction(guild)
+
+        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
+            confirm.return_value.prompt = AsyncMock()
+            confirm.return_value.wait = AsyncMock()
+            confirm.return_value.result = True
+            await command_callback(AdminSyncMixIn._sync_players_cmd)(mixin, interaction, False)
+
+        assert discord_requests(left) == 0
+        assert "Checked 0 of 0 members" in summary_card(interaction)
+
 
 class TestNightlySyncIsolatesMembers:
     async def test_a_refused_role_write_does_not_end_the_run(self, mock_guild, caplog):

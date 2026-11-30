@@ -235,7 +235,8 @@ class AdminSyncMixIn(AdminMixIn):
     def _league_player_job(
         self, guild: discord.Guild, kind: SyncKind, read: LeagueRead, *, dry_run: bool = False, devleague: bool = False
     ) -> SyncJob["LeaguePlayer"]:
-        targets, missing = members_in_guild(guild, read.rows)
+        """Sync every playing row. Dropped, Former and Banned rows are the non-playing sync's."""
+        targets, missing = members_in_guild(guild, [row for row in read.rows if is_playing(row)])
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
             dev = devleague and await self.should_get_devleague_role(member)
@@ -964,7 +965,7 @@ class AdminSyncMixIn(AdminMixIn):
         staff = await api_read(self.franchise_staff(guild))
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer | None") -> None:
-            if row is None:
+            if row is None or not is_playing(row):
                 await sync_without_row(guild, member, tiers=tiers, staff=staff, default_roles=default_roles)
             else:
                 await sync_league_row(guild, member, row, tiers=tiers, staff=staff)
