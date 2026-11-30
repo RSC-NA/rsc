@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 import discord
 from discord.ext import tasks
 from redbot.core import app_commands
-from rscapi.models.franchise_list import FranchiseList
 
 from rsc import const
 from rsc.admin import AdminMixIn
@@ -37,6 +36,7 @@ from rsc.utils import images, utils
 from rsc.views import CancelView
 
 if TYPE_CHECKING:
+    from rsc.franchises.franchises import FranchiseStaff
     from rscapi.models.league_player import LeaguePlayer
     from rscapi.models.member import Member as RSCMember
     from rscapi.models.tier import Tier
@@ -776,14 +776,14 @@ class AdminSyncMixIn(AdminMixIn):
         # window to answer the command.
         await interaction.response.defer(ephemeral=True)
 
-        # The AGM map is fetched once for the whole run. Non-playing AGMs are the
-        # population this command exists to get right, and they have no league
-        # player to read a franchise off.
+        # GMs and AGMs are fetched once for the whole run. Non-playing staff are
+        # the population this command exists to get right, and they have no
+        # league player to read a franchise off.
         try:
             log.debug("Fetching tiers", guild=guild)
             tiers: list[Tier] = await api_read(self.tiers(guild))
-            log.debug("Fetching AGMs", guild=guild)
-            agm_map = await api_read(self.agm_franchise_map(guild))
+            log.debug("Fetching GMs and AGMs", guild=guild)
+            staff = await api_read(self.franchise_staff(guild))
             log.debug("Fetching league players", guild=guild)
             playing = {did async for row in api_pages(self.effective_players(guild)) if is_playing(row) and (did := row.player.discord_id)}
             # With no playing members, the plan would strip everyone it visits.
@@ -791,7 +791,7 @@ class AdminSyncMixIn(AdminMixIn):
                 return await interaction.edit_original_response(
                     embed=ErrorEmbed(description="No league players were read from the API. Nobody was changed.")
                 )
-            plan = await self._plan_nonplaying_sync(guild, agm_map, playing)
+            plan = await self._plan_nonplaying_sync(guild, staff, playing)
         except RscException as exc:
             return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
         except RuntimeError as exc:
@@ -814,9 +814,13 @@ class AdminSyncMixIn(AdminMixIn):
         for m, agm_franchise in plan.targets:
             log.debug("Syncing non-playing member: %s (%d)", m.display_name, m.id, guild=guild)
             try:
-                await update_nonplaying_discord(
-                    guild=guild, member=m, tiers=tiers, default_roles=default_roles, agm_franchise=agm_franchise
-                )
+                gm_franchise = staff.gms.get(m.id)
+                if gm_franchise:
+                    await update_nonplaying_gm_discord(guild=guild, player=m, franchise=gm_franchise, tiers=tiers)
+                else:
+                    await update_nonplaying_discord(
+                        guild=guild, member=m, tiers=tiers, default_roles=default_roles, agm_franchise=agm_franchise
+                    )
             except (ValueError, AttributeError) as exc:
                 await interaction.followup.send(content=str(exc), ephemeral=True)
             synced += 1
@@ -842,7 +846,7 @@ class AdminSyncMixIn(AdminMixIn):
         embed.set_footer(text=f"Synced {synced}/{plan.total} RSC member(s).")
         await interaction.edit_original_response(embed=embed)
 
-    async def _plan_nonplaying_sync(self, guild: discord.Guild, agm_map: dict[int, FranchiseList], playing: set[int]) -> NonPlayingSyncPlan:
+    async def _plan_nonplaying_sync(self, guild: discord.Guild, staff: "FranchiseStaff", playing: set[int]) -> NonPlayingSyncPlan:
         """Work out who `/admin sync nonplaying` would change. Reads only."""
         plan = NonPlayingSyncPlan()
         api_member: RSCMember
@@ -860,10 +864,11 @@ class AdminSyncMixIn(AdminMixIn):
                 continue
 
             member_visited()
-            agm_franchise = agm_map.get(m.id)
+            agm_franchise = staff.agms.get(m.id)
             plan.targets.append((m, agm_franchise))
-            # `update_nonplaying_discord` strips any prefix from a non-AGM.
-            if agm_franchise is None and await utils.get_prefix(m):
+            # `update_nonplaying_discord` strips any prefix from a non-AGM. A GM
+            # is synced as a GM instead, which sets their franchise prefix.
+            if agm_franchise is None and m.id not in staff.gms and await utils.get_prefix(m):
                 plan.losing_prefix.append(m)
 
         # Reverse sweep.
@@ -883,7 +888,7 @@ class AdminSyncMixIn(AdminMixIn):
             log.warning(f"Skipping stale AGM sweep: {exc}", guild=guild)
         else:
             planned = {m.id for m, _ in plan.targets}
-            plan.stale_agms = [m for m in plan.agm_role.members if m.id not in agm_map and m.id not in planned]
+            plan.stale_agms = [m for m in plan.agm_role.members if m.id not in staff.agms and m.id not in planned]
             for _ in plan.stale_agms:
                 member_visited()
 
