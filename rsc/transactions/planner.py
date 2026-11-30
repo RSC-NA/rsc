@@ -177,7 +177,6 @@ def plan_member(
     if not rule.in_league:
         row = None
     if rule.seat is SeatSource.GM:
-        # A franchise's GM is never an AGM, whatever the staff list says.
         agm = None
     seat = _seat(rule, row, agm, gm)
 
@@ -188,7 +187,7 @@ def plan_member(
         roles.discard(const.GM_ROLE)
     if row and row.captain and rule.seat is SeatSource.ROSTER:
         roles.add(const.CAPTAIN_ROLE)
-    if row and row.subbed_out:
+    if row and row.subbed_out and rule.seat is not SeatSource.GM:
         roles.add(const.SUBBED_OUT_ROLE)
     if devleague and rule.dev_league:
         roles.add(const.DEV_LEAGUE_ROLE)

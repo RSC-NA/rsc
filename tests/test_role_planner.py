@@ -302,10 +302,11 @@ class TestGeneralManagerRole:
 
 
 WITH_A_ROW = [s for s in STANDINGS if isinstance(s, Status) and s not in OUT_OF_LEAGUE]
+SUBBED_OUT_ROWS = [s for s in WITH_A_ROW if s not in GM_STANDINGS]
 
 
 class TestSubbedOut:
-    @pytest.mark.parametrize("standing", WITH_A_ROW)
+    @pytest.mark.parametrize("standing", SUBBED_OUT_ROWS)
     def test_a_member_whose_row_is_subbing_out_holds_it(self, standing):
         assert SUBBED_OUT in plan(standing, NO_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
@@ -319,6 +320,9 @@ class TestSubbedOut:
 
     def test_a_non_playing_gm_has_no_row_and_loses_it(self):
         assert SUBBED_OUT not in plan(NoRow.NON_PLAYING_GM, EVERY_ROLE).final_roles
+
+    def test_an_unsigned_gm_never_holds_it_whatever_the_row_says(self):
+        assert SUBBED_OUT not in plan(Status.UNSIGNED_GM, EVERY_ROLE, row=replace(ROW, subbed_out=True)).final_roles
 
 
 def gm_franchise() -> FranchiseList:
@@ -385,7 +389,7 @@ class TestTheSyncFunctions:
 
         assert const.GM_ROLE in role_names(member)
 
-    @pytest.mark.parametrize("standing", WITH_A_ROW)
+    @pytest.mark.parametrize("standing", SUBBED_OUT_ROWS)
     async def test_subbed_out_follows_the_row_s_sub_status(self, standing):
         member = sync_member(sync_guild(), nick="nickm")
 

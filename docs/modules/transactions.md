@@ -161,7 +161,7 @@ What a status sync decides. It takes every status role the row below does not gi
 These rules hold for every status:
 
 - A rostered member holds Captain while the row has the captain flag.
-- A member with a row holds Subbed Out only while the row's sub status is "subbing out". A non-playing GM and a member out of the league never hold it.
+- A member with a row holds Subbed Out only while the row's sub status is "subbing out". A GM, Unsigned or non-playing, and a member out of the league never hold it.
 - A franchise's GM is never an AGM. An Unsigned GM or non-playing GM sync takes Assistant GM and ignores any AGM record the API has for them. A non-playing GM gets everything an Unsigned GM gets except the tier role.
 - A member the API lists as an AGM holds Assistant GM and League, and loses General Manager. Off a roster, they also keep their franchise's role and tag in place of the status tag, and still get the roles of their status. When the guild has no role for that franchise, their franchise roles are left as they are. A member who is not an AGM loses a stale Assistant GM role.
 - Every franchise role other than the one in the table is taken.
