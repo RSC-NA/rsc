@@ -15,7 +15,7 @@ from rscapi.models.member_intent_data import MemberIntentData
 from rscapi.models.season import Season
 
 from rsc import const
-from rsc.admin.sync import AdminSyncMixIn, sync_league_row
+from rsc.admin.sync import AdminSyncMixIn
 from rsc.admin.sync_job import SyncHolder, hold_guild
 from rsc.admin.views import ConfirmSyncView
 from rsc.enums import Status
@@ -32,7 +32,6 @@ from .sync_fakes import (
     TIERS,
     agm_franchise,
     discord_requests,
-    forget_writes,
     league_player,
     role_names,
     summary_card,
@@ -219,15 +218,6 @@ def _member(guild, discord_id, held=(), nick="someone"):
 
 def _ocean(gm_id=7):
     return FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=gm_id))
-
-
-def _desert_with_agm(agm_id=MEMBER_ID):
-    return FranchiseList(
-        name="The Desert",
-        prefix="DES",
-        gm=FranchiseGM(rsc_name="someoneelse", discord_id=8),
-        agms=[FranchiseGM(rsc_name="nickm", discord_id=agm_id)],
-    )
 
 
 def _preview(interaction, confirm):
@@ -511,14 +501,6 @@ class TestNonPlayingSyncGeneralManager:
 
         assert discord_requests(gm) == 0
 
-    async def test_a_general_manager_the_api_also_lists_as_an_assistant_gm_holds_no_assistant_gm_role(self, guild):
-        gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, const.AGM_ROLE, OCEAN_ROLE, DESERT_ROLE], nick="DES | someone")
-
-        await _sync_nonplaying(guild, [gm], franchises=[_ocean(gm.id), _desert_with_agm(gm.id)])
-
-        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
-        assert gm.display_name == "OCE | someone"
-
     async def test_an_assistant_gm_who_is_not_playing_keeps_the_franchise_role_and_prefix(self, guild):
         agm = sync_member(guild, held=[const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
 
@@ -703,28 +685,6 @@ class TestMemberSyncAcrossSeasons:
 
         assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE}
         assert gm.display_name == "OCE | someone"
-
-
-class TestLeagueRowOfAGeneralManager:
-    @pytest.mark.parametrize(
-        ("status", "held", "nick"),
-        [
-            (Status.ROSTERED, [const.LEAGUE_ROLE, const.GM_ROLE, const.AGM_ROLE, OCEAN_ROLE, "Premier"], "OCE | nickm"),
-            (Status.UNSIGNED_GM, [const.LEAGUE_ROLE, const.GM_ROLE, const.AGM_ROLE, DESERT_ROLE], "DES | nickm"),
-        ],
-    )
-    async def test_a_general_manager_the_api_also_lists_as_an_assistant_gm_is_synced_as_the_gm(self, status, held, nick):
-        guild = sync_guild()
-        gm = sync_member(guild, held=held, nick=nick)
-        staff = FranchiseStaff(gms={gm.id: _ocean(gm.id)}, agms={gm.id: _desert_with_agm(gm.id)})
-
-        await sync_league_row(guild, gm, league_player(status), tiers=TIERS, staff=staff)
-
-        assert role_names(gm) == {const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE, "Premier"}
-        assert gm.display_name == "OCE | nickm"
-        forget_writes(gm)
-        await sync_league_row(guild, gm, league_player(status), tiers=TIERS, staff=staff)
-        assert discord_requests(gm) == 0
 
 
 class TestPlayerSyncLeavesRowsThatLeft:

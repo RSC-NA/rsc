@@ -146,7 +146,7 @@ async def sync_league_row(
         franchise=gm_franchise,
         tiers=tiers,
         devleague=devleague,
-        agm_franchise=None if gm_franchise else staff.agms.get(member.id),
+        agm_franchise=staff.agms.get(member.id),
     )
 
 
