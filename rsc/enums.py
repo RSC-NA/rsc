@@ -425,6 +425,7 @@ class TransactionType(StrEnum):
     INTENT_TO_PLAY = "INT"  # Intent to Play
     SIGN_UP = "SGN"  # Sign Up
     PERMANENT_FA_SIGN_UP = "PSG"  # Permanent FA Sign Up
+    BAN = "BAN"  # League Ban
 
     @property
     def full_name(self) -> str:

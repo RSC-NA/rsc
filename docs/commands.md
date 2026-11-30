@@ -2246,7 +2246,7 @@ Fetch transaction history
 | `player` | Member | No | RSC Discord Member (Optional) |
 | `executor` | Member | No | Transaction Executor (Optional) |
 | `season` | Whole number | No | RSC Season Number. Example: "19" (Optional) |
-| `type` | Text | No | Transaction Type (Optional). One of: NONE, CUT, PICKUP, TRADE, PLAYER_TRADE, SUBSTITUTION, TEMP_FA, PROMOTION, RELEGATION, RESIGN, INACTIVE_RESERVE, RETIRE, WAIVER_RELEASE, AGM_IR, IR_RETURN, IR_CUT, DRAFT, PATCH, INTENT_TO_PLAY, SIGN_UP, PERMANENT_FA_SIGN_UP |
+| `type` | Text | No | Transaction Type (Optional). One of: NONE, CUT, PICKUP, TRADE, PLAYER_TRADE, SUBSTITUTION, TEMP_FA, PROMOTION, RELEGATION, RESIGN, INACTIVE_RESERVE, RETIRE, WAIVER_RELEASE, AGM_IR, IR_RETURN, IR_CUT, DRAFT, PATCH, INTENT_TO_PLAY, SIGN_UP, PERMANENT_FA_SIGN_UP, BAN |
 | `limit` | Whole number | No | Max number of transactions to display (Default: 10) |
 
 ### /transactions ir
@@ -2272,7 +2272,7 @@ Display transaction committee leaderboard
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `season` | Whole number | No | RSC Season Number. Example: "23" (Default: Current Season) |
-| `transaction_type` | Text | No | Transaction Type (Optional). One of: NONE, CUT, PICKUP, TRADE, PLAYER_TRADE, SUBSTITUTION, TEMP_FA, PROMOTION, RELEGATION, RESIGN, INACTIVE_RESERVE, RETIRE, WAIVER_RELEASE, AGM_IR, IR_RETURN, IR_CUT, DRAFT, PATCH, INTENT_TO_PLAY, SIGN_UP, PERMANENT_FA_SIGN_UP |
+| `transaction_type` | Text | No | Transaction Type (Optional). One of: NONE, CUT, PICKUP, TRADE, PLAYER_TRADE, SUBSTITUTION, TEMP_FA, PROMOTION, RELEGATION, RESIGN, INACTIVE_RESERVE, RETIRE, WAIVER_RELEASE, AGM_IR, IR_RETURN, IR_CUT, DRAFT, PATCH, INTENT_TO_PLAY, SIGN_UP, PERMANENT_FA_SIGN_UP, BAN |
 | `no_draft` | True/False | No | Exclude draft transactions (Default: False) |
 
 ### /transactions logchannel

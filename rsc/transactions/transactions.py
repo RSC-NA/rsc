@@ -2243,7 +2243,7 @@ class TransactionMixIn(RSCMixIn):
 
         # `move` names the transaction for the card's small label; `summary` is the line under the name
         match action:
-            case TransactionType.CUT | TransactionType.IR_CUT:
+            case TransactionType.CUT | TransactionType.IR_CUT | TransactionType.BAN:
                 if not (ptu_in.old_team and ptu_in.old_team.tier and response.first_franchise):
                     raise MalformedTransactionResponse("Old team, tier, or first_franchise was not returned by API.")
                 tier = ptu_in.old_team.tier
