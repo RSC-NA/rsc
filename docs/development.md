@@ -109,6 +109,8 @@ uv run pytest -m integration      # live calls to the staging API
 | `OPENAI_API_KEY`, `OPENAI_API_ORG` | LLM tests that call OpenAI |
 | `BALLCHASING_KEY` | ballchasing scripts |
 
+[scripts/sync_lab.py](../scripts/sync_lab.py) is the exception. It reads `RSC_LAB_BOT_TOKEN`, `RSC_LAB_GUILD_ID` and `RSC_LAB_MEMBER_ID` from the shell and does not load `.env`.
+
 The running bot doesn't read `.env`. In Discord, its credentials live in Red's per-guild config, set with commands.
 
 ## Checks
@@ -131,7 +133,7 @@ The uv hooks also keep `uv.lock` in sync with `pyproject.toml` and regenerate [r
 These are the house rules visible across the codebase. Follow the surrounding code where it is more specific.
 
 - **One mixin per feature.** New features go in a package under `rsc/` with a `XMixIn(RSCMixIn)` class, added to the base list of `RSC` in [rsc/core.py](../rsc/core.py). Anything another mixin needs to call is declared as an abstract method on `RSCMixIn` in [rsc/abc.py](../rsc/abc.py). See [Architecture](architecture.md).
-- **Slash commands.** Commands are `app_commands`, grouped with `app_commands.Group`. Set `default_permissions` for visibility, and use the checks in [rsc/checks.py](../rsc/checks.py) for real enforcement: `bot_owner_required()` for operator-only settings, `elevated_role_required(...)` for league staff positions held in the API.
+- **Slash commands.** Commands are `app_commands`, grouped with `app_commands.Group`. Set `default_permissions` for visibility, and use the checks in [rsc/checks.py](../rsc/checks.py) for real enforcement: `bot_owner_required()` for operator-only settings, `elevated_role_required(...)` for league staff positions held in the API, `configured_role_required(...)` for a role the server configured in the bot.
 - **API calls** go through `async with self.api_client(guild) as client:`, never a new `ApiClient`. Don't catch `ApiException` in the mixin: `api_client()` turns it into an `ApiError` ([rsc/exceptions.py](../rsc/exceptions.py)) on the way out. To react to one error, catch its subclass (`except ConflictError:`) rather than comparing `exc.status` or the message text. The conversion happens as the block exits, so put that `try` around the `async with`, not inside it. A new subclass registers itself in its class statement, `class FooError(ApiError, codes={ErrorCodeEnum.FOO})` or `statuses={...}`. The codes are `rscapi.models.error_code_enum.ErrorCodeEnum`, generated from the website. In tests, build API errors with `api_exception(status, message, code=...)` or `api_error(...)` from [tests/utils.py](../tests/utils.py). They run rscapi's own response parsing, so `exc.data` is set exactly as it is in production.
 - **Logging.** Use `GuildLogAdapter` from [rsc/logs.py](../rsc/logs.py) and pass `guild=` (and `match=`) so lines are prefixed with the server name. Loggers are named `red.rsc.<module>`.
 - **Direct messages** always go through the one shared queue, `self._dm_helper.enqueue(...)`. Never create a second `DMHelper`; mark time-sensitive DMs `urgent=True`.
@@ -141,3 +143,4 @@ These are the house rules visible across the codebase. Follow the surrounding co
 - **Preview/test commands** take a free-text option and dispatch on its value, so adding a case doesn't change the command signature and force a re-sync.
 - **Tests.** Every behaviour change gets a unit test in `tests/test_<module>_*.py`. API contract changes get an integration test in the matching `*_api.py`.
 - **Module READMEs.** Each feature package can carry a `README.md` with its command list. Update it in the same change as the commands.
+- **Command reference.** [commands.md](commands.md) is generated from the command tree. After changing any command's name, description, options or checks, run `uv run python -m rsc.command_reference`. `tests/test_command_reference.py` fails while the page is stale.

@@ -144,11 +144,11 @@ Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, 
 | `/admin sync tiers [chatcategory] [scorecategory]` | Manage Server | Creates or recolours each tier role and `<Tier>FA` role from the API. If categories are given, creates `<tier>-chat` and `<tier>-score-reporting` channels or resets their overwrites. |
 | `/admin sync transactionchannels category [delete_stale]` | Manage Server | After a confirmation, creates any missing `<franchise>-transactions` channels, giving access to the transactions role and the GM, and pings the GM. With `delete_stale`, deletes every text channel in the category that does not match a franchise. |
 | `/admin sync franchiseroles` | Manage Server | After a confirmation, creates missing `Franchise (GM name)` roles and renames roles whose GM part is out of date. |
-| `/admin sync players [dryrun]` | Manage Server | After a confirmation, re-applies roles and nickname from the API to every league player in the server. Slow. |
-| `/admin sync nonplaying [dryrun]` | Manage Server | After a confirmation, resets every API member who is not a league player (or is Dropped) to non-playing roles. Then removes the Assistant GM role from anyone the API has no AGM record for. Slow. |
-| `/admin sync member member` | Manage Server | Re-applies API roles and nickname to one member, including non-playing GMs and AGMs. |
-| `/admin sync freeagent [dryrun]` | Manage Server | After a confirmation, re-syncs every FA and PermFA, with a progress bar and a cancel button. |
-| `/admin sync drafteligible [dryrun]` | Manage Server | After a confirmation, re-syncs every Draft Eligible player, with a progress bar and a cancel button. |
+| `/admin sync players [dryrun]` | Manage Server | After a confirmation, re-applies roles and nickname from the API to every league player in the server. Each member is synced from their effective row (see *Season-aware reads* below). Slow. |
+| `/admin sync nonplaying [dryrun]` | Manage Server | Resets every API member who has no effective league player row, or whose row is Dropped, Former or Banned, to non-playing roles. That strips the franchise role and nickname prefix from anyone who is not staff. A General Manager among them is synced as a non-playing GM and keeps, or gets back, the League role, the franchise role and the franchise prefix. An Assistant GM keeps the same. Then removes the Assistant GM role from anyone the API has no AGM record for. Before confirming it previews how many members it will sync and lists who would lose a prefix. `dryrun:True` shows the preview and changes nothing. When the league player read holds no playing member, the command replies with an error and changes nobody. Slow. |
+| `/admin sync member member` | Manage Server | Re-applies API roles and nickname to one member from their effective row, including non-playing GMs and AGMs. |
+| `/admin sync freeagent [dryrun]` | Manage Server | After a confirmation, re-syncs every FA and PermFA, with a progress bar and a cancel button. An AGM in the list keeps their franchise role and prefix. |
+| `/admin sync drafteligible [dryrun]` | Manage Server | After a confirmation, re-syncs every Draft Eligible player, with a progress bar and a cancel button. An AGM in the list keeps their franchise role and prefix. |
 
 ### /admin audit
 
@@ -186,7 +186,7 @@ The module also reads settings owned by other modules:
 
 ## Background work
 
-- **Daily Discord role sync** (`sync_discord_roles`, [sync.py](../../rsc/admin/sync.py)). A `tasks.loop` at 07:00 UTC. For every league player in the API, it re-applies roles, nickname, Dev League role and AGM franchise state with `update_league_player_discord`. **It only runs for guild `395806681994493964`, which is hard-coded.** It restarts itself if it crashes.
+- **Daily Discord role sync** (`sync_discord_roles`, [sync.py](../../rsc/admin/sync.py)). A `tasks.loop` at 07:00 UTC. For every member with an effective league player row, it re-applies roles, nickname, Dev League role and AGM franchise state with `update_league_player_discord`. When Discord refuses the change for one member, the loop logs a warning that names the member and goes on to the next. It ends with a `Sync summary.` log line (see *Sync summary line* below). **It only runs for guild `395806681994493964`, the `NIGHTLY_GUILD_ID` constant.** It restarts itself if it crashes.
 - **Daily departed-player audit** (`retire_audit_loop`, [retire.py](../../rsc/admin/retire.py)). A `tasks.loop` at 09:00 UTC. For every guild that has the audit on, the API configured and an events channel set, it posts a report of active league players who are no longer in the server. It only reports and never retires. It restarts itself if it crashes.
 - **PermFA poll close timers** ([permfa_poll.py](../../rsc/admin/permfa_poll.py)). These are one-off `asyncio` tasks rather than a loop: one per open poll, sleeping until the deadline. At expiry, or after `/admin permfa close`, a sweep edits every poll DM to show the final answer and remove the buttons, pausing 1 second between edits. `setup()` re-arms the timers on each start, and sweeps straight away any poll that expired while the bot was down. `cog_unload` cancels them.
 - **Persistent activity check view.** On startup, `setup_persistent_activity_check` re-attaches `InactiveCheckView` to the stored `ActivityCheckMsgId`, so the channel buttons keep working after a restart. If `#inactivity-check` no longer exists, it clears the stored ID instead.
@@ -255,12 +255,27 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
 
   A player only counts as departed when `fetch_member` returns NotFound, with up to 250 lookups. Every status except Former, Dropped and Banned counts as active. This sweep catches leavers that the `on_raw_member_remove` listener in [transactions](./transactions.md) missed because the bot was offline.
 - *PermFA poll state.* Each change to a poll record is a read-modify-write of the whole record under a per-(guild, tier) `asyncio.Lock`. `PermFAPoll.is_open()` alone decides whether answers are accepted. Pressing the same answer again keeps the original answer time, so the player keeps their first-come position. The close sweep edits DMs outside the lock and clears message refs as it goes, so an interrupted sweep resumes where it stopped. A new poll is blocked until `DmsCleaned` is true.
+- *Season-aware reads.* The daily role sync and `/admin sync players`, `nonplaying` and `member` read league players through `effective_players` and `effective_player` in [leagues](./leagues.md). The API's default listing holds one season, and around a season change a member who has not answered the intent prompt has a row only in the season that just ended. The rule picks one row for each member:
+  1. A rostered row (Rostered, Renewed, IR, AGM IR, Unsigned GM) holds until its season's end date.
+  2. Otherwise the row in the newest season applies.
+  3. Otherwise the older row holds until its season's end date, whatever the member declared for the next season.
+  4. After that end date the older row holds only while sign-ups are open, and not after the member declared "not returning".
+
+  A member with no row after these steps is non-playing. So a member with an active older row becomes non-playing only after that row's season has ended, and then only after a declared "not returning" or when sign-ups close.
+- *Sync summary line.* The daily role sync and `/admin sync players`, `nonplaying`, `member`, `freeagent` and `drafteligible` each log one INFO line when they end, also when they end with an error. An example:
+
+  ```
+  [RSC 3v3] Sync summary. kind=players visited=369 changed=12 requests={'edit': 13} failed=1 api_s=4.210 discord_s=31.774 elapsed_s=37.102
+  ```
+
+  `kind` is `nightly` or the command's name. `visited` counts the server members the run looked at, on a dry run too. `changed` counts the members it sent at least one Discord request for. `requests` counts Discord requests by type. The only type is `edit`, one member update that carries the member's roles and nickname together, so `edit` equals `changed` unless a nickname was refused. A member whose nickname Discord refuses costs a second `edit` that carries the roles alone. `failed` counts the members a request raised for and the members whose nickname the bot could not write. The bot does not send a nickname for the server owner or for a member whose top role is not below its own, so such a member is in `failed` whenever their nickname is out of date, and in `changed` only when their roles changed. `api_s` is the time spent waiting on RSC API reads, `discord_s` the time spent in those Discord requests, and `elapsed_s` the whole run without the wait for the confirm button. Progress bar edits and other replies are in `elapsed_s` only. A command that staff decline at the prompt still logs a line, with `visited=0`. The counting lives in [writer.py](../../rsc/transactions/writer.py) in [transactions](./transactions.md).
 - *AGM add and remove* change the API before touching Discord, so a failure leaves Discord untouched and the command can simply be re-run. `add_agm` is idempotent.
 
 ## Gotchas
 
 - **`/admin franchise delete` only says it isn't implemented.** The website's franchise endpoint has no DELETE. When it does, set `FRANCHISE_DELETE_SUPPORTED = True` in [franchise.py](../../rsc/admin/franchise.py) and check `delete_franchise` in [franchises.py](../../rsc/franchises/franchises.py) calls the new endpoint.
-- **The daily role sync only covers one guild.** `sync_discord_roles` skips every guild except the hard-coded ID `395806681994493964`.
+- **The daily role sync only covers one guild.** `sync_discord_roles` skips every guild except `NIGHTLY_GUILD_ID` in [sync.py](../../rsc/admin/sync.py), which is `395806681994493964`.
+- **`/admin sync nonplaying` strips every member without a new-season row once sign-ups close.** General Managers and Assistant GMs are the exception and keep their franchise role and prefix. While sign-ups are open, a member whose only row is in the season that just ended keeps their roles. The sign-up close date comes from the website, so check it before you run the command near that date.
 - **`/admin sync transactionchannels delete_stale:True` deletes every text channel in the category that is not named after a franchise.** Point it only at the dedicated transactions category.
 - **Franchise roles are found by prefix match.** `franchise_role_from_name` returns the first role whose name starts with the franchise name, case-insensitive. A franchise whose name is a prefix of another role's name can match the wrong role.
 - **`#inactivity-check` is found by name anywhere in the guild.** `stop`, `ping`, startup re-attach and the DM jump link all look it up by name, while `start` only checks the chosen category for duplicates.

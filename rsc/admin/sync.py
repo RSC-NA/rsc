@@ -1,6 +1,8 @@
+import functools
 import logging
+from collections.abc import Callable, Coroutine
 from datetime import time
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Concatenate, ParamSpec, TypeVar
 
 import discord
 from discord.ext import tasks
@@ -8,6 +10,7 @@ from redbot.core import app_commands
 
 from rsc import const
 from rsc.admin import AdminMixIn
+from rsc.admin.models import NonPlayingSyncPlan
 from rsc.admin.views import ConfirmSyncView
 from rsc.embeds import (  # YellowEmbed,
     ApiExceptionErrorEmbed,
@@ -19,6 +22,7 @@ from rsc.embeds import (  # YellowEmbed,
 )
 from rsc.enums import Status
 from rsc.exceptions import DiscordNameTooLong, RscException
+from rsc.leagues.effective import is_playing
 from rsc.logs import GuildLogAdapter
 from rsc.transactions.roles import (
     update_draft_eligible_discord,
@@ -27,10 +31,12 @@ from rsc.transactions.roles import (
     update_nonplaying_discord,
     update_nonplaying_gm_discord,
 )
+from rsc.transactions.writer import SyncKind, api_pages, api_read, apply_member_changes, member_visited, sync_run, waiting_for_staff
 from rsc.utils import images, utils
 from rsc.views import CancelView
 
 if TYPE_CHECKING:
+    from rsc.franchises.franchises import FranchiseStaff
     from rscapi.models.league_player import LeaguePlayer
     from rscapi.models.member import Member as RSCMember
     from rscapi.models.tier import Tier
@@ -40,6 +46,35 @@ log = GuildLogAdapter(logger)
 
 
 SYNC_LOOP_TIME = time(hour=7)  # 7:00 AM UTC
+NIGHTLY_GUILD_ID = 395806681994493964
+
+Cog = TypeVar("Cog")
+Options = ParamSpec("Options")
+Reply = TypeVar("Reply")
+SyncCommand = Callable[Concatenate[Cog, discord.Interaction, Options], Coroutine[Any, Any, Reply]]
+
+
+def logs_sync_summary(kind: SyncKind) -> Callable[[SyncCommand[Cog, Options, Reply]], SyncCommand[Cog, Options, Reply]]:
+    def decorator(command: SyncCommand[Cog, Options, Reply]) -> SyncCommand[Cog, Options, Reply]:
+        @functools.wraps(command)
+        async def run(self: Cog, interaction: discord.Interaction, *args: Options.args, **kwargs: Options.kwargs) -> Reply:
+            with sync_run(kind, interaction.guild):
+                return await command(self, interaction, *args, **kwargs)
+
+        return run
+
+    return decorator
+
+
+# Mentions listed in one embed field. Discord caps a field value at 1024 characters.
+MENTION_LIST_LIMIT = 20
+
+
+def _mention_list(members: list[discord.Member]) -> str:
+    listed = "\n".join(m.mention for m in members[:MENTION_LIST_LIMIT])
+    if len(members) > MENTION_LIST_LIMIT:
+        listed += f"\n...and {len(members) - MENTION_LIST_LIMIT} more"
+    return listed
 
 
 class AdminSyncMixIn(AdminMixIn):
@@ -58,90 +93,94 @@ class AdminSyncMixIn(AdminMixIn):
         guilds: list[discord.Guild] = list(self.bot.guilds)
         for guild in guilds:
             log.info("Syncing discord roles", guild=guild)
-            if guild.id != 395806681994493964:
+            if guild.id != NIGHTLY_GUILD_ID:
                 continue
 
-            # Get list of all tiers
-            try:
-                log.debug("Fetching tiers", guild=guild)
-                tiers: list[Tier] = await self.tiers(guild)
-            except RscException as exc:
-                # `tiers` is read unconditionally below, so this must skip the
-                # guild rather than fall through to an UnboundLocalError.
-                log.exception("Error fetching tiers. Skipping guild.", guild=guild, exc_info=exc)
-                continue
-
-            # One request answers AGM membership for the whole league. Resolving
-            # it per member would be a full franchise list each time.
-            try:
-                log.debug("Fetching AGMs", guild=guild)
-                agm_map = await self.agm_franchise_map(guild)
-            except (RscException, RuntimeError) as exc:
-                log.exception("Error fetching AGMs. Skipping guild.", guild=guild, exc_info=exc)
-                continue
-
-            log.debug("Fetching league players", guild=guild)
-            total = 0
-            synced = 0
-            api_player: LeaguePlayer
-
-            # Rostered
-            async for api_player in self.paged_players(guild=guild):
-                total += 1
-                if not api_player.player.discord_id:
+            with sync_run(SyncKind.NIGHTLY, guild):
+                # Get list of all tiers
+                try:
+                    log.debug("Fetching tiers", guild=guild)
+                    tiers: list[Tier] = await api_read(self.tiers(guild))
+                except RscException as exc:
+                    # `tiers` is read unconditionally below, so this must skip the
+                    # guild rather than fall through to an UnboundLocalError.
+                    log.exception("Error fetching tiers. Skipping guild.", guild=guild, exc_info=exc)
                     continue
 
-                m = guild.get_member(api_player.player.discord_id)
-                if not m:
-                    if api_player.status not in [Status.DROPPED, Status.FORMER]:
+                # One request answers AGM membership for the whole league. Resolving
+                # it per member would be a full franchise list each time.
+                try:
+                    log.debug("Fetching AGMs", guild=guild)
+                    agm_map = await api_read(self.agm_franchise_map(guild))
+                except (RscException, RuntimeError) as exc:
+                    log.exception("Error fetching AGMs. Skipping guild.", guild=guild, exc_info=exc)
+                    continue
+
+                log.debug("Fetching league players", guild=guild)
+                total = 0
+                synced = 0
+                api_player: LeaguePlayer
+
+                # Rostered
+                async for api_player in api_pages(self.effective_players(guild)):
+                    total += 1
+                    if not api_player.player.discord_id:
+                        continue
+
+                    m = guild.get_member(api_player.player.discord_id)
+                    if not m:
+                        if api_player.status not in [Status.DROPPED, Status.FORMER]:
+                            log.warning(
+                                "League player not in guild: %d",
+                                api_player.player.discord_id,
+                                guild=guild,
+                            )
+                        continue
+
+                    franchise = None
+                    if api_player.status == Status.UNSIGNED_GM:
+                        # Get Franchise information
+                        flist = await api_read(self.franchises(guild=guild, gm_discord_id=m.id))
+                        if not flist:
+                            log.error("Unsigned GM has no franchise in API: %s (%d)", m.display_name, m.id, guild=guild)
+                            continue
+                        franchise = flist.pop(0)
+
+                    add_devleague_role = await self.should_get_devleague_role(m)
+                    log.debug(f"Add Dev League Role: {add_devleague_role}")
+
+                    log.debug("Syncing Player: %s (%d)", m.display_name, m.id, guild=guild)
+                    synced += 1
+                    member_visited()
+                    try:
+                        await update_league_player_discord(
+                            guild=guild,
+                            player=m,
+                            league_player=api_player,
+                            franchise=franchise,
+                            tiers=tiers,
+                            devleague=add_devleague_role,
+                            agm_franchise=agm_map.get(m.id),
+                        )
+                    except DiscordNameTooLong as exc:
+                        # The roles are already applied at this point, only the
+                        # nickname was skipped. An API name nobody can fit in 32
+                        # characters is not a bug, so log it without a traceback.
                         log.warning(
-                            "League player not in guild: %d",
-                            api_player.player.discord_id,
+                            "Unable to update nickname for %s (%d): %s",
+                            m.display_name,
+                            m.id,
+                            exc,
                             guild=guild,
                         )
-                    continue
+                    except (ValueError, AttributeError) as exc:
+                        log.exception("Error syncing player: %s (%d)", m.display_name, m.id, guild=guild, exc_info=exc)
+                    except discord.HTTPException as exc:
+                        log.warning("Discord refused the sync of %s (%d): %s", m.display_name, m.id, exc, guild=guild)
 
-                franchise = None
-                if api_player.status == Status.UNSIGNED_GM:
-                    # Get Franchise information
-                    flist = await self.franchises(guild=guild, gm_discord_id=m.id)
-                    if not flist:
-                        log.error("Unsigned GM has no franchise in API: %s (%d)", m.display_name, m.id, guild=guild)
-                        continue
-                    franchise = flist.pop(0)
-
-                add_devleague_role = await self.should_get_devleague_role(m)
-                log.debug(f"Add Dev League Role: {add_devleague_role}")
-
-                log.debug("Syncing Player: %s (%d)", m.display_name, m.id, guild=guild)
-                synced += 1
-                try:
-                    await update_league_player_discord(
-                        guild=guild,
-                        player=m,
-                        league_player=api_player,
-                        franchise=franchise,
-                        tiers=tiers,
-                        devleague=add_devleague_role,
-                        agm_franchise=agm_map.get(m.id),
-                    )
-                except DiscordNameTooLong as exc:
-                    # The roles are already applied at this point, only the
-                    # nickname was skipped. An API name nobody can fit in 32
-                    # characters is not a bug, so log it without a traceback.
-                    log.warning(
-                        "Unable to update nickname for %s (%d): %s",
-                        m.display_name,
-                        m.id,
-                        exc,
-                        guild=guild,
-                    )
-                except (ValueError, AttributeError) as exc:
-                    log.exception("Error syncing player: %s (%d)", m.display_name, m.id, guild=guild, exc_info=exc)
-
-            log.debug("Total Players: %d", total, guild=guild)
-            log.debug("Total Synced: %d", synced, guild=guild)
-            log.info("Finished syncing league players", guild=guild)
+                log.debug("Total Players: %d", total, guild=guild)
+                log.debug("Total Synced: %d", synced, guild=guild)
+                log.info("Finished syncing league players", guild=guild)
 
     @sync_discord_roles.before_loop
     async def before_sync_discord_roles(self):
@@ -584,7 +623,7 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="transactionchannels",
-        description="Check if all franchise transaction channels. If not, create them.",
+        description="Check if all franchise transaction channels exist. If not, create them.",
     )
     @app_commands.describe(
         category="Guild category that holds all franchise transaction channels",
@@ -727,74 +766,110 @@ class AdminSyncMixIn(AdminMixIn):
         description="Sync all non playing discord members. (Long Execution Time)",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
+    @logs_sync_summary(SyncKind.NONPLAYING)
     async def _sync_nonplaying_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
         guild = interaction.guild
         if not guild:
             return
 
-        sync_view = ConfirmSyncView(interaction)
-        await sync_view.prompt()
+        # Working out the plan pages every API member, far past the 3 second
+        # window to answer the command.
+        await interaction.response.defer(ephemeral=True)
 
+        # GMs and AGMs are fetched once for the whole run. Non-playing staff are
+        # the population this command exists to get right, and they have no
+        # league player to read a franchise off.
         try:
             log.debug("Fetching tiers", guild=guild)
-            tiers: list[Tier] = await self.tiers(guild)
-        except RscException as exc:
-            return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
-
-        # Wait for confirmation
-        await sync_view.wait()
-
-        if not sync_view.result:
-            return
-
-        default_roles = await self._get_welcome_roles(guild)
-
-        # Fetched once for the whole run. Non-playing AGMs are the population
-        # this command exists to get right, and they have no league player to
-        # read a franchise off.
-        try:
-            log.debug("Fetching AGMs", guild=guild)
-            agm_map = await self.agm_franchise_map(guild)
+            tiers: list[Tier] = await api_read(self.tiers(guild))
+            log.debug("Fetching GMs and AGMs", guild=guild)
+            staff = await api_read(self.franchise_staff(guild))
+            log.debug("Fetching league players", guild=guild)
+            playing = {did async for row in api_pages(self.effective_players(guild)) if is_playing(row) and (did := row.player.discord_id)}
+            # With no playing members, the plan would strip everyone it visits.
+            if not playing:
+                return await interaction.edit_original_response(
+                    embed=ErrorEmbed(description="No league players were read from the API. Nobody was changed.")
+                )
+            plan = await self._plan_nonplaying_sync(guild, staff, playing)
         except RscException as exc:
             return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
         except RuntimeError as exc:
             return await interaction.edit_original_response(embed=ExceptionErrorEmbed(exc_message=str(exc)))
 
-        log.debug("Fetching all members", guild=guild)
-        total = 0
+        preview = self._nonplaying_preview_embed(plan)
+        if dryrun:
+            preview.set_footer(text="Dry run. Nothing was changed.")
+            return await interaction.edit_original_response(embed=preview)
+
+        sync_view = ConfirmSyncView(interaction)
+        await sync_view.prompt(embed=preview)
+        with waiting_for_staff():
+            await sync_view.wait()
+        if not sync_view.result:
+            return
+
+        default_roles = await self._get_welcome_roles(guild)
         synced = 0
-        # Members the loop below already reconciled, so the reverse sweep does
-        # not spend a second Discord call removing a role it just removed.
-        reconciled: set[int] = set()
+        for m, agm_franchise in plan.targets:
+            log.debug("Syncing non-playing member: %s (%d)", m.display_name, m.id, guild=guild)
+            try:
+                gm_franchise = staff.gms.get(m.id)
+                if gm_franchise:
+                    await update_nonplaying_gm_discord(guild=guild, player=m, franchise=gm_franchise, tiers=tiers)
+                else:
+                    await update_nonplaying_discord(
+                        guild=guild, member=m, tiers=tiers, default_roles=default_roles, agm_franchise=agm_franchise
+                    )
+            except (ValueError, AttributeError) as exc:
+                await interaction.followup.send(content=str(exc), ephemeral=True)
+            synced += 1
+
+        if plan.agm_role:
+            for m in plan.stale_agms:
+                log.info("Removing stale AGM role: %s (%d)", m.display_name, m.id, guild=guild)
+                await apply_member_changes(m, remove=[plan.agm_role], reason="API has no AGM record for this member")
+
+        log.debug("Total Members: %d", plan.total, guild=guild)
+        log.debug("Total Synced: %d", synced, guild=guild)
+
+        embed = BlueEmbed(
+            title="Non-Playing Sync",
+            description="All non-playing RSC members have been synced.",
+        )
+        if plan.stale_agms:
+            embed.add_field(
+                name=f"Stale AGM Roles ({len(plan.stale_agms)})",
+                value=f"Removed the AGM role from:\n{_mention_list(plan.stale_agms)}",
+                inline=False,
+            )
+        embed.set_footer(text=f"Synced {synced}/{plan.total} RSC member(s).")
+        await interaction.edit_original_response(embed=embed)
+
+    async def _plan_nonplaying_sync(self, guild: discord.Guild, staff: "FranchiseStaff", playing: set[int]) -> NonPlayingSyncPlan:
+        """Work out who `/admin sync nonplaying` would change. Reads only."""
+        plan = NonPlayingSyncPlan()
         api_member: RSCMember
-        async for api_member in self.paged_members(guild=guild, per_page=250):
-            total += 1
+        async for api_member in api_pages(self.paged_members(guild=guild, per_page=250)):
+            plan.total += 1
             if not api_member.discord_id:
                 continue
 
-            # Check if member in league
-            lp = await self.league_player_from_member(guild, api_member)
-            if lp and lp.status != Status.DROPPED:
+            # Only a member with no effective league player row is non-playing.
+            if api_member.discord_id in playing:
                 continue
 
             m = guild.get_member(api_member.discord_id)
             if not m:
                 continue
 
-            log.debug("Syncing non-playing member: %s (%d)", m.display_name, m.id, guild=guild)
-
-            if not dryrun:
-                try:
-                    await update_nonplaying_discord(
-                        guild=guild, member=m, tiers=tiers, default_roles=default_roles, agm_franchise=agm_map.get(m.id)
-                    )
-                    reconciled.add(m.id)
-                except (ValueError, AttributeError) as exc:
-                    await interaction.followup.send(content=str(exc), ephemeral=True)
-            synced += 1
-
-        log.debug("Total Members: %d", total, guild=guild)
-        log.debug("Total Synced: %d", synced, guild=guild)
+            member_visited()
+            agm_franchise = staff.agms.get(m.id)
+            plan.targets.append((m, agm_franchise))
+            # `update_nonplaying_discord` strips any prefix from a non-AGM. A GM
+            # is synced as a GM instead, which sets their franchise prefix.
+            if agm_franchise is None and m.id not in staff.gms and await utils.get_prefix(m):
+                plan.losing_prefix.append(m)
 
         # Reverse sweep.
         #
@@ -805,44 +880,50 @@ class AdminSyncMixIn(AdminMixIn):
         #
         # Only the role comes off here. A stale AGM who is still a rostered
         # player legitimately keeps their franchise role and prefix; `/admin sync
-        # players` owns the rest of their state.
-        stale_agms: list[discord.Member] = []
+        # players` owns the rest of their state. Members the loop syncs are left
+        # out, since `update_nonplaying_discord` already removes their role.
         try:
-            agm_role = await utils.get_agm_role(guild)
+            plan.agm_role = await utils.get_agm_role(guild)
         except ValueError as exc:
             log.warning(f"Skipping stale AGM sweep: {exc}", guild=guild)
         else:
-            for m in agm_role.members:
-                if m.id in agm_map or m.id in reconciled:
-                    continue
-                log.info("Removing stale AGM role: %s (%d)", m.display_name, m.id, guild=guild)
-                stale_agms.append(m)
-                if not dryrun:
-                    await m.remove_roles(agm_role, reason="API has no AGM record for this member")
+            planned = {m.id for m, _ in plan.targets}
+            plan.stale_agms = [m for m in plan.agm_role.members if m.id not in staff.agms and m.id not in planned]
+            for _ in plan.stale_agms:
+                member_visited()
 
+        return plan
+
+    @staticmethod
+    def _nonplaying_preview_embed(plan: NonPlayingSyncPlan) -> discord.Embed:
         embed = BlueEmbed(
-            title="Non-Playing Sync",
-            description="All non-playing RSC members have been synced.",
+            title="Non-Playing Sync Preview",
+            description=(
+                f"**{len(plan.targets)}** of {plan.total} RSC member(s) have no league player row that counts as playing. "
+                "Each will lose their tier and player roles, and anyone who is not an AGM also loses their franchise role "
+                "and the prefix on their nickname."
+            ),
         )
-        if stale_agms:
-            verb = "Would remove" if dryrun else "Removed"
-            # Capped so a large sweep cannot blow the 1024 character field limit.
-            listed = "\n".join(m.mention for m in stale_agms[:20])
-            if len(stale_agms) > 20:
-                listed += f"\n...and {len(stale_agms) - 20} more"
+        if plan.losing_prefix:
             embed.add_field(
-                name=f"Stale AGM Roles ({len(stale_agms)})",
-                value=f"{verb} the AGM role from:\n{listed}",
+                name=f"Losing a Prefix ({len(plan.losing_prefix)})",
+                value=_mention_list(plan.losing_prefix),
                 inline=False,
             )
-        embed.set_footer(text=f"Synced {synced}/{total} RSC member(s).")
-        await interaction.edit_original_response(embed=embed)
+        if plan.stale_agms:
+            embed.add_field(
+                name=f"Stale AGM Roles ({len(plan.stale_agms)})",
+                value=f"Would remove the AGM role from:\n{_mention_list(plan.stale_agms)}",
+                inline=False,
+            )
+        return embed
 
     @_sync.command(
         name="players",
         description="Sync all league players in discord members. (Long Execution Time)",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
+    @logs_sync_summary(SyncKind.PLAYERS)
     async def _sync_players_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
         guild = interaction.guild
         if not guild:
@@ -853,12 +934,13 @@ class AdminSyncMixIn(AdminMixIn):
 
         try:
             log.debug("Fetching tiers", guild=guild)
-            tiers: list[Tier] = await self.tiers(guild)
+            tiers: list[Tier] = await api_read(self.tiers(guild))
         except RscException as exc:
             return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
 
         # Wait for confirmation
-        await sync_view.wait()
+        with waiting_for_staff():
+            await sync_view.wait()
 
         if not sync_view.result:
             return
@@ -866,7 +948,7 @@ class AdminSyncMixIn(AdminMixIn):
         # One request for the whole run, not one per player.
         try:
             log.debug("Fetching AGMs", guild=guild)
-            agm_map = await self.agm_franchise_map(guild)
+            agm_map = await api_read(self.agm_franchise_map(guild))
         except RscException as exc:
             return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
         except RuntimeError as exc:
@@ -878,7 +960,7 @@ class AdminSyncMixIn(AdminMixIn):
         api_player: LeaguePlayer
 
         # Rostered
-        async for api_player in self.paged_players(guild=guild):
+        async for api_player in api_pages(self.effective_players(guild)):
             total += 1
             if not api_player.player.discord_id:
                 log.warning("League player has no discord id: %d", api_player.id, guild=guild)
@@ -905,7 +987,7 @@ class AdminSyncMixIn(AdminMixIn):
             franchise = None
             if api_player.status == Status.UNSIGNED_GM:
                 # Get Franchise information
-                flist = await self.franchises(guild=guild, gm_discord_id=m.id)
+                flist = await api_read(self.franchises(guild=guild, gm_discord_id=m.id))
                 if not flist:
                     return await interaction.followup.send(
                         embed=ErrorEmbed(description=f"{m.mention} is an un-signed GM but franchise could not be found in API."),
@@ -915,6 +997,7 @@ class AdminSyncMixIn(AdminMixIn):
 
             log.debug("Syncing player: %s (%d)", m.display_name, m.id, guild=guild)
             synced += 1
+            member_visited()
             if not dryrun:
                 try:
                     await update_league_player_discord(
@@ -956,9 +1039,10 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="member",
-        description="Sync an individual members from the API to discord",
+        description="Sync an individual member from the API to discord",
     )
     @app_commands.describe(member="RSC Discord member to sync")
+    @logs_sync_summary(SyncKind.MEMBER)
     async def _sync_member_cmd(self, interaction: discord.Interaction, member: discord.Member):
         guild = interaction.guild
         if not guild:
@@ -967,19 +1051,21 @@ class AdminSyncMixIn(AdminMixIn):
         await interaction.response.defer()
         try:
             default_roles = await self._get_welcome_roles(guild=guild)
-            plist = await self.players(guild, discord_id=member.id, limit=1)
-            tiers = await self.tiers(guild)
+            lp = await api_read(self.effective_player(guild, member.id))
+            tiers = await api_read(self.tiers(guild))
             # One list answers both "are they a GM" and "are they an AGM".
-            all_franchises = await self.franchises(guild=guild)
+            all_franchises = await api_read(self.franchises(guild=guild))
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
+
+        member_visited()
 
         agm_franchise = next(
             (f for f in all_franchises if any(a.discord_id == member.id for a in (f.agms or []))),
             None,
         )
 
-        if not plist:
+        if not lp:
             # Check if player is a non-playing GM
             gm = False
             franchise = None
@@ -998,42 +1084,38 @@ class AdminSyncMixIn(AdminMixIn):
                     )
             except (ValueError, AttributeError) as exc:
                 return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
+        elif lp.status == Status.UNSIGNED_GM:
+            # Get Franchise information
+            flist = await api_read(self.franchises(guild=guild, gm_discord_id=member.id))
+            if not flist:
+                return await interaction.followup.send(
+                    embed=ErrorEmbed(description=f"{member.mention} is an un-signed GM but franchise could not be found in API."),
+                    ephemeral=False,
+                )
+            franchise = flist.pop(0)
+
+            # Devleague
+            add_devleague_role = await self.should_get_devleague_role(member)
+            log.debug(f"Add Dev League Role: {add_devleague_role}")
+
+            try:
+                await update_league_player_discord(
+                    guild=guild,
+                    player=member,
+                    league_player=lp,
+                    tiers=tiers,
+                    franchise=franchise,
+                    default_roles=default_roles,
+                    devleague=add_devleague_role,
+                    agm_franchise=agm_franchise,
+                )
+            except (ValueError, AttributeError) as exc:
+                return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
         else:
-            lp = plist.pop(0)
-            if lp.status == Status.UNSIGNED_GM:
-                # Get Franchise information
-                flist = await self.franchises(guild=guild, gm_discord_id=member.id)
-                if not flist:
-                    return await interaction.followup.send(
-                        embed=ErrorEmbed(description=f"{member.mention} is an un-signed GM but franchise could not be found in API."),
-                        ephemeral=False,
-                    )
-                franchise = flist.pop(0)
-
-                # Devleague
-                add_devleague_role = await self.should_get_devleague_role(member)
-                log.debug(f"Add Dev League Role: {add_devleague_role}")
-
-                try:
-                    await update_league_player_discord(
-                        guild=guild,
-                        player=member,
-                        league_player=lp,
-                        tiers=tiers,
-                        franchise=franchise,
-                        default_roles=default_roles,
-                        devleague=add_devleague_role,
-                        agm_franchise=agm_franchise,
-                    )
-                except (ValueError, AttributeError) as exc:
-                    return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
-            else:
-                try:
-                    await update_league_player_discord(
-                        guild=guild, player=member, league_player=lp, tiers=tiers, agm_franchise=agm_franchise
-                    )
-                except (ValueError, AttributeError) as exc:
-                    return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
+            try:
+                await update_league_player_discord(guild=guild, player=member, league_player=lp, tiers=tiers, agm_franchise=agm_franchise)
+            except (ValueError, AttributeError) as exc:
+                return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
 
         await interaction.followup.send(
             embed=SuccessEmbed(description=f"Successfully synced {member.mention} from the API. Discord roles and name have been updated."),
@@ -1045,6 +1127,7 @@ class AdminSyncMixIn(AdminMixIn):
         description="Sync all free agent players in discord",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
+    @logs_sync_summary(SyncKind.FREE_AGENT)
     async def _sync_freeagent_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
         guild = interaction.guild
         if not guild:
@@ -1052,10 +1135,11 @@ class AdminSyncMixIn(AdminMixIn):
 
         sync_view = ConfirmSyncView(interaction)
         await sync_view.prompt()
-        total_fa = await self.total_players(guild, status=Status.FREE_AGENT)
-        total_pfa = await self.total_players(guild, status=Status.PERM_FA)
-        tiers: list[Tier] = await self.tiers(guild)
-        await sync_view.wait()
+        total_fa = await api_read(self.total_players(guild, status=Status.FREE_AGENT))
+        total_pfa = await api_read(self.total_players(guild, status=Status.PERM_FA))
+        tiers: list[Tier] = await api_read(self.tiers(guild))
+        with waiting_for_staff():
+            await sync_view.wait()
 
         if not sync_view.result:
             return
@@ -1077,6 +1161,13 @@ class AdminSyncMixIn(AdminMixIn):
                     description="League has no tiers configured.",
                 )
             )
+
+        try:
+            agm_map = await api_read(self.agm_franchise_map(guild))
+        except RscException as exc:
+            return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
+        except RuntimeError as exc:
+            return await interaction.edit_original_response(embed=ExceptionErrorEmbed(exc_message=str(exc)))
 
         loading_embed = BlueEmbed(
             title="Syncing Free Agents",
@@ -1104,7 +1195,7 @@ class AdminSyncMixIn(AdminMixIn):
 
         idx = 0
         player: LeaguePlayer
-        async for player in self.paged_players(guild, status=Status.FREE_AGENT):
+        async for player in api_pages(self.paged_players(guild, status=Status.FREE_AGENT)):
             # Check if cancelled
             if progress_view.cancelled:
                 loading_embed.title = "Sync Cancelled"
@@ -1128,11 +1219,14 @@ class AdminSyncMixIn(AdminMixIn):
                 )
                 continue
             log.debug("Syncing FA: %s", m.display_name, guild=guild)
+            member_visited()
 
             # Check if dry run
             if not dryrun:
                 try:
-                    await update_free_agent_discord(guild=guild, player=m, league_player=player, tiers=tiers)
+                    await update_free_agent_discord(
+                        guild=guild, player=m, league_player=player, tiers=tiers, agm_franchise=agm_map.get(m.id)
+                    )
                 except (ValueError, AttributeError) as exc:
                     await interaction.followup.send(content=str(exc), ephemeral=True)
 
@@ -1179,7 +1273,7 @@ class AdminSyncMixIn(AdminMixIn):
         )
         await interaction.edit_original_response(embed=loading_embed, attachments=[dFile], view=progress_view)
 
-        async for player in self.paged_players(guild, status=Status.PERM_FA):
+        async for player in api_pages(self.paged_players(guild, status=Status.PERM_FA)):
             # Check if cancelled
             if progress_view.cancelled:
                 loading_embed.title = "Sync Cancelled"
@@ -1201,11 +1295,14 @@ class AdminSyncMixIn(AdminMixIn):
                 )
                 continue
             log.debug(f"Syncing PermFA: {m.display_name}", guild=guild)
+            member_visited()
 
             # Check if dry run
             if not dryrun:
                 try:
-                    await update_free_agent_discord(guild=guild, player=m, league_player=player, tiers=tiers)
+                    await update_free_agent_discord(
+                        guild=guild, player=m, league_player=player, tiers=tiers, agm_franchise=agm_map.get(m.id)
+                    )
                 except (ValueError, AttributeError) as exc:
                     await interaction.followup.send(content=str(exc), ephemeral=True)
 
@@ -1250,9 +1347,10 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="drafteligible",
-        description="Sync all draft eligibile players in discord",
+        description="Sync all draft eligible players in discord",
     )
     @app_commands.describe(dryrun="Do not modify any users.")
+    @logs_sync_summary(SyncKind.DRAFT_ELIGIBLE)
     async def _sync_drafteligible_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
         guild = interaction.guild
         if not guild:
@@ -1260,9 +1358,10 @@ class AdminSyncMixIn(AdminMixIn):
 
         sync_view = ConfirmSyncView(interaction)
         await sync_view.prompt()
-        plist = [p async for p in self.paged_players(guild, status=Status.DRAFT_ELIGIBLE)]
-        tiers: list[Tier] = await self.tiers(guild)
-        await sync_view.wait()
+        plist = [p async for p in api_pages(self.paged_players(guild, status=Status.DRAFT_ELIGIBLE))]
+        tiers: list[Tier] = await api_read(self.tiers(guild))
+        with waiting_for_staff():
+            await sync_view.wait()
 
         if not sync_view.result:
             return
@@ -1284,6 +1383,13 @@ class AdminSyncMixIn(AdminMixIn):
                     description="League has no configured tiers.",
                 )
             )
+
+        try:
+            agm_map = await api_read(self.agm_franchise_map(guild))
+        except RscException as exc:
+            return await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc))
+        except RuntimeError as exc:
+            return await interaction.edit_original_response(embed=ExceptionErrorEmbed(exc_message=str(exc)))
 
         loading_embed = BlueEmbed(
             title="Syncing Draft Eligible",
@@ -1327,10 +1433,13 @@ class AdminSyncMixIn(AdminMixIn):
                 log.warning(f"Couldn't find DE in guild: {player.player.name} ({player.player.discord_id})")
                 continue
             log.debug(f"Updating DE: {m.display_name}")
+            member_visited()
 
             if not dryrun:
                 try:
-                    await update_draft_eligible_discord(guild=guild, player=m, league_player=player, tiers=tiers)
+                    await update_draft_eligible_discord(
+                        guild=guild, player=m, league_player=player, tiers=tiers, agm_franchise=agm_map.get(m.id)
+                    )
                 except (ValueError, AttributeError) as exc:
                     await interaction.followup.send(content=str(exc), ephemeral=True)
 

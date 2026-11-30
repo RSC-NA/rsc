@@ -24,6 +24,7 @@ from rsc.embeds import (
 from rsc.enums import BulkRoleAction, DiscordPermType, DiscordPermValue, TransactionType
 from rsc.exceptions import DiscordNameTooLong
 from rsc.logs import GuildLogAdapter
+from rsc.transactions.writer import write_nickname
 from rsc.transformers import GreedyMemberTransformer
 from rsc.types import Accolades
 from rsc.utils import filters
@@ -79,7 +80,12 @@ async def valid_emoji_name(name: str) -> bool:
     return bool(re.match("[0-9A-Za-z_]+", name))
 
 
-async def update_discord_name(member: discord.Member, name: str, prefix: str | None = None) -> None:
+async def discord_name_change(member: discord.Member, name: str, prefix: str | None = None) -> str | None:
+    """The nickname that gives a member this name and prefix, or `None` when they already show it.
+
+    The member's accolades are kept. Raises `DiscordNameTooLong` when the
+    nickname would pass Discord's limit.
+    """
     accolades = await member_accolades(member)
     final = f"{name} {accolades}".strip()
     if prefix:
@@ -93,10 +99,15 @@ async def update_discord_name(member: discord.Member, name: str, prefix: str | N
 
     if final == member.display_name:
         log.debug(f"Name is unchanged for {member.id}: {final}", guild=member.guild)
-        return
+        return None
 
-    log.debug(f"Updating {member.id} nickname to {final}", guild=member.guild)
-    await member.edit(nick=final)
+    return final
+
+
+async def update_discord_name(member: discord.Member, name: str, prefix: str | None = None) -> None:
+    nick = await discord_name_change(member, name, prefix)
+    if nick is not None:
+        await write_nickname(member, nick)
 
 
 async def resize_image(img_data: bytes, height: int, width: int, imgtype: str):
@@ -1120,6 +1131,12 @@ class UtilsMixIn(RSCMixIn):
         description="Get all users with the specified role(s). (Max 4 roles)",
     )
     @app_commands.guild_only
+    @app_commands.describe(
+        role="Role to list the members of",
+        role2="Only list members who also have this role",
+        role3="Only list members who also have this role",
+        role4="Only list members who also have this role",
+    )
     async def _getallwithrole(
         self,
         interaction: discord.Interaction,
@@ -1220,10 +1237,10 @@ class UtilsMixIn(RSCMixIn):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="bulkaddrole", description="Add a role a list of user(s) or another role")
+    @app_commands.command(name="bulkaddrole", description="Add a role to a list of user(s) or another role")
     @app_commands.describe(
         role="Discord role to add",
-        members='Space delimited discord IDs to apply role. (Example: "138778232802508801 352600418062303244") (Optional)',
+        members='Space delimited discord IDs to apply role. (Example: "138778232802508801 352600418062303244")',
         to_role="Add the role to everyone in this role. (Optional)",
     )
     @app_commands.guild_only
@@ -1289,7 +1306,7 @@ class UtilsMixIn(RSCMixIn):
             )
         await interaction.edit_original_response(embed=embed, view=None)
 
-    @app_commands.command(name="removerole", description="Remove a role to the specified user")
+    @app_commands.command(name="removerole", description="Remove a role from the specified user")
     @app_commands.describe(role="Discord role to remove", member="Player discord name")
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.checks.bot_has_permissions(manage_roles=True)
@@ -1333,7 +1350,7 @@ class UtilsMixIn(RSCMixIn):
                 ephemeral=True,
             )
 
-    @app_commands.command(name="bulkremoverole", description="Remove a role a list of user(s)")
+    @app_commands.command(name="bulkremoverole", description="Remove a role from a list of user(s)")
     @app_commands.describe(
         role="Discord role to remove",
         members='Space delimited discord IDs to remove role. (Example: "138778232802508801 352600418062303244")',

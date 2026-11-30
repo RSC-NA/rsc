@@ -69,6 +69,7 @@ if TYPE_CHECKING:
     from rsc.combines.models import CombinesLobby
     from rsc.developer.recorder import ExceptionRecorder
     from rsc.events.models import EventPage, LeagueEventData
+    from rsc.franchises.franchises import FranchiseStaff
     from rsc.lobbies.runner import LobbyRunner
     from rsc.matches.views import MatchCard, PendingSeriesCard
     from rsc.utils.dm import DMHelper
@@ -304,6 +305,9 @@ class RSCMixIn(ABC):
     @abstractmethod
     async def agm_franchise_map(self, guild: discord.Guild) -> dict[int, FranchiseList]: ...
 
+    @abstractmethod
+    async def franchise_staff(self, guild: discord.Guild) -> "FranchiseStaff": ...
+
     # League
 
     @abstractmethod
@@ -427,6 +431,12 @@ class RSCMixIn(ABC):
         captain: bool | None = None,
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[LeaguePlayer]: ...
+
+    @abstractmethod
+    def effective_players(self, guild: discord.Guild) -> AsyncIterator[LeaguePlayer]: ...
+
+    @abstractmethod
+    async def effective_player(self, guild: discord.Guild, discord_id: int) -> LeaguePlayer | None: ...
 
     @abstractmethod
     async def league_seasons(self, guild: discord.Guild) -> list[Season]: ...
@@ -641,7 +651,7 @@ class RSCMixIn(ABC):
         returning: bool,
         executor: discord.Member | None = None,
         admin_overrride: bool = False,
-    ) -> Deleted: ...
+    ) -> LeaguePlayer | Deleted: ...
 
     @abstractmethod
     async def player_stats(
@@ -724,6 +734,7 @@ class RSCMixIn(ABC):
         player: discord.Member | None = None,
         returning: bool | None = None,
         missing: bool | None = None,
+        discord_id: int | None = None,
     ) -> list[IntentToPlay]: ...
 
     @abstractmethod
