@@ -64,7 +64,19 @@ class SyncStats:
         )
 
 
+@dataclass(frozen=True)
+class PlannedEdit:
+    """A member write that a dry run recorded instead of sending."""
+
+    member_id: int
+    added: tuple[str, ...]
+    removed: tuple[str, ...]
+    old_nick: str
+    nick: str | None
+
+
 _run: ContextVar[SyncStats | None] = ContextVar("sync_run", default=None)
+_planned: ContextVar[list[PlannedEdit] | None] = ContextVar("dry_run", default=None)
 
 
 @contextmanager
@@ -97,6 +109,20 @@ def waiting_for_staff() -> Generator[None, None, None]:
         stats = _run.get()
         if stats is not None:
             stats.staff_wait_s += time.perf_counter() - started
+
+
+@contextmanager
+def dry_run(enabled: bool = True) -> Generator[list[PlannedEdit], None, None]:
+    """Record every member write made inside the block instead of sending it, when `enabled`."""
+    planned: list[PlannedEdit] = []
+    if not enabled:
+        yield planned
+        return
+    token = _planned.set(planned)
+    try:
+        yield planned
+    finally:
+        _planned.reset(token)
 
 
 async def api_read(read: Awaitable[T]) -> T:
@@ -146,8 +172,7 @@ async def apply_member_changes(
     sent without it, in a second request when Discord refused the first, and
     `NicknameRefusedError` is raised afterwards.
     """
-    guild = member.guild
-    held = [role for role in (guild.get_member(member.id) or member).roles if role != guild.default_role]
+    held = _held_roles(member)
     kept = [role for role in held if role not in remove]
     roles = kept + [role for role in dict.fromkeys(add) if role not in kept]
 
@@ -178,6 +203,11 @@ async def write_nickname(member: discord.Member, nick: str) -> None:
     await _send(member, _Edit(nick=nick))
 
 
+def _held_roles(member: discord.Member) -> list[discord.Role]:
+    guild = member.guild
+    return [role for role in (guild.get_member(member.id) or member).roles if role != guild.default_role]
+
+
 def _may_rename(member: discord.Member) -> bool:
     guild = member.guild
     if member.id == guild.owner_id:
@@ -195,6 +225,11 @@ def _nickname_failed(member: discord.Member) -> None:
 
 async def _send(member: discord.Member, edit: _Edit) -> None:
     log.debug(f"Editing member ({member.id}): {edit}", guild=member.guild)
+    planned = _planned.get()
+    if planned is not None:
+        planned.append(_planned_edit(member, edit))
+        return
+
     stats = _run.get()
     if stats is None:
         await member.edit(**edit)
@@ -210,3 +245,15 @@ async def _send(member: discord.Member, edit: _Edit) -> None:
         raise
     finally:
         stats.discord_s += time.perf_counter() - started
+
+
+def _planned_edit(member: discord.Member, edit: _Edit) -> PlannedEdit:
+    held = _held_roles(member)
+    roles = edit.get("roles", held)
+    return PlannedEdit(
+        member_id=member.id,
+        added=tuple(role.name for role in roles if role not in held),
+        removed=tuple(role.name for role in held if role not in roles),
+        old_nick=member.display_name,
+        nick=edit.get("nick"),
+    )

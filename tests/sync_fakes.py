@@ -2,6 +2,7 @@ from collections.abc import Iterable
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
+from discord import ui
 from discord.utils import MISSING
 from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.franchise_list import FranchiseList
@@ -135,3 +136,53 @@ def agm_franchise() -> FranchiseList:
         gm=FranchiseGM(rsc_name="someone", discord_id=7),
         agms=[FranchiseGM(rsc_name="nickm", discord_id=MEMBER_ID)],
     )
+
+
+STAFF_ID = 42
+
+
+def sync_channel(guild: MagicMock | None = None) -> MagicMock:
+    """A text channel the bot can post in. `channel.posted` holds each message, and `message.views` each view it showed."""
+    channel = MagicMock(spec=discord.TextChannel)
+    channel.posted = []
+
+    async def send(*, view: ui.LayoutView, **_kwargs) -> MagicMock:
+        message = MagicMock(spec=discord.Message)
+        message.channel = channel
+        message.guild = guild
+        message.views = [view]
+
+        async def edit(*, view: ui.LayoutView, **_kwargs) -> None:
+            message.views.append(view)
+
+        message.edit = AsyncMock(side_effect=edit)
+        channel.posted.append(message)
+        return message
+
+    channel.send = AsyncMock(side_effect=send)
+    return channel
+
+
+def sync_interaction(guild: MagicMock, *, user_id: int = STAFF_ID) -> MagicMock:
+    """A slash command interaction from a staff member, in a channel the bot can post in."""
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = guild
+    interaction.user = MagicMock(spec=discord.Member)
+    interaction.user.id = user_id
+    interaction.user.mention = f"<@{user_id}>"
+    interaction.response.is_done = MagicMock(return_value=True)
+    interaction.response.defer = AsyncMock()
+    interaction.response.send_message = AsyncMock()
+    interaction.edit_original_response = AsyncMock()
+    interaction.followup.send = AsyncMock()
+    interaction.channel = sync_channel(guild)
+    return interaction
+
+
+def view_text(view: ui.LayoutView) -> str:
+    return "\n".join(item.content for item in view.walk_children() if isinstance(item, ui.TextDisplay))
+
+
+def summary_card(interaction: MagicMock) -> str:
+    """The text of the summary card a sync left in the channel."""
+    return view_text(interaction.channel.posted[0].views[-1])

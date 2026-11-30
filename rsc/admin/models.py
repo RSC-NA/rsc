@@ -1,8 +1,8 @@
 from dataclasses import dataclass, field
+from enum import Enum, auto
 
 import discord
 from pydantic import BaseModel, Field
-from rscapi.models.franchise_list import FranchiseList
 
 from rsc.enums import MatchFormat, MatchType
 
@@ -33,6 +33,15 @@ class DepartedReport:
     aborted: str | None = None
 
 
+class NonPlayingChange(Enum):
+    """What `/admin sync nonplaying` does to one member."""
+
+    # Non-playing roles. A GM or AGM keeps their franchise role and prefix.
+    RESET = auto()
+    # Only the Assistant GM role comes off. The API has no AGM record for them.
+    REMOVE_AGM_ROLE = auto()
+
+
 @dataclass
 class NonPlayingSyncPlan:
     """Everything `/admin sync nonplaying` would change, worked out before anyone confirms.
@@ -42,10 +51,14 @@ class NonPlayingSyncPlan:
     """
 
     total: int = 0
-    targets: list[tuple[discord.Member, FranchiseList | None]] = field(default_factory=list)
+    targets: list[discord.Member] = field(default_factory=list)
     losing_prefix: list[discord.Member] = field(default_factory=list)
     agm_role: discord.Role | None = None
     stale_agms: list[discord.Member] = field(default_factory=list)
+
+    def changes(self) -> list[tuple[discord.Member, NonPlayingChange]]:
+        reset = [(m, NonPlayingChange.RESET) for m in self.targets]
+        return reset + [(m, NonPlayingChange.REMOVE_AGM_ROLE) for m in self.stale_agms]
 
 
 class CreateMatchData(BaseModel):

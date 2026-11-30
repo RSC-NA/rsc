@@ -21,6 +21,7 @@ from .sync_fakes import (
     league_player,
     role_names,
     sync_guild,
+    sync_interaction,
     sync_member,
 )
 from .utils import api_error, command_callback, subcommands
@@ -527,18 +528,15 @@ class TestStatusSyncCommandsKeepAnAgm:
         member.guild.get_member = MagicMock(return_value=member)
         mixin = _create_mixin(
             AdminSyncMixIn,
-            total_players=AsyncMock(return_value=1),
             tiers=AsyncMock(return_value=TIERS),
             paged_players=rows,
             agm_franchise_map=AsyncMock(return_value={MEMBER_ID: agm_franchise()}),
         )
-        interaction = _mock_interaction(member.guild)
-        interaction.edit_original_response = AsyncMock()
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm, patch("rsc.admin.sync.CancelView") as progress:
+        interaction = sync_interaction(member.guild)
+        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
             confirm.return_value.prompt = AsyncMock()
             confirm.return_value.wait = AsyncMock()
             confirm.return_value.result = True
-            progress.return_value.cancelled = False
             await command_callback(command)(mixin, interaction, False)
 
     @pytest.mark.parametrize(
