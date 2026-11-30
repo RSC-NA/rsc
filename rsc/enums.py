@@ -145,6 +145,8 @@ class EventAction(StrEnum):
     NAME_CHANGE = "NCH"
     TRANSFER = "TRF"
     UPDATE = "UPD"
+    MEMBER_BANNED = "MBN"
+    MEMBER_UNBANNED = "MUB"
     # Announcement
     LEAGUE_NOTICE = "LNC"
     EVERYONE_NOTICE = "ENC"
@@ -227,6 +229,10 @@ class EventAction(StrEnum):
                 return "Task Failed"
             case EventAction.DISCORD_JOIN_FAILED:
                 return "Discord Join Failed"
+            case EventAction.MEMBER_BANNED:
+                return "Member Banned"
+            case EventAction.MEMBER_UNBANNED:
+                return "Member Unbanned"
             case _:
                 return "Unknown"
 
