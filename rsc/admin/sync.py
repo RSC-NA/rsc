@@ -207,9 +207,16 @@ class AdminSyncMixIn(AdminMixIn):
 
             log.info("Syncing discord roles", guild=guild)
             try:
-                with hold_guild(guild.id, SyncHolder(SyncKind.NIGHTLY, NIGHTLY_HOLDER)), sync_run(SyncKind.NIGHTLY, guild) as stats:
-                    read = await self._read_league(guild)
-                    await self._league_player_job(guild, SyncKind.NIGHTLY, read, devleague=True).run(stats)
+                with hold_guild(guild.id, SyncHolder(SyncKind.NIGHTLY, NIGHTLY_HOLDER)):
+                    with sync_run(SyncKind.NIGHTLY, guild) as stats:
+                        read = await self._read_league(guild)
+                        await self._league_player_job(guild, SyncKind.NIGHTLY, read, devleague=True).run(stats)
+                    with sync_run(SyncKind.NONPLAYING, guild) as stats:
+                        if read.has_playing_member():
+                            job = await self._nonplaying_job(guild, read, await plan_nonplaying(guild, read))
+                            await job.run(stats)
+                        else:
+                            log.warning("No league players were read from the API. Skipping the non-playing pass.", guild=guild)
             except SyncAlreadyRunningError as exc:
                 log.warning("Skipping the nightly sync. %s", exc, guild=guild)
             except (RscException, RuntimeError) as exc:

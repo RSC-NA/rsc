@@ -727,6 +727,7 @@ class TestNightlySyncIsolatesMembers:
         mixin.tiers = AsyncMock(return_value=[])
         mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={}))
         mixin.should_get_devleague_role = AsyncMock(return_value=False)
+        mixin._get_welcome_roles = AsyncMock(return_value=[])
         mixin.effective_players = MagicMock(return_value=_rows(*rows))
 
         forbidden = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
@@ -743,6 +744,74 @@ class TestNightlySyncIsolatesMembers:
         assert "above the bot" in warnings[0]
         assert "111" in warnings[0]
         assert len([r for r in caplog.records if "Sync summary. kind=nightly" in r.getMessage()]) == 1
+
+
+class TestNightlyNonPlayingPass:
+    @pytest.fixture
+    def guild(self):
+        return sync_guild()
+
+    @staticmethod
+    async def _nightly(guild, members, rows, caplog):
+        guild.members = members
+        guild.get_member = MagicMock(side_effect={m.id: m for m in members}.get)
+        mixin = _create_mixin(
+            bot=MagicMock(guilds=[guild]),
+            tiers=AsyncMock(return_value=TIERS),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
+            should_get_devleague_role=AsyncMock(return_value=False),
+            _get_welcome_roles=AsyncMock(return_value=[]),
+            effective_players=MagicMock(return_value=_rows(*rows)),
+            paged_members=MagicMock(),
+        )
+        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+            await AdminSyncMixIn.sync_discord_roles.coro(mixin)
+        return mixin, [r.getMessage() for r in caplog.records if "Sync summary." in r.getMessage()]
+
+    async def test_the_non_playing_pass_runs_after_the_player_sync_on_the_same_read(self, guild, caplog):
+        playing = _member(guild, MEMBER_ID, held=[const.LEAGUE_ROLE, const.FREE_AGENT_ROLE, "Premier", "PremierFA"], nick="FA | nickm")
+        dropped = _member(guild, 111, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
+        no_row = _member(guild, 222, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
+        rows = [league_player(Status.FREE_AGENT), _league_player(111, Status.DROPPED)]
+
+        mixin, lines = await self._nightly(guild, [playing, dropped, no_row], rows, caplog)
+
+        nightly, nonplaying = lines
+        assert "kind=nightly visited=1 changed=0 " in nightly
+        assert "kind=nonplaying visited=2 changed=2 requests={'edit': 2} " in nonplaying
+        for stripped in (dropped, no_row):
+            assert role_names(stripped) == {const.FORMER_PLAYER_ROLE}
+        assert mixin.effective_players.call_count == 1
+        assert mixin.tiers.await_count == 1
+        assert mixin.franchise_staff.await_count == 1
+        mixin.paged_members.assert_not_called()
+
+    @pytest.mark.parametrize(
+        ("status", "held"),
+        [
+            (Status.ROSTERED, [const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"]),
+            (Status.IR, [const.LEAGUE_ROLE, const.IR_ROLE, OCEAN_ROLE, "Premier"]),
+            (Status.FREE_AGENT, [const.LEAGUE_ROLE, const.FREE_AGENT_ROLE, "Premier", "PremierFA"]),
+            (Status.PERM_FA, [const.LEAGUE_ROLE, const.PERM_FA_ROLE, "Premier", "PremierFA"]),
+            (Status.DRAFT_ELIGIBLE, [const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Premier"]),
+            (Status.PERMFA_W, [const.LEAGUE_ROLE, const.PERM_FA_WAITING_ROLE]),
+        ],
+    )
+    async def test_a_playing_member_loses_an_agm_role_the_api_does_not_list(self, guild, caplog, status, held):
+        """The non-playing sync used to sweep this role. A playing member is the player sync's now."""
+        playing = _member(guild, MEMBER_ID, held=[*held, const.AGM_ROLE], nick="OCE | nickm")
+
+        await self._nightly(guild, [playing], [league_player(status)], caplog)
+
+        assert role_names(playing) == set(held)
+
+    async def test_a_read_with_no_playing_members_changes_nobody(self, guild, caplog):
+        member = _member(guild, 111, held=[const.LEAGUE_ROLE, OCEAN_ROLE], nick="OCE | someone")
+
+        _, lines = await self._nightly(guild, [member], [_league_player(222, Status.DROPPED)], caplog)
+
+        assert discord_requests(member) == 0
+        assert "kind=nonplaying visited=0 changed=0 " in lines[1]
 
 
 class TestSyncSummaryLine:
