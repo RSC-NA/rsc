@@ -31,7 +31,7 @@ The rest of the package is code other modules call: the bot's single rate-limite
 | Split long text into messages | `Pagify` ([pagify.py](../../rsc/utils/pagify.py)), which also escapes `@everyone`/`@here` by default. |
 | Escape or sanitise user text | `utils.escape` (mass mentions, markdown) and [filters.py](../../rsc/utils/filters.py) (`filter_urls`, `filter_invites`, `filter_mass_mentions`, `filter_various_mentions`, `escape_spoilers`, `normalize_smartquotes`). |
 | Refresh an autocomplete name cache | `merge_name_cache(cached, names, full_refresh=...)` ([cache.py](../../rsc/utils/cache.py)): a full refresh replaces, a filtered one only adds, always de-duplicated. |
-| Draw an image | [images.py](../../rsc/utils/images.py): `getProgressBar` (used by admin sync) and `signup_banner_file` (the animated sign-up banner, rendered off the event loop). [champions_banner.py](../../rsc/utils/champions_banner.py): `champions_banner_bytes`, the animated confetti banner on the champions card `/reportmatch` posts for a won final. |
+| Draw an image | [images.py](../../rsc/utils/images.py): `signup_banner_file` (the animated sign-up banner, rendered off the event loop). [champions_banner.py](../../rsc/utils/champions_banner.py): `champions_banner_bytes`, the animated confetti banner on the champions card `/reportmatch` posts for a won final. |
 | Resize an uploaded image | `resize_image`, `img_to_thumbnail`. |
 
 ## Commands

@@ -1,14 +1,12 @@
 """Pillow-backed image helpers.
 
 None of this had coverage before, which meant a Pillow upgrade could only be
-validated by hand. The progress bar in particular builds its fonts at import
-time, so a FreeType regression breaks bot startup rather than one command.
+validated by hand.
 """
 
 import io
 
-import discord
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image
 
 from rsc.utils import images
 from rsc.utils.utils import img_to_thumbnail, resize_image
@@ -25,97 +23,10 @@ def _open(data: bytes) -> Image.Image:
     return Image.open(io.BytesIO(data))
 
 
-def _file_bytes(f: discord.File) -> bytes:
-    f.fp.seek(0)
-    return f.fp.read()
-
-
 class TestFonts:
     def test_bundled_fonts_exist(self):
         assert images.RSC_FONT.is_file()
         assert images.RSC_FONT_BOLD.is_file()
-
-    def test_fonts_load_at_import(self):
-        # These are module level, so a FreeType or OTF parsing regression takes
-        # down `import rsc.utils.images` and with it the whole cog.
-        for font in (images.FONT_12, images.FONT_16, images.FONT_22, images.FONT_32):
-            assert isinstance(font, ImageFont.FreeTypeFont)
-
-        assert images.FONT_32.size > images.FONT_12.size
-
-
-class TestDrawProgressBar:
-    def test_returns_the_draw_it_was_given(self):
-        canvas = Image.new("RGBA", (275, 50))
-        draw = ImageDraw.Draw(canvas)
-
-        assert images.drawProgressBar(draw, x=10, y=10, w=225, h=30, progress=0.5) is draw
-
-    def test_progress_changes_the_pixels(self):
-        def render(progress: float) -> bytes:
-            canvas = Image.new("RGBA", (275, 50))
-            images.drawProgressBar(ImageDraw.Draw(canvas), x=10, y=10, w=225, h=30, progress=progress)
-            return canvas.tobytes()
-
-        assert render(0.0) != render(1.0)
-
-    def test_bounds_label_differs_from_percentage_label(self):
-        # The two branches of the label render different text through FONT_16.
-        def render(bounds) -> bytes:
-            canvas = Image.new("RGBA", (275, 50))
-            images.drawProgressBar(
-                ImageDraw.Draw(canvas),
-                x=10,
-                y=10,
-                w=225,
-                h=30,
-                progress=0.5,
-                progress_bounds=bounds,
-            )
-            return canvas.tobytes()
-
-        assert render(None) != render((50, 100))
-
-    def test_custom_colors_are_applied(self):
-        def render(fg) -> bytes:
-            canvas = Image.new("RGBA", (275, 50))
-            images.drawProgressBar(ImageDraw.Draw(canvas), x=10, y=10, w=225, h=30, progress=0.5, fg=fg)
-            return canvas.tobytes()
-
-        assert render((0, 102, 153)) != render((153, 102, 0))
-
-
-class TestGetProgressBar:
-    def test_returns_a_readable_discord_file(self):
-        # getProgressBar builds the buffer inside a `with io.BytesIO()` block and
-        # returns a File wrapping it. That only survives because discord.File
-        # stubs out fp.close(). If that ever changes the buffer arrives closed.
-        f = images.getProgressBar(x=10, y=10, w=225, h=30, progress=0.5)
-
-        assert isinstance(f, discord.File)
-        assert not f.fp.closed
-        assert _file_bytes(f)
-
-    def test_output_is_a_valid_png(self):
-        f = images.getProgressBar(x=10, y=10, w=225, h=30, progress=0.5)
-
-        img = _open(_file_bytes(f))
-        assert img.format == "PNG"
-        assert img.size == (275, 50)
-        assert img.mode == "RGBA"
-
-    def test_filename_matches_the_embed_attachment_url(self):
-        # rsc/admin/sync.py points its embed at `attachment://progress.jpeg`, so
-        # the name is load bearing even though the payload is really a PNG.
-        assert images.getProgressBar(x=10, y=10, w=225, h=30).filename == "progress.jpeg"
-
-    def test_renders_across_the_whole_progress_range(self):
-        rendered = [
-            _open(_file_bytes(images.getProgressBar(x=10, y=10, w=225, h=30, progress=p, progress_bounds=(int(p * 100), 100)))).tobytes()
-            for p in (0.0, 0.5, 1.0)
-        ]
-
-        assert len(set(rendered)) == 3
 
 
 class TestResizeImage:
