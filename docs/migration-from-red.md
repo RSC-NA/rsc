@@ -47,7 +47,7 @@ A text you can post to staff a few days before:
 
 2. Open the `migrate-off-red` pull request and wait for CI to pass on it. Do not merge yet.
 
-3. Run sections 1 to 11 of the [release test checklist](plans/red-migration/release-test-checklist.md) on the tip of the branch, on the dev bot or a staging bot.
+3. Run sections 1 to 11 and section 14 of the [release test checklist](plans/red-migration/release-test-checklist.md) on the tip of the branch, on the dev bot or a staging bot.
 
 4. Run the rehearsal in section 12 of the checklist. It is this page, run on the dev box or a staging host against a copy of production's settings. Do not run the rehearsal on the production host. Its database would make the real import refuse to write.
 
@@ -105,7 +105,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git -C ~/repos/rsc status --short
    ```
 
-   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it.
+   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it. Read it here and do not take it from a plan or an older note. Production was at `967c01b` when the migration started on 2026-11-04, and it has been updated since.
 
 5. Check the other two Red instances, so you can confirm later that they were not touched.
 
@@ -203,7 +203,7 @@ Never start the new bot while Red runs. Both use one token, and two processes on
    .venv/bin/python -c 'from rsc.tree import SYNCED_COMMANDS; print(*sorted(SYNCED_COMMANDS))'
    ```
 
-   The only differences should be `dev`, which is new, and `intenttoplay`, which no code answers. The list was taken from production on 2026-11-04. If staff enabled a command in Red since then, it is in Red's list and missing here, and the first sync would remove it from Discord. Add it to `SYNCED_COMMANDS` in `rsc/tree.py` on `master` before the day. A command that is here and not in Red's list would become visible to members. Decide whether you want that, and move it to `UNPUBLISHED_COMMANDS` if not.
+   The only differences should be `dev`, which is new, and `intenttoplay`, which no code answers. The list was taken from production on 2026-11-04. The code production has taken since then, up to `master` at `fa87610` on 2026-12-01, added, removed and renamed no top-level command. If staff enabled a command in Red since then, it is in Red's list and missing here, and the first sync would remove it from Discord. Add it to `SYNCED_COMMANDS` in `rsc/tree.py` on `master` before the day. A command that is here and not in Red's list would become visible to members. Decide whether you want that, and move it to `UNPUBLISHED_COMMANDS` if not.
 
 3. Write `.env`. This command reads the token from Red's settings and the Sentry DSN from Red's unit, generates a database password, and writes the file with mode 0600. It prints the names of the values it wrote and no value. It refuses to overwrite an existing `.env`.
 
@@ -275,7 +275,7 @@ Never start the new bot while Red runs. Both use one token, and two processes on
    .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/preview.json
    ```
 
-   The report starts with these lines. The numbers in it change as Red stores more. On the 2026-11-04 export they were 552 keys, 546 imported, 4 default and 2 stale.
+   The report starts with these lines. The numbers in it change as Red stores more, so read them from this run. As an example, the export of 2026-11-04 gave 552 keys, 546 imported, 4 default and 2 stale. Production has run for weeks since, on newer code, and that export must not be imported.
 
    ```
    leaf keys stored: <n>
@@ -288,7 +288,7 @@ Never start the new bot while Red runs. Both use one token, and two processes on
 
    Then come the rows each table would get, then the stale keys, and last `anomalies (0):`. The two stale keys are `LLM[<guild ID>].SimilarityCount` and `LLM[<guild ID>].SimilarityThreshold`, which no code reads.
 
-   If `unaccounted` is above 0, the command ends with `Some stored keys are unaccounted for. Nothing was written.` and exits 1. Red stores a key the importer does not know, most likely because Red runs a newer commit than the one the migration started from. Stop here and fix the importer on `master`. If `anomaly` is above 0, read each line under `anomalies`. It names the key and says what the importer drops or repairs. Decide whether that loss is acceptable before the day.
+   If `unaccounted` is above 0, the command ends with `Some stored keys are unaccounted for. Nothing was written.` and exits 1. Red stores a key the importer does not know. Production runs newer code than the migration started from. That code, up to `master` at `fa87610`, registers no key the importer lacks, so the key comes from a later commit or from a stale entry. Stop here and fix the importer on `master`. If `anomaly` is above 0, read each line under `anomalies`. It names the key and says what the importer drops or repairs. Decide whether that loss is acceptable before the day.
 
 7. Install the unit, edited for this host, and leave it disabled. The command writes the copy with the two lines that name the host already changed. The file in the checkout stays as it is, because `/dev update` refuses a checkout with uncommitted changes.
 
@@ -360,7 +360,7 @@ If something in this section goes wrong, the way back is short. Stop the new bot
    env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json --apply
    ```
 
-   The report from step 4 prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write`. On the 2026-11-04 export it was 499.
+   The report from step 4 prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write`. As an example, on the export of 2026-11-04 it was 499.
 
    If the command ends with `The database already holds rows in ...`, see [The importer refuses to write](#the-importer-refuses-to-write).
 

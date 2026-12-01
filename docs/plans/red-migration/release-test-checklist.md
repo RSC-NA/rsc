@@ -2,13 +2,13 @@
 
 Everything to test on the final build before the bot is cut over from Red. This is a running list. Items are added as the migration finds things worth checking, and nothing is ticked until it has passed on the final build, even if it was seen working earlier.
 
-Run sections 1 to 11 on the dev bot or a staging bot. Section 11 also needs a machine with systemd and `sudo`. Sections 12 and 13 need the production host. Where an item was already seen working during development, the note says when and on what.
+Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 also needs a machine with systemd and `sudo`. Sections 12 and 13 need the production host. Where an item was already seen working during development, the note says when and on what.
 
 ## 1. Automated gates, on a clean checkout of the release commit
 
 - [ ] `uv sync --locked --all-groups` succeeds.
 - [ ] `uv run ruff check .` and `uv run ruff format --check .` pass.
-- [ ] `uv run ty check` passes.
+- [ ] `uvx pre-commit run --all-files` passes. Its `ty` hook is the type check gate, at the version `.pre-commit-config.yaml` pins. `uv run ty check` runs whatever `ty` is on `PATH`.
 - [ ] `uv run pytest -n auto` passes. Record the test count.
 - [ ] `uv run python -m rsc --check` prints "Preflight passed".
 - [ ] `uv run python scripts/red_remaining.py --gate` exits 0.
@@ -255,3 +255,49 @@ The whole procedure, with the rehearsal instance's data:
 - [ ] The morning after, the scheduled `db_backup.sh` run left a new dump and a clean log. Cron's `PATH` is shorter than the shell's, so the run by hand does not prove it.
 - [ ] Watch the first match night, and keep the Red data folder and the old unit until it has passed.
 - [ ] Before the bot is moved back to `~/repos/rsc`, neither other Red instance is started from that folder. If one is, the bot stays in `~/repos/rsc-new`.
+
+## 14. What `master` brought in December 2026
+
+The branch was caught up with `master` on 2026-12-01 ([master-catchup.md](master-catchup.md)). Production already runs these features on Red, so each check here is that the new bot does what production does today. Run them on the dev bot or a staging bot, on the test server. The sync checks in detail are in the [sync rework test checklist](../sync-rework-test-checklist.md). Run its **Test server** checks too, and do not copy them here.
+
+Role sync as a job:
+
+- [ ] `/admin sync players` replies that the sync started, then posts one progress message with a Cancel button in the same channel. The message changes at most once every 15 seconds.
+- [ ] Cancel on the progress message stops the run before the next member. The summary card that replaces the message has a red stripe.
+- [ ] A run left to finish replaces the progress message with a summary card. It shows the members checked, changed and failed, the Discord requests and the time taken. The stripe is green when no member failed.
+- [ ] `rsc.log` has one line `Sync summary. kind=players` for that run, from the logger `rsc.transactions.writer`, not `red.rsc.transactions.writer`.
+- [ ] Run `/admin sync players` twice in a row. The second run's line has `changed=0` and `requests={}`.
+- [ ] Start a second `/admin sync` command while one runs. It is refused with a reply that names who started the first one and when.
+- [ ] `/admin sync players dryrun:True` changes no member. Its card has a blue stripe, and a paged list of the members it would change follows it.
+- [ ] Restart the bot while a sync runs. After the restart a new sync starts at once and is not refused, and it finishes what the first left.
+
+The nightly sync:
+
+- [ ] After 07:00 UTC, `rsc.log` has `Syncing discord roles`, then one `Sync summary. kind=nightly` line, then one `Sync summary. kind=nonplaying` line for the non-playing pass. The nightly sync runs for one server only (`NIGHTLY_GUILD_ID` in `rsc/admin/sync.py`), so check this on the bot that is in that server, which is production in section 13.
+- [ ] A staff sync that is running at 07:00 UTC makes the nightly sync log `Skipping the nightly sync.` as a warning and run nothing.
+
+Sign-up bans:
+
+- [ ] `/admin members ban` on a test member, after the confirm, turns their rows to Banned. Each release in this league posts a plain RELEASED card in the transactions channel, and the card does not mention the ban.
+- [ ] The banned member runs `/signup`, `/permfa` and `/intent declare`. Each shows the ban notice with the end date, or "permanently" for a ban with no end date. None shows the staff note.
+- [ ] `/admin members bans` shows the ban with who made it and the note, visible only to the staff member.
+- [ ] `/admin members unban` lifts the ban. The member can then open `/signup`.
+- [ ] The ban's `MBN` event re-syncs the member's roles. With `/rsc events private` off, nothing is posted in the events channel for it.
+
+League events:
+
+- [ ] With `/rsc events private` off, a private event is still read. `/rsc events status` shows the cursor moving past it, and it is not posted. With the setting on, the next private event is posted.
+
+Smaller fixes:
+
+- [ ] A member with neither Manage Server nor the Numbers role runs `/numbers peaks`. The reply is "You do not have permission to run this command." A member with the role gets the result.
+- [ ] `/addrole` and `/removerole` answer within Discord's 3 seconds and then show the result, on a member in a large server.
+- [ ] `/admin intents ping` posts the role mention and the saved message as one message. With a saved message too long for one message, it replies with an error and posts nothing.
+- [ ] `/admin members signup` on a member who has never had the Dev League Interest role adds it, because a new sign-up is Draft Eligible. Remove the role by hand and run `/admin sync member` on them. The role does not come back, because `/admin sync` never adds it.
+- [ ] The Dev League grant in the nightly sync runs only on the bot in the nightly server, so check it on production in section 13. A rostered player who has never had the role does not get it from the nightly sync. After they are cut to free agent, the next nightly sync gives it once.
+
+The command list:
+
+- [ ] `uv run python -m rsc.command_reference` leaves `docs/commands.md` unchanged (`git status` prints nothing). The page lists `/dev` and none of the six unpublished commands as commands.
+- [ ] `python -m rsc --check` refuses a command list Discord would reject. In a scratch copy of the checkout, set `MAX_COMMAND_SIZE` in `rsc/command_limits.py` to 5000 and run it. It prints `Discord would refuse the command list. /admin is <n> characters, over Discord's 5000` and exits 1.
+- [ ] On a bot whose last sync was from a build before the catch-up, the `/dev update` report says "The command list differs from the last sync." and tells you to run `/dev sync`. The catch-up changed descriptions and one option type. After `/dev sync`, the next report says the list matches.
