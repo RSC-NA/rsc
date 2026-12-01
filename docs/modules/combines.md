@@ -104,7 +104,7 @@ External services: the combines API at the configured URL (part of the Dev Leagu
 
 ## Gotchas
 
-- The webhook server only binds to `localhost:8008` and the routes have no authentication. The website (or a proxy) must reach the bot on the same host. If the port is taken the bot logs an error and the webhooks are dead until the next reload.
+- The webhook server only binds to `localhost:8008` and the routes have no authentication. The website (or a proxy) must reach the bot on the same host. If the port is taken the bot logs an error and the webhooks are dead until the next restart.
 - `/combines_match` answers 200 before any channel exists. Channel creation failures only show up in the bot log.
 - If the bot restarts during the 30 second grace period, the voice channels are never deleted. Use `/combinemanager teardown`.
 - The lobby card is only posted if a channel named `combines-announcements` exists somewhere in the server. Without it the voice channels are still created, but there is no card and no DMs.

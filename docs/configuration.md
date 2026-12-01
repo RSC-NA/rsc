@@ -51,14 +51,14 @@ Only the bot owner can run these. Without them, nothing league-related works in 
 
 | Setting | Key | Command |
 |---|---|---|
-| API URL, e.g. `https://www.rscna.com/api/v1` | `ApiUrl` | `/rsc url` |
-| API key | `ApiKey` | `/rsc key` |
+| API URL, e.g. `https://www.rscna.com/api/v1` | `api_url` | `/rsc url` |
+| API key | `api_key` | `/rsc key` |
 | Both at once, in a form | | `/rsc setup` |
-| Which RSC league this server is | `League` | `/rsc league` (pick from a list) |
-| Server time zone, used for match days, DM schedules and daily caps | `TimeZone` (default `UTC`) | `/rsc timezone` |
-| ModMail bot players are pointed to | `ModmailBot` (default is RSC's ModMail bot) | `/rsc modmailbot` |
+| Which RSC league this server is | `league` | `/rsc league` (pick from a list) |
+| Server time zone, used for match days, DM schedules and daily caps | `time_zone` (default `UTC`) | `/rsc timezone` |
+| ModMail bot players are pointed to | `modmail_bot` (default is RSC's ModMail bot) | `/rsc modmailbot` |
 
-Check them with `/rsc settings`. Changing the URL or key rebuilds the API connection immediately; tier, franchise and team caches fill on the next reload.
+Check them with `/rsc settings`. Changing the URL or key rebuilds the API connection immediately; tier, franchise and team caches fill on the next restart.
 
 ## 2. Discord roles and channels the bot expects
 
@@ -83,48 +83,50 @@ Each franchise also needs a `<franchise-name>-transactions` channel (lowercase, 
 
 ## 3. Feature settings
 
+Each key below is a field of that module's settings document in PostgreSQL. The module's page has the full table, with the Red key each field was imported from.
+
 ### Welcome — [welcome](modules/welcome.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `WelcomeChannel` | none | `/welcome channel` |
-| `WelcomeMsg` | none | `/welcome message` (`{member.mention}` is replaced) |
-| `WelcomeRoles` | `[]` | `/welcome roles`, up to 4. Also re-added by cuts and syncs as the default roles |
-| `WelcomeStatus` | `True` | `/welcome toggle`. Turns the message on or off; new members get the roles either way |
+| `channel` | none | `/welcome channel` |
+| `message` | none | `/welcome message` (`{member.mention}` is replaced) |
+| `roles` | `[]` | `/welcome roles`, up to 4. Also re-added by cuts and syncs as the default roles |
+| `status` | `True` | `/welcome toggle`. Turns the message on or off; new members get the roles either way |
 
 ### Transactions — [transactions](modules/transactions.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `TransChannel` | none | `/transactions transactionchannel` |
-| `TransLogChannel` | none | `/transactions logchannel` |
-| `TransRole` | none | `/transactions role`. Committee log posts are skipped if unset |
-| `TransNotifications` | `False` | `/transactions notifications` |
-| `TransGMNotifications` | `False` | `/transactions gmnotifications` |
-| `TransDMs` | `False` | `/transactions toggledm` |
-| `CutMessage` | none | `/transactions cutmsg` |
-| `TradeAnnouncements` | `True` | `/transactions tools tradeannouncements` |
-| `TradeRoleUpdates` | `True` | `/transactions tools traderoleupdates` |
+| `channel` | none | `/transactions transactionchannel` |
+| `log_channel` | none | `/transactions logchannel` |
+| `role` | none | `/transactions role`. Committee log posts are skipped if unset |
+| `notifications` | `False` | `/transactions notifications` |
+| `gm_notifications` | `False` | `/transactions gmnotifications` |
+| `dms` | `False` | `/transactions toggledm` |
+| `cut_message` | none | `/transactions cutmsg` |
+| `trade_announcements` | `True` | `/transactions tools tradeannouncements` |
+| `trade_role_updates` | `True` | `/transactions tools traderoleupdates` |
 
 ### Admin — [admin](modules/admin.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `Dates` | none | `/admin dates` (shown by `/dates`, read by the rules assistant) |
-| `AgmMessage` | none | `/admin agm message` |
-| `IntentChannel`, `IntentMissingRole`, `IntentMissingMsg` | none | `/admin intents missingchannel`, `missingrole`, `missingmsg` |
-| `ActivityCheckMissingRole` | none | `/admin inactivecheck role` |
-| `RetireAuditEnabled` | `True` | `/admin retire audit` |
+| `dates` | none | `/admin dates` (shown by `/dates`, read by the rules assistant) |
+| `agm_message` | none | `/admin agm message` |
+| `intent_channel`, `intent_missing_role`, `intent_missing_msg` | none | `/admin intents missingchannel`, `missingrole`, `missingmsg` |
+| `activity_check_missing_role` | none | `/admin inactivecheck role` |
+| `retire_audit_enabled` | `True` | `/admin retire audit` |
 
 ### Match reporting (ballchasing) — [ballchasing](modules/ballchasing.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `AuthToken` | none | `/ballchasing key`. Checked with ballchasing before saving, and takes effect immediately |
-| `TopLevelGroup` | none | `/ballchasing toplevelgroup` |
-| `ReportCategory` | none | `/ballchasing category` (holds the `<tier>-score-reporting` channels) |
-| `LogChannel` | none | `/ballchasing log` |
-| `ManagerRole` | none | `/ballchasing manager` |
+| `auth_token` | none | `/ballchasing key`. Checked with ballchasing before saving, and takes effect immediately |
+| `top_level_group` | none | `/ballchasing toplevelgroup` |
+| `report_category` | none | `/ballchasing category` (holds the `<tier>-score-reporting` channels) |
+| `log_channel` | none | `/ballchasing log` |
+| `manager_role` | none | `/ballchasing manager` |
 
 ### Events feed — [events](modules/events.md)
 
@@ -132,24 +134,24 @@ Setup commands are bot owner only.
 
 | Key | Default | Command |
 |---|---|---|
-| `EventChannel` | none | `/rsc events channel` |
-| `EventsEnabled` | `False` | `/rsc events toggle` |
-| `EventInterval` | `60` s (30–3600) | `/rsc events interval` |
-| `IncludePrivate` | `False` | `/rsc events private` |
-| `IncludeGlobal` | `True` | `/rsc events global` |
-| `CategoryFilter`, `ActionFilter`, `SeverityFilter` | `[]` | `/rsc events filter` |
+| `channel` | none | `/rsc events channel` |
+| `enabled` | `False` | `/rsc events toggle` |
+| `interval` | `60` s (30–3600) | `/rsc events interval` |
+| `include_private` | `False` | `/rsc events private` |
+| `include_global` | `True` | `/rsc events global` |
+| `category_filter`, `action_filter`, `severity_filter` | `[]` | `/rsc events filter` |
 
 ### Rules assistant (LLM) — [llm](modules/llm.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `OpenAIKey` | none | `/llm apikey` |
-| `OpenAIOrg` | none | `/llm organization` (needed for `/llm summarize`) |
-| `LLMActive` | `False` | `/llm toggle` |
-| `LLMUserCooldown` | `20` s | `/llm cooldown` |
-| `LLMUserDailyCap`, `LLMGuildDailyCap` | `15`, `400` | `/llm dailycap` |
-| `LLMBlacklist` | none | `/llm blacklist add`, `rm` (channels the assistant ignores) |
-| `LLMPublicAsk` | `True` | No command |
+| `openai_key` | none | `/llm apikey` |
+| `openai_org` | none | `/llm organization` (needed for `/llm summarize`) |
+| `active` | `False` | `/llm toggle` |
+| `user_cooldown` | `20` s | `/llm cooldown` |
+| `user_daily_cap`, `guild_daily_cap` | `15`, `400` | `/llm dailycap` |
+| `blacklist` | none | `/llm blacklist add`, `rm` (channels the assistant ignores) |
+| `public_ask` | `True` | No command |
 
 Models and token limits are code constants in [rsc/llm/config.py](../rsc/llm/config.py).
 
@@ -157,17 +159,17 @@ Models and token limits are code constants in [rsc/llm/config.py](../rsc/llm/con
 
 | Key | Default | Command |
 |---|---|---|
-| `CombinesCategory` | none | `/combinemanager category`. `stop` keeps it. If the category is deleted, `start` and `settings` say so |
-| `CombinesApi` | none | `/combinemanager api`, e.g. `https://devleague.rscna.com/c-api/` |
-| `Active` | `False` | `/combinemanager start`, `stop` |
+| `category` | none | `/combinemanager category`. `stop` keeps it. If the category is deleted, `start` and `settings` say so |
+| `api_url` | none | `/combinemanager api`, e.g. `https://devleague.rscna.com/c-api/` |
+| `active` | `False` | `/combinemanager start`, `stop` |
 
 ### Dev League — [devleague](modules/devleague.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `DevLeagueCategory` | none | `/devleaguemanager category` |
-| `DevLeagueAnnounceChannel` | none | `/devleaguemanager announcements`. Without it there are no lobby cards or DMs |
-| `Active` | `False` | `/devleaguemanager enable`, `disable` |
+| `category` | none | `/devleaguemanager category` |
+| `announce_channel` | none | `/devleaguemanager announcements`. Without it there are no lobby cards or DMs |
+| `active` | `False` | `/devleaguemanager enable`, `disable` |
 
 The Dev League API URL is fixed in code (`https://devleague.rscna.com`).
 
@@ -175,15 +177,15 @@ The Dev League API URL is fixed in code (`https://devleague.rscna.com`).
 
 | Key | Default | Command |
 |---|---|---|
-| `PrimaryCategory` | none | `/thread category` |
-| `ManagementRole` | none | `/thread role` |
-| `Groups` | `{}` | `/thread groups add`, `rm` (name → category and role) |
+| `primary_category` | none | `/thread category` |
+| `management_role` | none | `/thread role` |
+| `groups` | `{}` | `/thread groups add`, `rm` (name → category and role) |
 
 ### Numbers — [numbers](modules/numbers.md)
 
 | Key | Default | Command |
 |---|---|---|
-| `NumbersRole` | none | `/numbers role` |
+| `role` | none | `/numbers role` |
 
 ### Modules with no settings
 

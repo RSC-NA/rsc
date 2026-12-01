@@ -20,7 +20,7 @@ The `/ballchasing` group holds the server settings for all of this.
 3. `/ballchasing category` with the category that holds the score-reporting channels. Each tier needs a text channel named `<tier>-score-reporting` (lowercase tier name, for example `elite-score-reporting`) in that category.
 4. `/ballchasing log` with the stats committee channel, where upload failures are reported.
 5. `/ballchasing manager` with the stats committee role. Members with it may use `override` on `/reportmatch`.
-6. Reload the cog or restart the bot so the ballchasing client is built with the new key (see Gotchas). Then run `/ballchasing ping` to confirm the key works, and `/ballchasing settings` to review everything.
+6. Run `/ballchasing ping` to confirm the key works, and `/ballchasing settings` to review everything. `/ballchasing key` replaces the server's ballchasing client at once, so no restart is needed (see Gotchas).
 
 **Players and GMs** report matches:
 
@@ -147,7 +147,7 @@ The banner takes about two seconds of CPU to draw, so it doesn't add to the wait
 ### Invariants
 
 - One reporter per match at a time: the per-match `asyncio.Lock` is reference-counted so waiters keep the same lock. Group creation is serialized per guild. The match lock is always the outer lock.
-- Locks, the group cache and the ledger are in memory only. They reset on reload, and the ledger entries also expire after an hour.
+- Locks, the group cache and the ledger are in memory only. They reset on restart, and the ledger entries also expire after an hour.
 - Fingerprints never use timestamps or the match GUID. A series played in one lobby shares one GUID, so the GUID cannot tell games apart.
 
 ## Gotchas

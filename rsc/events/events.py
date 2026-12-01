@@ -316,7 +316,7 @@ class EventMixIn(RSCMixIn):
     def _in_scope(event: LeagueEventData, league: int | None) -> bool:
         """Whether this guild should act on `event` at all.
 
-        Distinct from `_passes_filter`, which is display only. `IncludeGlobal`
+        Distinct from `_passes_filter`, which is display only. `include_global`
         widens the query from `league=<id>` to `guild_id=<guild>`, and that is an
         inner join on `league.guild_id` - so any *other* league sharing this
         guild comes back too. Those events must not reach dispatch or a handler:
@@ -324,7 +324,7 @@ class EventMixIn(RSCMixIn):
         this guild's transaction channel.
 
         Global events (`league is None`) are in scope by definition. They are the
-        reason `IncludeGlobal` exists.
+        reason `include_global` exists.
 
         `league is None` means the guild has no league configured, which is a
         setup error already logged by `_setup_guild`. Scope everything in

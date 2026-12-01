@@ -85,20 +85,20 @@ All commands are in the `/transactions` group, which is server-only. The group's
 | Command | Who can run it | What it does |
 | --- | --- | --- |
 | `/transactions settings` | Manage Server | Shows every setting below. |
-| `/transactions transactionchannel <channel>` | Manage Server | Sets `TransChannel`. |
-| `/transactions logchannel <channel>` | Manage Server | Sets `TransLogChannel`. |
-| `/transactions role <role>` | Manage Server | Sets `TransRole`. |
-| `/transactions notifications` | Manage Server | Toggles `TransNotifications`. |
-| `/transactions gmnotifications` | Manage Server | Toggles `TransGMNotifications`. |
-| `/transactions toggledm` | Manage Server | Toggles `TransDMs`. |
-| `/transactions cutmsg` | Manage Server | Opens a form (up to 4,000 characters) and saves it as `CutMessage`. |
+| `/transactions transactionchannel <channel>` | Manage Server | Sets `channel`. |
+| `/transactions logchannel <channel>` | Manage Server | Sets `log_channel`. |
+| `/transactions role <role>` | Manage Server | Sets `role`. |
+| `/transactions notifications` | Manage Server | Toggles `notifications`. |
+| `/transactions gmnotifications` | Manage Server | Toggles `gm_notifications`. |
+| `/transactions toggledm` | Manage Server | Toggles `dms`. |
+| `/transactions cutmsg` | Manage Server | Opens a form (up to 4,000 characters) and saves it as `cut_message`. |
 
 ### `/transactions tools`
 
 | Command | Who can run it | What it does |
 | --- | --- | --- |
-| `/transactions tools tradeannouncements` | Manage Server | Toggles `TradeAnnouncements` for website trades. Trades run with `/transactions trade` are not affected. |
-| `/transactions tools traderoleupdates` | Manage Server | Toggles `TradeRoleUpdates` for website trades. When off, traded players keep their old franchise role and prefix until a sync is run. |
+| `/transactions tools tradeannouncements` | Manage Server | Toggles `trade_announcements` for website trades. Trades run with `/transactions trade` are not affected. |
+| `/transactions tools traderoleupdates` | Manage Server | Toggles `trade_role_updates` for website trades. When off, traded players keep their old franchise role and prefix until a sync is run. |
 | `/transactions tools processtrade <transaction_id> [roles]` | Manage Server | Recovery path. Fetches a transaction by ID, posts its trade card, and (by default) reapplies roles and nicknames for the traded players. Use it when a website trade was never announced. |
 | `/transactions tools clearsublist` | Manage Server | Empties the bot's recorded sub list. The API is not touched. |
 | `/transactions tools validatefutures <franchise>` | Manage Roles (default) | Asks the API to validate one franchise's future pick board and shows any violations. |
@@ -128,9 +128,9 @@ The module also relies on Discord roles found by name: "Subbed Out", "IR", "Capt
 ## Background work
 
 - **`expire_sub_contract_loop`** runs daily at 17:00 UTC (the code comment says noon Eastern, ignoring daylight saving). For each guild, every recorded sub made before midnight today in the guild timezone gets a CONTRACT EXPIRED card in the transactions channel (if one is set), is removed from the `substitutes` table, and the starter loses "Subbed Out". It does not call the API. An error handler logs the crash and restarts the loop.
-- **`on_raw_member_remove` listener (auto-retire):** when anyone leaves, the bot looks them up in the API. If they are a league player who is still active (not Former, Dropped or Banned), it retires them with the bot as executor, `override=True` and the note "Player left the RSC discord server". It tries up to 3 times (waiting 2s, then 5s) on retryable failures (408, 425, 429, 5xx, transport errors). After a reply that does not verify, it reads the player back before retrying, so it never creates a duplicate retirement. An API refusal with code `player_not_in_league` counts as success. For any other refusal the bot reads the player back, and a player the API already shows as not playing, or has no record of, counts as success too. If retirement fails, or the guild has no API or league set, it posts "Automatic Retirement Failed" to the league events channel ([events](./events.md)), which tells staff to run `/admin retire departed`. On success, and only if the player had a team and their status was Rostered, Renewed, IR, AGM IR or Unsigned GM, it posts a leave notice (with kicker and reason from the audit log, if any) to the committee log channel if `TransNotifications` is on, and to the franchise's transactions channel pinging the GM if `TransGMNotifications` is on. Every log line from this flow starts with `auto-retire:`.
-- **Website trades:** the [events](./events.md) poller dispatches each `PLAYER_TRADED` league event to `process_trade_event` in [trade_announce.py](../../rsc/transactions/trade_announce.py). It ignores events from other leagues and transactions that are not trades. It posts the trade card unless announcements are off, the event is more than 6 hours old, or the ID is already claimed in `announced_trades`. It claims the ID before posting, so a crash between the two can miss an announcement but never double-post one, and two handlers given the same trade at once post it once. Separately, if `TradeRoleUpdates` is on, it reapplies roles with a 0.5s pause between players. Parse failures, post failures and role errors are reported to the league events channel.
-- **DMs:** the cut message is sent with `member.send` directly when `/transactions cut` runs with `announce` true, `TransDMs` on and a `CutMessage` set.
+- **`on_raw_member_remove` listener (auto-retire):** when anyone leaves, the bot looks them up in the API. If they are a league player who is still active (not Former, Dropped or Banned), it retires them with the bot as executor, `override=True` and the note "Player left the RSC discord server". It tries up to 3 times (waiting 2s, then 5s) on retryable failures (408, 425, 429, 5xx, transport errors). After a reply that does not verify, it reads the player back before retrying, so it never creates a duplicate retirement. An API refusal with code `player_not_in_league` counts as success. For any other refusal the bot reads the player back, and a player the API already shows as not playing, or has no record of, counts as success too. If retirement fails, or the guild has no API or league set, it posts "Automatic Retirement Failed" to the league events channel ([events](./events.md)), which tells staff to run `/admin retire departed`. On success, and only if the player had a team and their status was Rostered, Renewed, IR, AGM IR or Unsigned GM, it posts a leave notice (with kicker and reason from the audit log, if any) to the committee log channel if `notifications` is on, and to the franchise's transactions channel pinging the GM if `gm_notifications` is on. Every log line from this flow starts with `auto-retire:`.
+- **Website trades:** the [events](./events.md) poller dispatches each `PLAYER_TRADED` league event to `process_trade_event` in [trade_announce.py](../../rsc/transactions/trade_announce.py). It ignores events from other leagues and transactions that are not trades. It posts the trade card unless announcements are off, the event is more than 6 hours old, or the ID is already claimed in `announced_trades`. It claims the ID before posting, so a crash between the two can miss an announcement but never double-post one, and two handlers given the same trade at once post it once. Separately, if `trade_role_updates` is on, it reapplies roles with a 0.5s pause between players. Parse failures, post failures and role errors are reported to the league events channel.
+- **DMs:** the cut message is sent with `member.send` directly when `/transactions cut` runs with `announce` true, `dms` on and a `cut_message` set.
 - **Cards** are Components V2 `LayoutView`s with `timeout=None`, but they have no buttons and are not registered as persistent views. Mentions are in `TextDisplay`s so they ping. `allowed_mentions` permits user pings only.
 
 ## How it works

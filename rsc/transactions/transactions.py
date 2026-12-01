@@ -187,7 +187,7 @@ class TransactionMixIn(RSCMixIn):
 
         Nothing but a catch-all wrapper. An exception escaping here would be
         swallowed by discord.py's dispatcher and logged under `discord.client`
-        rather than `red.rsc.transactions`, which is exactly how a missed
+        rather than `rsc.transactions`, which is exactly how a missed
         retirement becomes invisible.
         """
         try:

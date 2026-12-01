@@ -36,7 +36,7 @@ The feature costs money on every question, so spending limits are built in: a pe
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/ask question` | Anyone (server only) | Ask the RSC AI a question. Needs the AI to be enabled, `/ask` to be allowed on the server (`LLMPublicAsk`), and the channel to be off the blacklist. |
+| `/ask question` | Anyone (server only) | Ask the RSC AI a question. Needs the AI to be enabled, `/ask` to be allowed on the server (`public_ask`), and the channel to be off the blacklist. |
 | Mention the bot | Anyone | Same agent as `/ask`, replying in the channel as plain text split into 2000-character messages. |
 
 **`/llm`** (group default permission: Manage Server, server only)
@@ -196,7 +196,7 @@ Rule files live in [rsc/resources/rules/](../../rsc/resources/rules/). Three are
 2. Review the Markdown in `./converted/`, then replace the matching file in `rsc/resources/rules/`, keeping the existing filename. Check OCR mistakes, leftover table-of-contents debris, and the numbered headings.
 3. Keep section rules as Markdown headings with the number in the heading text (`## 1.1 ...`, `### 2.3.1 ...`) so they show up in the table of contents. Keep the `General Glossary` heading and the `"Term" - definition` entry format, or the glossary will come out empty.
 4. Run `uv run pytest tests/test_llm_rulebook.py`. It checks that all three books parse, that some known rules exist (for example `5.7.1` to `5.7.3`, the substitution rules under `5.6.3`, and `3.1` existing in more than one book), and that the Elevated table of contents lists `3.1 Active Committees`.
-5. Reload the cog or restart the bot. The index is built once and kept in memory, and no command rebuilds it.
+5. Restart the bot. The index is built once and kept in memory, and no command rebuilds it.
 
 ### Safety
 
@@ -231,13 +231,13 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 
 ## Gotchas
 
-- `LLMPublicAsk` has no command. If it is ever set to `False`, only a database edit turns `/ask` back on.
+- `public_ask` has no command. If it is ever set to `False`, only a database edit turns `/ask` back on.
 - Ticket summaries need both the OpenAI organization and the key. `/ask` and mentions only need the key.
 - `/llm summarize` does not check whether the AI is enabled, and it is not counted against the cooldown, the caps or `llm_usage`.
 - The ModMail check in `/llm summarize` is commented out. Any private channel or thread that passes the privacy check can be summarized.
 - `/llm blacklist rm` on a channel that is not on the list replies with an error saying so. `add` on a listed channel replies with success and leaves the list as it was.
 - Mentioning the bot inside a reply to another message is ignored on purpose. Users have to start a new message.
-- The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on reload. The daily counts are in the `llm_usage` table and survive a reload.
+- The cooldown lives only in memory (one `CooldownTracker` per cog), so it resets on restart. The daily counts are in the `llm_usage` table and survive a restart.
 - Daily caps count questions, not tokens. Tokens are recorded but never enforced, apart from the 60k ceiling per question.
 - A question counts from the moment it is admitted, so `/llm usage` includes questions that are still being answered. Only an `AgentError` gives the question back. An answer that fails any other way, such as a crash or a bot restart mid-answer, still costs the asker one question, and its tokens are not recorded.
 - `get_team_roster` is marked cacheable, so roster answers can be up to 5 minutes old. The registry comment says data that moves intraday should not be cached.

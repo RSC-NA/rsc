@@ -128,6 +128,8 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 
 A long DM batch is lost by the restart, as it is by any restart. Wait for it to finish first.
 
+The restart also stops a role sync that is running, whether staff started it with `/admin sync` or it is the nightly sync at 07:00 UTC. The sync's job, its progress message and its hold on the server live only in memory, so the progress message stops changing and no summary card is posted. Each member is written in one Discord request, so no member is left half changed. Run the sync again after the update. It writes only the members the first run had not reached. Do not run `/dev update` while a sync is running.
+
 ### What the command does
 
 | Step | What runs | If it fails |

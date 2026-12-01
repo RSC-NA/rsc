@@ -657,7 +657,7 @@ class TestProcessTradeEvent:
         assert len(channel.sent) == 1
 
     async def test_event_from_another_league_is_ignored(self, guild, store):
-        """`IncludeGlobal` scopes by guild, so foreign-league events can arrive."""
+        """`include_global` scopes by guild, so foreign-league events can arrive."""
         channel = make_channel()
         cog = make_cog(store, channel=channel)
 

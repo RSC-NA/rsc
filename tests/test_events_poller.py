@@ -333,7 +333,7 @@ class TestScope:
 
 
 class TestLeagueScoping:
-    """`IncludeGlobal` widens the query from `league=` to `guild_id=`, which is an
+    """`include_global` widens the query from `league=` to `guild_id=`, which is an
     inner join on `league.guild_id` - so another league sharing this guild comes
     back too. Those must not reach dispatch or a handler."""
 
@@ -385,7 +385,7 @@ class TestLeagueScoping:
         assert sorted((await cursor_of(store)).seen_ids) == [6, 7]
 
     async def test_global_events_are_always_in_scope(self, guild, store):
-        """The whole point of `IncludeGlobal`. A null league is not a mismatch."""
+        """The whole point of `include_global`. A null league is not a mismatch."""
         await prime(store, include_global=True)
         poller = make_poller(store, [LeagueEventData(id=6, league=None, category="SYS", action="TMF", severity="ERR")])
 

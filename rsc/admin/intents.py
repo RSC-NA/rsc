@@ -337,7 +337,7 @@ class AdminIntentsMixIn(AdminMixIn):
     async def _build_intent_dm_embed(self, guild: discord.Guild, season: Season, custom_message: str | None = None) -> discord.Embed:
         """Build the DM body sent to players with a missing intent.
 
-        Deliberately does not fall back to the configured `IntentMissingMsg`. That
+        Deliberately does not fall back to the configured `intent_missing_msg`. That
         string is written for `/admin intents ping`, where it is appended after a
         role mention in a channel, so it tends to read wrong as a standalone DM.
         Use the `message` parameter to override this body.

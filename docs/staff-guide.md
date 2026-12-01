@@ -138,4 +138,4 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 
 ### Mass DMs
 
-Everything the bot DMs goes through one queue at about one message every 1.5 seconds, so a DM to a whole tier takes minutes. `/admin dmstatus` shows progress and `/admin dmcancel` stops it. Don't reload the bot during a large batch: queued DMs are dropped.
+Everything the bot DMs goes through one queue at about one message every 1.5 seconds, so a DM to a whole tier takes minutes. `/admin dmstatus` shows progress and `/admin dmcancel` stops it. Don't restart the bot during a large batch: queued DMs are dropped.

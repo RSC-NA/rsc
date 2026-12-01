@@ -341,7 +341,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
     anything per message, and buttons survive a restart.
 
     The season in the custom_id does NOT decide whether the check is still
-    running - it only identifies which prompt was clicked. `ActivityCheckMsgId`
+    running - it only identifies which prompt was clicked. `activity_check_msg_id`
     is the authority on that.
     """
 

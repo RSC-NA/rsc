@@ -109,6 +109,6 @@ Nothing in this package calls the RSC API except `/getreactlist` with `by_tier`,
 - In `/bulkaddrole` and `/bulkremoverole`, the "role too high" and "role at or above Admin" refusals try to answer an interaction that the confirm prompt already answered, so the user sees a failed command rather than the message.
 - `/getallwithrole` ignores `role4` unless `role2` or `role3` is also given.
 - `/userinfo` and `/serverinfo` post publicly in the channel, unlike the other lookup commands.
-- Scheduled and queued DMs live only in memory. A cog reload or restart discards them without sending.
+- Scheduled and queued DMs live only in memory. A restart discards them without sending.
 - `failed_members` covers every feature sharing the queue, not one batch.
 - `get_*_role` helpers raise `ValueError` when the role is missing, and some callers (for example `/devleague optin` and `/combinemanager start`) do not catch it.

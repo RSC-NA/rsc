@@ -77,7 +77,7 @@ The two implementations:
 | | Combines (`CombinesLeague`, [rsc/combines/runner.py](../../rsc/combines/runner.py)) | Dev League (`DevLeague`, [rsc/devleague/runner.py](../../rsc/devleague/runner.py)) |
 |---|---|---|
 | Lobby book (`LobbyKind`) | `COMBINE` | `DEV_LEAGUE` |
-| Announcement channel | any channel named `combines-announcements` | `DevLeagueAnnounceChannel` setting |
+| Announcement channel | any channel named `combines-announcements` | `announce_channel` setting |
 | Channel name tier | as sent (`veteran-81-home`) | slug (`splus-101-home`) |
 | Match link | `https://devleague.rscna.com/combine/<id>` | `https://devleague.rscna.com/match/<id>` |
 | Extra overwrites | `Muted` role: view, no connect/speak | none |
