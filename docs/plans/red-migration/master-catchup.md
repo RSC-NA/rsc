@@ -27,7 +27,7 @@ Measured against the migration:
 - **Lines that merge with no conflict and are wrong on the branch.** Four `self.api_client(guild)` calls in `rsc/members/members.py`, one `self._league.get(guild.id)` in `rsc/admin/members.py`, and `settings.get("IncludePrivate")` in `_passes_filter` in `rsc/events/events.py`, where the branch passes an `EventSettings` object. The last one runs only for a non-public event.
 - **The Dev League grant.** Master's nightly sync reads `should_get_devleague_role`, which the branch replaced with `store.devleague_roles.mark`. That line sits outside every conflict hunk, and the branch's test for it sits inside one.
 - **The environment.** The worktree's environment holds `rscapi` 2.4.0. Run `uv sync --locked --all-groups` after the merge, or every ban test fails at import.
-- **`ty`.** It is not a project dependency, so `uv run ty check` runs whatever is on `PATH`. The pre-commit hook pins `v0.0.97`. A newer `ty` warns that the ignore rule `unresolved-attribute` was renamed. Use the hook as the gate.
+- **`ty`.** It is not a project dependency, so `uv run ty check` runs whatever is on `PATH`. The pre-commit hook pins its own version, which was `v0.0.97` during the merge and is `v1.0.0` since the hook update on 2026-12-01. Use the hook as the gate.
 - **`rsc/events/events.py`.** Do not resolve its five hunks to the branch's side. Master's signatures lost `include_private`, and the branch's calls still pass it.
 
 ## Decisions
@@ -36,6 +36,7 @@ Made by the operator on 2026-12-01:
 
 - The sync rework is already deployed to production. Nothing waits for it.
 - Full LLM payloads are written to the log only in debug mode. Those logs stay rotated, with a cap on their number and total size.
+- Run `pre-commit autoupdate` on the branch as its own change after the merge. Ruff moves from `v0.17.3` to `v0.17.6`, `ty` from `v0.0.97` to `v1.0.0` and the uv hooks from `0.13.7` to `0.13.10`. `ty` 1.0.0 renamed the ignore rule `unresolved-attribute` to `missing-attribute`, so the three ignore comments in `rsc/checks.py` change with the pin.
 
 Made during the catch-up, and open to the operator:
 
@@ -48,7 +49,6 @@ Made during the catch-up, and open to the operator:
 | What does the sync lab refuse to run beside? | A `redbot` process or a `python -m rsc` process | Both hold the token. The `redbot` half goes after the cutover |
 | What happens to a sync that is running when `/dev update` restarts the bot? | Nothing new. It stops, and a rerun converges | `rsc/dev.py` must not import the cog. The operations page says not to update during a sync |
 | `rscapi` floor | `>=2.6.0` | The ban code needs it |
-| `ty` version | Left as it is. The hook's pinned version is the gate | Changing the pin is a tooling change for its own pull request |
 
 ## Order of work
 
