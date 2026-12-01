@@ -35,6 +35,7 @@ from rsc.leagues.effective import is_playing
 from rsc.logs import GuildLogAdapter
 from rsc.transactions import planner
 from rsc.transactions.roles import (
+    claim_devleague_role,
     member_state,
     update_draft_eligible_discord,
     update_free_agent_discord,
@@ -244,8 +245,7 @@ class AdminSyncMixIn(AdminMixIn):
         targets, missing = members_in_guild(guild, [row for row in read.rows if is_playing(row)])
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
-            # Only one grant per career. Claimed and recorded before the role is added.
-            dev = devleague and await self.store.devleague_roles.mark(guild.id, member.id)
+            dev = devleague and await claim_devleague_role(self.store, guild.id, member.id, row)
             await sync_league_row(guild, member, row, tiers=read.tiers, staff=read.staff, devleague=dev)
 
         return SyncJob(kind, guild, targets, sync_one, dry_run=dry_run, skipped=missing)

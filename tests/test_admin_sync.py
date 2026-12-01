@@ -38,6 +38,7 @@ from .sync_fakes import (
     sync_guild,
     sync_interaction,
     sync_member,
+    sync_role,
     view_text,
 )
 from .utils import api_error, command_callback
@@ -1032,34 +1033,59 @@ class TestSyncCommandsRunAsOneJob:
 
 
 class TestNightlySyncDevLeagueRole:
-    """AUDIT H-7. The nightly sync granted the Dev League role without recording it, so a member
-    who removed the role got it back every night."""
+    """The nightly sync gives the Dev League role once in a member's career, and records it only when it gives it.
+
+    AUDIT H-7. The grant used to go unrecorded, so a member who removed the role got it back every night.
+    """
 
     @pytest.fixture
-    def mixin(self, store, mock_guild):
-        member = MagicMock(spec=discord.Member, id=111, display_name="someone")
-        mock_guild.get_member = MagicMock(side_effect={111: member}.get)
-        mock_guild.members = [member]
-        return _create_mixin(
+    def guild(self):
+        guild = sync_guild()
+        guild.roles.append(sync_role(const.DEV_LEAGUE_ROLE, 0))
+        return guild
+
+    @staticmethod
+    async def _nightly(store, member, status):
+        guild = member.guild
+        guild.members = [member]
+        guild.get_member = MagicMock(side_effect={member.id: member}.get)
+        mixin = _create_mixin(
             store=store,
-            bot=MagicMock(guilds=[mock_guild]),
-            tiers=AsyncMock(return_value=[]),
+            bot=MagicMock(guilds=[guild]),
+            tiers=AsyncMock(return_value=TIERS),
             franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
             _get_welcome_roles=AsyncMock(return_value=[]),
-            effective_players=MagicMock(side_effect=lambda _guild: _rows(_league_player(111, Status.ROSTERED))),
+            effective_players=MagicMock(return_value=_rows(league_player(status))),
         )
+        await AdminSyncMixIn.sync_discord_roles.coro(mixin)
 
-    async def _nightly(self, mixin, runs: int) -> list[bool]:
-        update = AsyncMock()
-        with patch("rsc.admin.sync.update_league_player_discord", update):
-            for _ in range(runs):
-                await mixin.sync_discord_roles.coro(mixin)
-        return [c.kwargs["devleague"] for c in update.await_args_list]
+    async def test_a_rostered_member_is_not_recorded_and_gets_the_role_as_a_free_agent_later(self, store, guild):
+        member = sync_member(guild, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
 
-    async def test_grants_once_and_never_again(self, mixin):
-        assert await self._nightly(mixin, runs=2) == [True, False]
+        await self._nightly(store, member, Status.ROSTERED)
 
-    async def test_never_grants_to_a_member_who_opted_out(self, mixin, store, mock_guild):
-        await store.devleague_roles.mark(mock_guild.id, 111)
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)
+        assert not await store.devleague_roles.contains(guild.id, member.id)
 
-        assert await self._nightly(mixin, runs=1) == [False]
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE in role_names(member)
+
+    async def test_grants_once_and_never_again(self, store, guild):
+        member = sync_member(guild)
+
+        await self._nightly(store, member, Status.FREE_AGENT)
+        assert const.DEV_LEAGUE_ROLE in role_names(member)
+
+        member.roles = [role for role in member.roles if role.name != const.DEV_LEAGUE_ROLE]
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)
+
+    async def test_never_grants_to_a_member_who_opted_out(self, store, guild):
+        member = sync_member(guild)
+        await store.devleague_roles.mark(guild.id, member.id)
+
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)

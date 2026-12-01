@@ -425,3 +425,13 @@ class TestTheSyncFunctions:
 
         assert role_names(member) == {const.SPECTATOR_ROLE}
         assert discord_requests(member) == 0
+
+
+@pytest.mark.parametrize("status", list(Status))
+async def test_a_dev_league_grant_is_recorded_exactly_when_the_status_gives_the_role(store, status):
+    """A grant recorded for a status that gives no role would use up the member's one grant for nothing."""
+    plan = plan_member(status, NO_ROLE, row=ROW, gm=GM, tiers=TIER_NAMES, devleague=True)
+    given = const.DEV_LEAGUE_ROLE in plan.final_roles
+
+    assert await roles.claim_devleague_role(store, 1, MEMBER_ID, league_player(status)) is given
+    assert await store.devleague_roles.contains(1, MEMBER_ID) is given

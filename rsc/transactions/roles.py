@@ -12,6 +12,7 @@ from rscapi.models.tier import Tier
 from rscapi.models.transaction_response import TransactionResponse
 
 from rsc import const
+from rsc.db import Store
 from rsc.enums import Status, SubStatus
 from rsc.logs import GuildLogAdapter
 from rsc.transactions import planner
@@ -512,6 +513,18 @@ async def update_rostered_discord(
         tiers=[tier.name for tier in tiers],
     )
     await sync_to_plan(guild, player, plan, [frole])
+
+
+async def claim_devleague_role(store: Store, guild_id: int, member_id: int, league_player: LeaguePlayer) -> bool:
+    """Whether a sync adds the Dev League role to this member now. True once in a member's career.
+
+    The claim is recorded before the role is added, and a failed add is not retried (AUDIT H-7).
+    A status that gives no Dev League role claims nothing. A rostered member recorded here would
+    never get the role, not even as a free agent later.
+    """
+    if not (league_player.status and planner.RULES[Status(league_player.status)].dev_league):
+        return False
+    return await store.devleague_roles.mark(guild_id, member_id)
 
 
 async def sync_unsigned_player(

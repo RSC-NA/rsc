@@ -29,7 +29,7 @@ from rsc.exceptions import DiscordNameTooLong, LeagueNotConfigured, MalformedTra
 from rsc.logs import GuildLogAdapter
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
-from rsc.transactions.roles import update_league_player_discord
+from rsc.transactions.roles import claim_devleague_role, update_league_player_discord
 from rsc.transformers import DateTransformer, StatusTransformer
 from rsc.utils import utils
 from rsc.utils.pagify import Pagify
@@ -833,8 +833,7 @@ class AdminMembersMixIn(AdminMixIn):
             await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
             return
 
-        # Only one grant per career. Claimed and recorded before the role is added.
-        add_devleague_role = await self.store.devleague_roles.mark(interaction.guild.id, member.id)
+        add_devleague_role = await claim_devleague_role(self.store, interaction.guild.id, member.id, lplayer)
         log.debug(f"Add Dev League Role: {add_devleague_role}")
 
         # Sync roles and name in discord.
