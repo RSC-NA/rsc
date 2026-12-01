@@ -264,9 +264,10 @@ By 2026-12-01 `origin/master` had gained 122 commits from 20 pull requests since
 
 **Step 7, the proof run.** Done on 2026-12-01 at `9bac657`. Every gate on a fresh clone, the role matrix against `master` (plain and with `--agm`), `tools/e2e_dev_update.py` and the four mutation scripts all pass. The numbers are in the Verify table of [Handoff state](#handoff-state) and in [master-catchup.md](master-catchup.md).
 
+**Step 8, the importer on a fresh production backup.** Done on 2026-12-01 on the export of 22:58 UTC that day: 567 keys, 560 imported, 5 default, 2 stale, 0 anomalies and 0 unaccounted. On a throwaway database `--apply` changed 505 rows, a second `--apply` was refused and `--apply --force` changed 0 rows.
+
 Still open:
 
-Step 8, the importer on a fresh production backup, was done on 2026-12-01 on the export of 22:58 UTC that day: 567 keys, 560 imported, 5 default, 2 stale, 0 anomalies and 0 unaccounted. On a throwaway database `--apply` changed 505 rows, a second `--apply` was refused and `--apply --force` changed 0 rows.
 - **The operator's part, unchanged.** The live `/dev update` test on the dev bot, the push and the pull request, sections 1 to 11 and 14 of the [release test checklist](release-test-checklist.md), the rehearsal in section 12, and the cutover with [docs/migration-from-red.md](../../migration-from-red.md).
 - **A `/dev sync` is due after the cutover build first starts.** The merge changed command descriptions and one option type, so the command list differs from any list synced before it.
 
