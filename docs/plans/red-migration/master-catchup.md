@@ -1,0 +1,73 @@
+# Catch-up with master, December 2026
+
+The migration branch was finished on 2026-11-11. By 2026-12-01 `origin/master` had gained 122 commits from 20 pull requests that still run on Red, and the operator has deployed them to production. This page says what those commits added, how each part fits the migration, and the order in which they are brought onto `migrate-off-red`. Three read-only surveys of master against the branch produced it on 2026-12-01.
+
+## What master added
+
+The split point is `92ecf48`. Master's tip was `fa87610`.
+
+| Area | Pull requests | What it is |
+|---|---|---|
+| Sync rework | 34, 36, 37, 41, 42, 44, 49, 52, 53, 59, 61 | Season-aware reads, one role writer, a role table (`planner.py`), every sync as one job with a progress message and a summary card (`sync_job.py`), and a nightly strip of non-playing members |
+| Sign-up bans | 60 | `/admin members ban`, `unban` and `bans`, a ban check in `/signup`, `/permfa` and `/intent declare`, and the `MBN` event. Private league events are now always fetched, and the setting only decides whether they are posted |
+| Command reference | 43, 47 | `docs/commands.md`, generated from the command tree by `rsc/command_reference.py`, and a role gate on the Numbers commands (`configured_role_required`) |
+| Smaller fixes | 32, 40, 56, 58 | `/addrole` and `/removerole` answer first, the website's "no sign-up season" 404, `/admin` back under Discord's 8000 character limit (`rsc/command_limits.py`), `/admin intents ping` within one message |
+| Scripts | with the sync rework | `scripts/role_matrix.py`, `scripts/sync_lab.py`, `scripts/sync_season_probe.py` |
+
+Measured against the migration:
+
+- No top-level command was added, removed or renamed. `SYNCED_COMMANDS` and `UNPUBLISHED_COMMANDS` stand as they are. Descriptions and one option type changed, so the command list hash changes and a `/dev sync` is due after the port.
+- No Red Config key was added. The importer, `scripts/red_schema.py` and the settings tables are unaffected.
+- No new table or settings key is needed. Bans live in the website's API. The sync job's one-per-server hold and its progress message stay in memory, and a restart clears them, as master's own docs say.
+- No new dependency, hook, CI job, task loop or migration. `rscapi` moves from 2.4.0 to 2.6.0 in the lock, which the ban models need.
+- A trial merge conflicts in 21 files with 35 hunks: 7 files under `rsc/`, 8 tests and 6 docs. `requirements.txt` and `requirements-dev.txt` are changed on master and deleted on the branch.
+
+## Traps
+
+- **Lines that merge with no conflict and are wrong on the branch.** Four `self.api_client(guild)` calls in `rsc/members/members.py`, one `self._league.get(guild.id)` in `rsc/admin/members.py`, and `settings.get("IncludePrivate")` in `_passes_filter` in `rsc/events/events.py`, where the branch passes an `EventSettings` object. The last one runs only for a non-public event.
+- **The Dev League grant.** Master's nightly sync reads `should_get_devleague_role`, which the branch replaced with `store.devleague_roles.mark`. That line sits outside every conflict hunk, and the branch's test for it sits inside one.
+- **The environment.** The worktree's environment holds `rscapi` 2.4.0. Run `uv sync --locked --all-groups` after the merge, or every ban test fails at import.
+- **`ty`.** It is not a project dependency, so `uv run ty check` runs whatever is on `PATH`. The pre-commit hook pins `v0.0.97`. A newer `ty` warns that the ignore rule `unresolved-attribute` was renamed. Use the hook as the gate.
+- **`rsc/events/events.py`.** Do not resolve its five hunks to the branch's side. Master's signatures lost `include_private`, and the branch's calls still pass it.
+
+## Decisions
+
+Made by the operator on 2026-12-01:
+
+- The sync rework is already deployed to production. Nothing waits for it.
+- Full LLM payloads are written to the log only in debug mode. Those logs stay rotated, with a cap on their number and total size.
+
+Made during the catch-up, and open to the operator:
+
+| Question | Choice | Why |
+|---|---|---|
+| When does a sync record a Dev League grant? | Only when the member's status gives the role (`planner.RULES[status].dev_league`) | The branch's port recorded a grant for every playing member the nightly sync visited. Under Red the sync only read the list. A rostered member would be recorded without getting the role, and would not get it later as a free agent |
+| What does the command reference read? | The `RSC` and `Dev` cogs, filtered by `SYNCED_COMMANDS` | Master's page documents the six unpublished commands as if members could run them, and leaves `/dev` out |
+| How does the page treat the six unpublished commands? | One closing line that names them and points at issue #30 | They exist in the code and are not in Discord |
+| Does the preflight check Discord's size limits? | Yes. `python -m rsc --check` runs `command_limits.problems()` | CI and `/dev update` then refuse a command list Discord would reject. `/admin` is at about 7500 of 8000 characters |
+| What does the sync lab refuse to run beside? | A `redbot` process or a `python -m rsc` process | Both hold the token. The `redbot` half goes after the cutover |
+| What happens to a sync that is running when `/dev update` restarts the bot? | Nothing new. It stops, and a rerun converges | `rsc/dev.py` must not import the cog. The operations page says not to update during a sync |
+| `rscapi` floor | `>=2.6.0` | The ban code needs it |
+| `ty` version | Left as it is. The hook's pinned version is the gate | Changing the pin is a tooling change for its own pull request |
+
+## Order of work
+
+1. Merge `origin/master` into the branch with a merge commit. Resolve the 21 files, keep the requirements files deleted, sync the environment, and run the two codemods (`tools/codemod_red_runner.py` and `tools/codemod_api_service.py`). Port by hand what they leave: the `defaultdict` fixture in `tests/conftest.py`, one line in `tests/test_admin_members.py`, the events filter, the private-event tests, the intent ping tests and the nightly Dev League test. The merge commit passes every gate.
+2. Fix the Dev League grant so it is recorded only when the status gives the role.
+3. Refit the command reference and the limits check, then regenerate `docs/commands.md`.
+4. Port `scripts/sync_lab.py` and `scripts/sync_season_probe.py`.
+5. Write LLM payloads only in debug mode.
+6. Correct the docs that master's changes made wrong, add the sync features to the release checklist, and bring `RESUME.md` up to date.
+7. Prove it. Every gate, `scripts/role_matrix.py --json` and `--compare` between master and the branch (plain and with `--agm`), the update end-to-end script, and the mutation scripts.
+8. Rerun the importer on a fresh production backup, because production now runs newer code than the 2026-11-04 export.
+
+## Behaviour the port must keep
+
+Members and staff must see what production shows today. The full lists are in master's own pages, which come over with the merge: `docs/plans/sync-rework.md` (Appendix F holds the staff rulings), `docs/plans/sync-rework-test-checklist.md`, and the module pages for admin, members and events. The points most at risk in a port:
+
+- The nightly sync runs at 07:00 UTC for one server, is skipped with a warning while a staff sync holds the server, and runs the non-playing pass only when the read found playing members.
+- Every sync logs one `Sync summary.` line. After the port the logger is `rsc.transactions.writer`.
+- One Discord request per changed member, and none when nothing changes.
+- A banned member is refused by `/signup`, `/permfa` and `/intent declare` with the date or "permanently", and never sees the staff note. The check lets the member through when the API fails.
+- Private league events are always read. `/rsc events private` only decides whether they are posted.
+- `/numbers` replies "You do not have permission to run this command." to a member outside the committee.
