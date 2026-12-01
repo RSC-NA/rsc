@@ -52,14 +52,18 @@ Made during the catch-up, and open to the operator:
 
 ## Order of work
 
-1. Merge `origin/master` into the branch with a merge commit. Resolve the 21 files, keep the requirements files deleted, sync the environment, and run the two codemods (`tools/codemod_red_runner.py` and `tools/codemod_api_service.py`). Port by hand what they leave: the `defaultdict` fixture in `tests/conftest.py`, one line in `tests/test_admin_members.py`, the events filter, the private-event tests, the intent ping tests and the nightly Dev League test. The merge commit passes every gate.
-2. Fix the Dev League grant so it is recorded only when the status gives the role.
-3. Refit the command reference and the limits check, then regenerate `docs/commands.md`.
-4. Port `scripts/sync_lab.py` and `scripts/sync_season_probe.py`.
-5. Write LLM payloads only in debug mode.
-6. Correct the docs that master's changes made wrong, add the sync features to the release checklist, and bring `RESUME.md` up to date.
-7. Prove it. Every gate, `scripts/role_matrix.py --json` and `--compare` between master and the branch (plain and with `--agm`), the update end-to-end script, and the mutation scripts.
-8. Rerun the importer on a fresh production backup, because production now runs newer code than the 2026-11-04 export.
+Steps 1 to 6 are done. Steps 7 and 8 are open.
+
+1. **Done, `23665ad`.** Merge `origin/master` into the branch with a merge commit. Resolve the 21 files, keep the requirements files deleted, sync the environment, and run the two codemods (`tools/codemod_red_runner.py` and `tools/codemod_api_service.py`). Port by hand what they leave: the `defaultdict` fixture in `tests/conftest.py`, one line in `tests/test_admin_members.py`, the events filter, the private-event tests, the intent ping tests and the nightly Dev League test. The merge commit passes every gate.
+2. **Done, `2e1c81f`.** Fix the Dev League grant so it is recorded only when the status gives the role.
+3. **Done, `ba2a8bc`.** Refit the command reference and the limits check, then regenerate `docs/commands.md`.
+4. **Done, `d86deeb`.** Port `scripts/sync_lab.py` and `scripts/sync_season_probe.py`.
+5. **Done, `12e4fdb`.** Write LLM payloads only in debug mode. A start with `--debug` or `LOG_LEVEL=DEBUG` is debug mode. `/rsc loglevel` cannot turn the payloads on, and `llm-debug.log` holds 60 MB at most. `tools/mutate_llm_logging.py` breaks 14 behaviours of it, and a test fails for each.
+6. **Done, `4c7b4b4`, `d147875` and the commit after it.** Correct the docs that master's changes made wrong, add the sync features to the release checklist as section 14, and bring `RESUME.md` up to date. The docs commit also renamed the Red key names that current pages used for settings to the stored field names, with `tools/codemod_doc_keys.py`.
+7. **Open.** Prove it. Every gate, `scripts/role_matrix.py --json` and `--compare` between master and the branch (plain and with `--agm`), the update end-to-end script, and the mutation scripts. It needs a fresh clone of the branch tip and a checkout of `master` for the comparison, and no token. The merge agent ran the role matrix comparison and the end-to-end script at `d86deeb`. Nobody has rerun them at the tip, and the catch-up did not run `mutate_dev_update.py` or `mutate_deploy.py`.
+8. **Open, needs the operator.** Rerun the importer on a fresh production backup, because production now runs newer code than the 2026-11-04 export. It needs the operator to take the backup. Then extract `cogs/RSC/settings.json` outside the repo with mode 0700 and run `uv run python scripts/import_red_settings.py <settings.json>` as a dry run. It must report `unaccounted 0` and `anomaly 0`, and print no value.
+
+The hook update the operator asked for on 2026-12-01 is `06af5d3`, between steps 4 and 5.
 
 ## Behaviour the port must keep
 

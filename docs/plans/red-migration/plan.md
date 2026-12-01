@@ -17,6 +17,7 @@ All work lands on the `migrate-off-red` branch. Nothing touches production until
 | 4. Self-update from Discord | Done. `/dev update`, the update guard, the report after the restart. See [What Phase 4 settled](#what-phase-4-settled) |
 | 5. Deployment files | Done. `deploy/rsc-bot.service`, `compose.yaml`, `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz`, the schema check at startup. See [What Phase 5 settled](#what-phase-5-settled) |
 | 6. Cutover guide | Done. [docs/migration-from-red.md](../../migration-from-red.md) and [docs/member-data.md](../../member-data.md). Not yet run on a host |
+| Catch-up with `master`, 2026-12-01 | Steps 1 to 6 done, steps 7 and 8 open. See [Catch-up with master](#catch-up-with-master-december-2026) |
 
 The decision trail is [decisions.tsv](decisions.tsv). `uv run python scripts/red_remaining.py` prints what is left of Red in the code, and `--gate` has exited 0 since Phase 3a. The migration is done when production has been cut over with the guide from Phase 6.
 
@@ -177,6 +178,17 @@ Phase 6 wrote the guide and [docs/member-data.md](../../member-data.md), the dat
 - **There is no export from PostgreSQL back to Red.** A rollback loses what the new bot wrote. The guide lists what that means, and moves Red's events cursor so old events are not posted twice.
 - **`bot_backup.sh` stays after the window.** It is also the backup of `RSCBot` and `RSC6Mans`. The guide replaces the `~/bin` symlink with a copy.
 - **`!cog pin rsc` before the merge.** It stops a stray `!cog update` from loading the new code into Red.
+
+## Catch-up with master, December 2026
+
+The phases above were finished on 2026-11-11. `master` kept moving on Red, and by 2026-12-01 it held 20 more pull requests that production runs. [master-catchup.md](master-catchup.md) is the plan for bringing them onto the branch, with the traps, the decisions and the order of work. Its steps 1 to 6 are done. The branch holds the merge (`23665ad`), the three port commits after it, the hook update, the LLM logging change and the docs.
+
+Two things in the phases above changed with it:
+
+- Phase 3 step 4 gave the LLM payloads a file of their own that was always written. Since `12e4fdb` the bot writes that file only in debug mode, which is a start with `--debug` or `LOG_LEVEL=DEBUG`, and caps it at 60 MB. The operator ruled this on 2026-12-01.
+- The type check gate is the `ty` hook at the version `.pre-commit-config.yaml` pins, which is `v1.0.0` since `06af5d3`.
+
+Open: step 7, the proof run at the branch tip, and step 8, an importer dry run on a fresh production backup. Then the operator's live test, the release checklist, the rehearsal and the cutover, as before.
 
 ## Out of scope
 

@@ -1,12 +1,149 @@
 # Resume here: Red migration (issue #10)
 
-Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`) and Phase 5 (the deployment files). Phase 6, the cutover guide, is written ([docs/migration-from-red.md](../../migration-from-red.md)) and has not run on a host. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
+## Handoff state
+
+Updated 2026-12-01, after the catch-up agent's last commit. Branch `migrate-off-red` is at the commit that last changed this page, one after `d147875`. `git log --oneline -1` names it. The only uncommitted file is `decisions.tsv`.
+
+This section is the short state, written by `/handoff`. Everything below it is the long cold-start note. The catch-up agent brought both parts up to date in its last commit, so they agree as of that commit.
+
+### Goal
+
+Move the RSC Discord bot off Red-DiscordBot (GitHub issue RSC-NA/rsc#10). After the migration the bot runs on plain discord.py as `RSCBot` (`python -m rsc`), keeps settings and state in PostgreSQL, updates itself from Discord with owner-only `/dev update`, writes rotating log files, and ships with deployment files and an in-depth cutover guide the operator follows on the production host. On 2026-12-01 the operator added: "merge all the updates from master into your new code and update them off red", analysed and fitted to the migration's style.
+
+### Status
+
+| Item | State | Evidence |
+|---|---|---|
+| Phases 0 to 6 (validation, data layer, storage port, runner, API service, `/dev update`, deployment files, cutover guide) | Done 2026-11-11 | Tip then `7112608`, 2953 tests. Trail audit and an Opus review of the trail were done that day (`decisions.tsv`) |
+| Catch-up step 1, merge `origin/master` (`fa87610`) and port off Red | Done, reviewed by the orchestrator | Merge `23665ad`. Fresh clone at `d86deeb`: ruff and format clean, ty hook exit 0, `pytest -n 32` 3992 passed, red gate 0, `--check` passes. 37 of 43 master-only files byte-identical to master |
+| Catch-up step 2, Dev League grant only when the status gives the role | Done, reviewed | `2e1c81f`, `claim_devleague_role` in `rsc/transactions/roles.py` |
+| Catch-up step 3, command reference and limits check | Done, reviewed | `ba2a8bc` |
+| Catch-up step 4, `scripts/sync_lab.py` and `scripts/sync_season_probe.py` | Done, reviewed | `d86deeb` |
+| `pre-commit autoupdate` (operator request) | Committed by the agent, not yet reviewed | `06af5d3`: ruff 0.17.6, ty 1.0.0, uv 0.13.10. The only fix the new hooks needed was the renamed ignore rule on three lines of `rsc/checks.py`. 3992 tests |
+| Catch-up step 5, LLM payloads only in debug mode, capped at 60 MB | Committed by the agent, not yet reviewed | `12e4fdb`. 4014 tests. `mutate_llm_logging.py` broke 14 behaviours and a test failed for each |
+| Catch-up step 6, docs, release checklist, cutover guide facts, `RESUME.md` | Committed by the agent, not yet reviewed | `4c7b4b4` (docs and comments that still described Red), `d147875` (section 14 of the release checklist and the cutover guide's facts), and the commit after it (this page, `plan.md`, `master-catchup.md`). 4014 tests at each |
+| Catch-up step 7, full proof run | Not started | |
+| Catch-up step 8, importer on a fresh production backup | Not started, needs the operator | |
+
+The role matrix comparison (no difference from master across 135 cases and 5535 random ones) and the port's 30 mutations are the merge agent's evidence. The orchestrator did not rerun them.
+
+### In progress
+
+Nothing. Background agent `a044eaae2c955496b` ("Catch-up: hooks, LLM logging, docs") finished its five commits on base `d86deeb`: `06af5d3` (hook update), `12e4fdb` (LLM logging), `4c7b4b4` (docs), `d147875` (release checklist and cutover guide) and the commit after it (this page, `plan.md` and `master-catchup.md`). It left nothing uncommitted.
+
+`docs/plans/red-migration/decisions.tsv` is modified by the orchestrator only. Agents never stage it.
+
+### Next steps
+
+1. Confirm the agent's work is all there: `git -C /home/xentrick/dev/rsc-migrate-off-red log --oneline d86deeb..HEAD` shows five commits and `git status --short` only `decisions.tsv`.
+2. Review its commits on a fresh clone, never in the main checkout: `git clone -q --branch migrate-off-red /home/xentrick/dev/rsc <scratch>/verify3 && cd <scratch>/verify3 || exit 1`, then `uv sync --locked --all-groups`, the gates under Verify, and read `rsc/logsetup.py` for the debug-only payload handler. `python3 -I docs/plans/red-migration/tools/mutate_llm_logging.py` reruns the logging mutation check in about four minutes. The docs commit also renamed 78 Red key names to field names with `tools/codemod_doc_keys.py`, in `docs/configuration.md` and five module pages. That is wider than the brief listed, so read it.
+3. Log the review in `docs/plans/red-migration/decisions.tsv` and commit that file.
+4. Catch-up step 7: every gate, `scripts/role_matrix.py --json` and `--compare` against master (plain and `--agm`), `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>`, and the mutation scripts `mutate_dev_update.py`, `mutate_deploy.py` and `mutate_llm_logging.py`. The catch-up agent ran only the last of these.
+5. Ask the operator for a fresh production backup, then rerun the importer dry run (catch-up step 8).
+6. Move `/home/xentrick/dev/rsc-live-test` forward (`git pull` there, it follows the local branch) so the operator can try `/dev update` live.
+7. Operator's steps, unchanged: `/dev update` live on the dev bot, push and open the PR, run `release-test-checklist.md`, follow `docs/migration-from-red.md` on the host.
+
+### Decisions
+
+Operator rulings, 2026-12-01:
+
+- Which workstream: "Red migration".
+- Ordering against the sync rework: "I already deployed that, you just need to merge all the updates from master into your new code and update them off red".
+- LLM logging: "Only have the full LLM payload written to logs when debug mode is enabled. Make sure those logs are rotated and can only reach a certain total number and size."
+- "Do a pre-commit autoupdate while you're at it". This replaced the orchestrator's default of leaving the ty pin alone.
+- "Yes, start the analysis" (analysis before the merge, not merge first).
+
+Orchestrator defaults, open to the operator (reasons in `master-catchup.md`):
+
+- A sync records a Dev League grant only when the member's status gives the role. The Phase 2b port recorded every playing member the nightly sync visited. It never ran in production.
+- The command reference reads the `RSC` and `Dev` cogs through `SYNCED_COMMANDS`, shows `/dev` as bot owner only, and names the six unpublished commands in one closing line that points at issue #30.
+- `python -m rsc --check` refuses a command list over Discord's size limits.
+- The sync lab refuses to run beside `redbot` or `python -m rsc`.
+- A role sync running when `/dev update` restarts is left to stop. A rerun converges.
+- `rscapi>=2.6.0`.
+- Debug mode for LLM payloads is decided at startup only (`--debug` or `LOG_LEVEL=DEBUG`). `/rsc loglevel` does not turn it on. The agent checked who can run that command: it is bot owner only (`bot_owner_required()` in `rsc/core.py`), so no staff role reaches it.
+- The limits tests cover the 62 published commands, not the six unpublished ones (the merge agent's choice, reported to the operator).
+
+Dropped: rebasing the branch onto master (a merge commit was used, no history rewrite). Merging first and analysing afterwards.
+
+Older decisions are in `RESUME.md` and `decisions.tsv`.
+
+### Things to know
+
+- The shell aliases `rm`, `cp`, `mv` to interactive forms. Use `\rm -f`, `\cp -f`, `\mv -f`.
+- `unset VIRTUAL_ENV` before `uv` in the worktree. Sync only with `uv sync --locked --all-groups`. A plain `uv sync` removes the scripts group.
+- Guard every `cd` with `|| exit 1`. On 2026-12-01 a verification run fell through a failed `cd` into the main checkout `/home/xentrick/dev/rsc`. It was read-only and changed nothing, but its test count was master's.
+- `/tmp` scratch folders do not survive weeks. Make a fresh verification clone each time.
+- Never touch `/home/xentrick/dev/rsc` (main checkout, `master`, 13 commits behind `origin/master`) or the worktrees under `/home/xentrick/dev/rsc/.claude/worktrees` (the sync rework's).
+- Never start the bot against Discord, never bind port 8008, never use the database on `127.0.0.1:5433` from tests or agents. The operator's dev bot holds the token.
+- Never run `redbot-setup`. Never print a secret. The repo is public: commit no real IDs or values.
+- Type checking is `ty` only, never mypy, never `typing.cast`. After `06af5d3` the hook pins ty 1.0.0, and the gate is `uvx pre-commit run --all-files`. The `ty` on `PATH` on the dev box is 0.0.115, which is what `uv run ty check` runs. Both pass on the branch.
+- No attribution lines in commit messages or PR descriptions.
+- Docs and replies use no long dashes and no colon as a mid-sentence connector.
+- The branch has no upstream and is not pushed. It is 109 commits ahead of `origin/master` (`fa87610`) and 0 behind.
+- A bot started without debug mode no longer writes `llm-debug.log`. Parts that an earlier start left in a log folder stay until someone deletes them.
+- Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `3f2fd81`, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
+
+### Files
+
+Committed since the pickup (`7112608..HEAD`):
+
+- `docs/plans/red-migration/master-catchup.md`: the catch-up plan (`4815f67`).
+- Merge `23665ad`: master's 119 changed files, with `rsc/events/events.py`, `rsc/admin/sync.py`, `rsc/core.py`, `rsc/members/members.py`, `rsc/admin/members.py`, `rsc/admin/intents.py`, `rsc/numbers/numbers.py` hand-resolved, tests ported onto `api_bot`, `MemoryStore` and the Postgres `store`, `scripts/sync_season_probe.py` ported to `bot.api`, `pyproject.toml` floor `rscapi>=2.6.0`, one widened rule in `tools/codemod_api_service.py`.
+- `2e1c81f`: `rsc/transactions/roles.py` (`claim_devleague_role`), its three callers, tests, module docs.
+- `ba2a8bc`: `rsc/command_reference.py`, `rsc/command_limits.py`, `rsc/launch.py` (preflight), `rsc/dev.py` (owner marker), `docs/commands.md` regenerated, tests.
+- `d86deeb`: `scripts/sync_lab.py`, `tests/test_sync_lab.py`, `tests/test_sync_season_probe.py`, `docs/scripts.md`.
+- `06af5d3`: `.pre-commit-config.yaml`, three ignore comments in `rsc/checks.py`, and the `ty` notes in `master-catchup.md`.
+- `12e4fdb`: LLM payload logging in debug mode only. `rsc/logsetup.py`, wording in `rsc/launch.py`, `rsc/__main__.py` and `rsc/developer/developer.py`, tests in `tests/test_logsetup.py`, `tests/test_bot.py` and `tests/test_entrypoint.py`, `tools/mutate_llm_logging.py`, ten docs pages, `.env.example` and a comment in `deploy/rsc-bot.service`.
+- `4c7b4b4`: docs and comments that still described Red. `tools/codemod_doc_keys.py`, `docs/configuration.md`, the architecture, development, operations and staff-guide pages, nine module pages, `docs/plans/README.md`, `docs/plans/sync-rework-test-checklist.md`, comments in five files under `rsc/` and three test docstrings.
+- `d147875`: section 14 of `release-test-checklist.md` and the facts in `docs/migration-from-red.md`.
+- The commit after `d147875`: this page, `plan.md` and `master-catchup.md`.
+
+Uncommitted: `decisions.tsv` only.
+
+### Verify
+
+Run from a fresh clone of the branch, after `unset VIRTUAL_ENV` and `uv sync --locked --all-groups`.
+
+| Command | Last result |
+|---|---|
+| `uv run ruff check . && uv run ruff format --check .` | Clean at `d86deeb` (orchestrator, fresh clone). Clean at the tip (catch-up agent, in the worktree) |
+| `uvx pre-commit run --all-files` | Every hook passed at the tip with ty 1.0.0, `uv-audit` included (catch-up agent, in the worktree). The `ty` hook alone was exit 0 at `d86deeb` with ty 0.0.97 (orchestrator) |
+| `uv run pytest -n 32 -q` | 3992 passed at `d86deeb` (orchestrator, fresh clone). 4014 passed at the tip, three runs (catch-up agent, in the worktree) |
+| `uv run python scripts/red_remaining.py --gate` | Exit 0 at `d86deeb` and at the tip |
+| `uv run python -m rsc --check` | "Preflight passed" at `d86deeb` and at the tip |
+| `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>` | Passed at `d86deeb` by the merge agent, and at `2195d4f` by the orchestrator on 2026-11-11 |
+| `scripts/role_matrix.py --json` then `--compare` against master | No difference, by the merge agent only |
+| `python3 -I docs/plans/red-migration/tools/mutate_llm_logging.py` | 14 of 14 caught at `12e4fdb` (catch-up agent). No commit after it changes code that runs |
+
+Never verified by anyone: `/dev update` from Discord, the systemd unit under a real systemd, CI on GitHub, the `gcloud` upload, and every cutover guide command that needs the production host.
+
+### Open questions
+
+- Always-newest hooks: the operator asked whether pre-commit can always use the newest version. The answer given was no, with a recommendation (ruff and ty through `uv run` in the dev group, plus a weekly autoupdate pull request). The operator has not said whether to set that up. A yes adds one tooling change.
+- A fresh production backup: needed for catch-up step 8. Without it the import numbers stay those of the 2026-11-04 export.
+- Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no.
+- Whether the six unpublished commands should keep limit tests.
+- Whether to open an issue for moving the API wrapper methods off the mixins after cutover. The orchestrator offered on 2026-11-11 and got no answer.
+
+### Pointers
+
+- Catch-up plan: `/home/xentrick/dev/rsc-migrate-off-red/docs/plans/red-migration/master-catchup.md`
+- Decision trail: `/home/xentrick/dev/rsc-migrate-off-red/docs/plans/red-migration/decisions.tsv`
+- Release checklist: `/home/xentrick/dev/rsc-migrate-off-red/docs/plans/red-migration/release-test-checklist.md`
+- Cutover guide: `/home/xentrick/dev/rsc-migrate-off-red/docs/migration-from-red.md`
+- Master's sync records: `docs/plans/sync-rework.md`, `docs/plans/sync-rework-test-checklist.md` in the same worktree
+- Issues: https://github.com/RSC-NA/rsc/issues/10 (open), https://github.com/RSC-NA/rsc/issues/30 (open). No pull request exists for the branch.
+- Production backup used so far: `/mnt/d/rsc/bot_backups/redv3_rscbot2_2026-11-04T20-54-01.tar.gz` (holds the token and API keys)
+- Memory: `/home/xentrick/.claude/projects/-home-xentrick-dev-rsc/memory/red-migration-resume.md`
+
+Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git log --oneline -1 -- scripts/red_schema.py` names it. Phases 2c and 3a finished the same day. The bot no longer runs on Red. It starts with `python -m rsc`. Phase 3b (the API service) finished the same day too, and so did Phase 4 (`/dev update`) and Phase 5 (the deployment files). Phase 6, the cutover guide, is written ([docs/migration-from-red.md](../../migration-from-red.md)) and has not run on a host. On 2026-12-01 the branch was caught up with `master`, which had gained 20 pull requests that production already runs. [master-catchup.md](master-catchup.md) is the plan and the record of that work, and [The catch-up with master](#the-catch-up-with-master-2026-12-01) below says where it stands. This page is the cold-start note for whoever picks the work up. Read it first, then [handoff-phase-2b.md](handoff-phase-2b.md) for how Phase 2b ended.
 
 ## The goal
 
 Move the bot off Red-DiscordBot. After the migration the bot runs on plain discord.py, keeps all settings and state in PostgreSQL, updates itself from Discord with `/dev update` (git pull, `uv sync`, migrate, restart, and a report in the channel), and writes rotating log files on disk as well as stdout. Production keeps running from the uv venv under systemd at cutover. A Dockerfile and a compose service for the bot ship on the branch for a later move. The deliverable ends with an in-depth cutover guide that the operator runs on the host.
 
-All work is on the branch `migrate-off-red` in the worktree `/home/xentrick/dev/rsc-migrate-off-red`, cut from `origin/master` at `967c01b`. Nothing is pushed. Nothing has touched production.
+All work is on the branch `migrate-off-red` in the worktree `/home/xentrick/dev/rsc-migrate-off-red`. Its merge base with `origin/master` is `fa87610` since the merge on 2026-12-01 (`23665ad`). Before that merge it was `92ecf48`, the last time the branch took `master` during the migration. `967c01b` is the commit production ran when the work started on 2026-11-04, and production has moved on since. Nothing is pushed. Nothing has touched production.
 
 ## Decisions already made
 
@@ -42,10 +179,11 @@ These were decided during the run. The reasons are in [decisions.tsv](decisions.
 | 4. Self-update from Discord | Done. Owner-only `/dev update` (`rsc/dev.py`, `rsc/update.py`), the update guard that runs before the bot is imported (`rsc/bootguard.py`, `rsc/__main__.py`, `rsc/launch.py`), the report after the restart, the `STATE_DIRECTORY` setting, and a wider expand-only migration lint. Three startup fixes from the operator's live test went in beside it. See "What Phase 4 left" below |
 | 5. Deployment files | Done. The systemd unit (`deploy/rsc-bot.service`), the named compose project with a `bot` service behind a profile (`compose.yaml`), the `Dockerfile`, `scripts/db_backup.sh`, `GET /healthz` (`rsc/health.py`), the schema check at startup (`rsc/db/schema.py`), and the rewritten [docs/deployment.md](../../deployment.md). See "What Phase 5 left" below |
 | 6. Cutover guide | Done. [docs/migration-from-red.md](../../migration-from-red.md) and [docs/member-data.md](../../member-data.md). See "What Phase 6 left" below |
+| Catch-up with `master`, 2026-12-01 | Steps 1 to 6 of [master-catchup.md](master-catchup.md) are done. Steps 7 and 8 are open. See [The catch-up with master](#the-catch-up-with-master-2026-12-01) |
 
 The decision trail is [decisions.tsv](decisions.tsv). Render it with `column -s$'\t' -t docs/plans/red-migration/decisions.tsv | less -S`.
 
-## Check the state in five commands
+## Check the state in six commands
 
 Run these from the worktree root.
 
@@ -54,11 +192,12 @@ unset VIRTUAL_ENV
 uv sync --locked --all-groups
 uv run python scripts/red_remaining.py --gate   # exits 0 since Phase 3a. Nothing of Red is left in the code
 uv run python -m rsc --check                    # loads every command with no Discord login and no database
-uv run ruff check . && uv run ruff format --check . && uv run ty check
+uv run ruff check . && uv run ruff format --check .
+uvx pre-commit run --all-files                  # every hook. Its ty hook is the type check gate, pinned at ty 1.0.0
 uv run pytest -n auto                           # starts its own throwaway Postgres per worker
 ```
 
-At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass. At the end of Phase 4, 2862 tests pass. At the end of Phase 5, 2948 tests pass.
+At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` reports 0 "Red Config calls". Phase 2a ended at 38. At the end of Phase 2c, 2560 tests pass. At the end of Phase 3a, 2664 tests pass, `red_remaining.py --gate` exits 0, and `uv audit` runs as a pre-commit hook. At the end of Phase 3b, 2690 tests pass. At the end of Phase 4, 2862 tests pass. At the end of Phase 5, 2948 tests pass. At the end of Phase 6 and the trail review on 2026-11-11, 2953 tests pass. After the merge of `master` and its port on 2026-12-01 (`d86deeb`), 3992 tests pass. At the end of the catch-up's step 6, 4014 tests pass.
 
 ## What comes next, in order
 
@@ -77,6 +216,28 @@ At the end of Phase 2b, all gates pass, 2541 tests pass, and `red_remaining.py` 
 4. **Phase 4: `/dev update`.** Done. [plan.md](plan.md) has "What Phase 4 settled" and "What Phase 5 must provide for `/dev update`". The operator's steps are in [docs/operations.md](../../operations.md#updating-with-dev-update). Run `/dev update` from Discord on the staging token as part of the live check in item 2. It needs a service manager or a manual start after the bot stops.
 5. **Phase 5: deployment files.** Done. [plan.md](plan.md) has "What Phase 5 settled", and [docs/deployment.md](../../deployment.md) is the operator's guide.
 6. **Phase 6: the cutover guide.** Done. [docs/migration-from-red.md](../../migration-from-red.md). Next is the rehearsal in section 12 of the [release test checklist](release-test-checklist.md), then the cutover itself.
+7. **The catch-up with `master`.** Steps 1 to 6 are done. Steps 7 and 8 and the operator's part are listed under [The catch-up with master](#the-catch-up-with-master-2026-12-01).
+
+## The catch-up with master, 2026-12-01
+
+By 2026-12-01 `origin/master` had gained 122 commits from 20 pull requests since the branch last took it, and the operator had deployed them to production on Red. [master-catchup.md](master-catchup.md) says what they added, the traps in the merge, the decisions, and the order of work. What was done, each as one commit or a short run of commits:
+
+| Step | Commits | What |
+|---|---|---|
+| 1. Merge `origin/master` (`fa87610`) and port it off Red | `23665ad` | The sync rework, sign-up bans, the command reference and the smaller fixes now run on the store and `bot.api` |
+| 2. The Dev League grant | `2e1c81f` | A sync records a grant only when the member's status gives the role |
+| 3. The command reference and the limits check | `ba2a8bc` | `docs/commands.md` is built from the commands Discord gets, and `python -m rsc --check` refuses a command list Discord would reject |
+| 4. The sync scripts | `d86deeb` | `scripts/sync_lab.py` and `scripts/sync_season_probe.py` |
+| The hook update the operator asked for | `06af5d3` | Ruff `v0.17.6`, `ty` `v1.0.0`, the uv hooks `0.13.10`. `ty` 1.0.0 renamed one ignore rule, on three lines of `rsc/checks.py` |
+| 5. LLM payloads in debug mode only | `12e4fdb` | `llm-debug.log` is written only after a start with `--debug` or `LOG_LEVEL=DEBUG`, and holds 60 MB at most. `/rsc loglevel` cannot turn it on |
+| 6. Docs, the release checklist, the cutover guide, this page | `4c7b4b4`, `d147875` and the commit after it | Pages that still described Red, section 14 of the checklist, and a guide that reads production's commit and counts on the day |
+
+Still open:
+
+- **Step 7, the proof run.** Every gate on a fresh clone, `scripts/role_matrix.py --json` and `--compare` between `master` and the branch (plain and with `--agm`), `tools/e2e_dev_update.py`, and the mutation scripts `mutate_dev_update.py` and `mutate_deploy.py`. `mutate_llm_logging.py` ran at `12e4fdb` and caught 14 of 14.
+- **Step 8, the importer on a fresh production backup.** Production runs newer code than the 2026-11-04 export. `master` added no Red Config key, so the importer should account for every key, but only a dry run on a fresh export shows it. It needs the operator to take the backup.
+- **The operator's part, unchanged.** The live `/dev update` test on the dev bot, the push and the pull request, sections 1 to 11 and 14 of the [release test checklist](release-test-checklist.md), the rehearsal in section 12, and the cutover with [docs/migration-from-red.md](../../migration-from-red.md).
+- **A `/dev sync` is due after the cutover build first starts.** The merge changed command descriptions and one option type, so the command list differs from any list synced before it.
 
 ## What Phase 4 left
 
@@ -140,9 +301,9 @@ Phase 3b was a refactor, so these keep the behaviour they had. Each is a small f
 
 ## Data and evidence
 
-- Production data comes from the operator's backup `/mnt/d/rsc/bot_backups/redv3_rscbot2_2026-11-04T20-54-01.tar.gz` (instance `rscbot2`, deployed commit `967c01b`). It contains the bot token and every guild's API keys. Extract it outside the repo with `chmod 700`, and never print values.
+- Production data comes from the operator's backup `/mnt/d/rsc/bot_backups/redv3_rscbot2_2026-11-04T20-54-01.tar.gz` (instance `rscbot2`, which ran commit `967c01b` that day). It contains the bot token and every guild's API keys. Extract it outside the repo with `chmod 700`, and never print values. Production has been updated since, so the backup is an example and not the data the cutover imports. The cutover guide copies Red's live settings on the day.
 - The session scratchpad that held the extraction, the import dry-run reports and the bakeoff candidates is temporary and may be gone. To regenerate the inventory, run `python3 -I docs/plans/red-migration/evidence/inspect_config.py --repo . --data <instance dir> --red-site .venv/lib/python3.11/site-packages`. Regenerate the import report with `uv run python scripts/import_red_settings.py <settings.json>` (dry run by default).
-- The production import results to reproduce are 552 keys: 546 imported, 4 defaulted, 2 stale (`LLM.SimilarityCount`, `LLM.SimilarityThreshold`), and 0 anomalies. A second run, which now needs `--apply --force`, changes 0 rows.
+- The import results to reproduce from that 2026-11-04 backup are 552 keys: 546 imported, 4 defaulted, 2 stale (`LLM.SimilarityCount`, `LLM.SimilarityThreshold`), and 0 anomalies. A second run, which now needs `--apply --force`, changes 0 rows. A fresh backup gives other counts. What must hold on it is 0 unaccounted and 0 anomalies.
 - The repo is public. Commit no IDs, values or staff-written text from the real instances. The stored-data report is kept out of git on purpose.
 
 ## Gotchas
@@ -152,13 +313,13 @@ Phase 3b was a refactor, so these keep the behaviour they had. Each is a small f
 - **Tests and Postgres.** The apt Postgres on the dev box needs a password, so tests don't use it. `tests/postgres.py` starts a throwaway cluster per worker with `/usr/lib/postgresql/17/bin/pg_ctl`, listening only on a Unix socket in a short `/tmp/rsc-pg-*` folder, or uses `TEST_DATABASE_URL` when set, as CI does. TCP ports were dropped because two workers could pick the same one.
 - **Lint scope.** Ruff (`force-exclude`) and ty skip `docs/`, where the evidence and codemod scripts live.
 - **Commits.** The `uv-audit` pre-commit hook runs whenever `uv.lock` or `pyproject.toml` is staged, and needs network access.
-- **Gates.** Don't pipe `uv run ty check` into `tail` inside an `&&` chain. The pipe hides its exit code, and a failed check then looks like a pass.
-- **Type checking.** Use `uv run ty check`, never mypy. Never use `typing.cast`.
+- **Gates.** Don't pipe a gate into `tail` inside an `&&` chain. The pipe hides its exit code, and a failed check then looks like a pass.
+- **Type checking.** The gate is the `ty` hook, `uvx pre-commit run ty --all-files`, at the version `.pre-commit-config.yaml` pins. `uv run ty check` runs whatever `ty` is on `PATH`, because `ty` is not a project dependency. Never mypy. Never use `typing.cast`.
 - **Writing.** No long dashes and no mid-sentence colons in docs and replies.
 
 ## Before handing back at the end
 
-The run keeps a decision trail under the show-me-your-work skill. When the whole migration is done, audit the trail against the transcripts and get a review of it from a different model family. Both were skipped at this pause, which is not a final report.
+The run keeps a decision trail under the show-me-your-work skill. The trail was audited against the transcripts on 2026-11-11, and an Opus reviewer read the trail and the transcript the same day and raised ten flags. Both are rows in [decisions.tsv](decisions.tsv), dated 2026-11-11. The catch-up of 2026-12-01 added rows after that audit. Audit those rows and get them reviewed before the final report.
 
 ## How the work was run
 
