@@ -32,6 +32,7 @@ The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, wha
 | Is a guild configured? | `/rsc settings` in that guild: API key, URL, league, ModMail bot, time zone |
 | Did startup finish? | Log line `Finished preparing caches.` after each load or reconnect |
 | Did a guild fail setup? | Log lines `Setup Error`, `Unhandled error preparing guild`, or `has no league configured`, prefixed with the guild name |
+| Did a role sync run, and what did it do? | Log line `Sync summary.` from `rsc.transactions.writer`, one for each nightly run and each `/admin sync` member command. The [admin](modules/admin.md) page explains its fields |
 | Is the bot connected, and can it reach its database? | `curl -s -w ' %{http_code}\n' localhost:8008/healthz` on the host prints `{"status": "ok", "failed": []} 200`. A `503` names the failed check, `gateway` or `database`. Use `WEB_HOST` and `WEB_PORT` if they are set |
 | Is the webhook server up? | An answer of any kind from `/healthz` means the listener is up. No answer means the port could not be bound or the cog did not load |
 | Is the events feed flowing? | See the [events](modules/events.md) page for its status command |

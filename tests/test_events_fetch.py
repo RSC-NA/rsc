@@ -171,18 +171,14 @@ class TestRequestShape:
         assert call["guild_id"] == GUILD_ID
         assert call["include_global"] is True
 
-    async def test_is_public_is_explicit_by_default(self, guild):
-        """Omitting it makes the visible id set depend on key privilege."""
+    async def test_private_events_are_always_requested(self, guild):
+        """Handlers act on private events (a ban is one), so visibility is never narrowed.
+        Whether one is posted is a display decision made after the fetch."""
         api = FakeApi(total=1)
         await run_fetch(api, guild)
+        await run_newest(api, guild)
 
-        assert api.calls[0]["is_public"] is True
-
-    async def test_include_private_drops_the_constraint(self, guild):
-        api = FakeApi(total=1)
-        await run_fetch(api, guild, include_private=True)
-
-        assert api.calls[0]["is_public"] is None
+        assert [call["is_public"] for call in api.calls] == [None, None]
 
     async def test_never_narrows_by_category_action_or_severity(self, guild):
         """The API supports `__in` for all three, but every event must still be

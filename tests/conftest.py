@@ -8,7 +8,7 @@ import uuid
 import urllib.error
 import urllib.request
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from dotenv import load_dotenv
 
 import aiohttp
@@ -22,13 +22,14 @@ from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.exceptions import ServerError
 from rsc.logsetup import LLM_PAYLOAD_LOGGERS
+from rsc.seasons.seasons import SeasonsMixIn
 
 from rscapi import Configuration
 
 from .postgres import database_url, migrated_template, migrated_url, postgres_server, second_store, store  # noqa: F401
-from .memory_store import MemoryStore
+from .memory_store import MemoryStore, api_bot
 from .update_repos import checkout  # noqa: F401
-from .utils import random_string, generate_discord_id
+from .utils import NO_SIGNUP_SEASON_BODY, random_string, generate_discord_id, raw_api_exception
 
 # Add the project root to the path so we can import the modules
 project_root = Path(__file__).parent.parent
@@ -202,6 +203,31 @@ def mock_player_out():
     member.display_name = "PlayerOut"
     member.mention = "<@333333333>"
     return member
+
+
+@pytest.fixture
+def no_signup_season_lookup():
+    """The bot's own `next_signup_season`, against a website where no season is taking sign-ups.
+
+    Goes through the real API client boundary, so a caller under test gets
+    whatever the bot makes of that answer.
+    """
+    saved = SeasonsMixIn.__abstractmethods__
+    SeasonsMixIn.__abstractmethods__ = frozenset()
+    try:
+        seasons = object.__new__(SeasonsMixIn)
+    finally:
+        SeasonsMixIn.__abstractmethods__ = saved
+
+    async def lookup(guild):
+        # Tests bring guilds of their own, so the API is configured for whichever one asks.
+        seasons.bot = api_bot(guild.id, league=LEAGUE_ID)
+        return await seasons.next_signup_season(guild)
+
+    api = AsyncMock()
+    api.seasons_signup_season_retrieve.side_effect = raw_api_exception(404, NO_SIGNUP_SEASON_BODY)
+    with patch("rsc.api.ApiClient"), patch("rsc.seasons.seasons.SeasonsApi", return_value=api):
+        yield lookup
 
 
 @pytest.fixture

@@ -135,7 +135,7 @@ class AdminAuditMixIn(AdminMixIn):
 
     _stats = app_commands.Group(
         name="audit",
-        description="RSC Audit Log Data",
+        description="Audit log",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -153,6 +153,13 @@ class AdminAuditMixIn(AdminMixIn):
 
     @_stats.command(name="search", description="Search server audit log for an action")
     @app_commands.autocomplete(action=audit_action_autocomplete)
+    @app_commands.describe(
+        action="Audit log action to search for",
+        before="Only entries before this date (e.g. 2025-04-20)",
+        after="Only entries after this date (e.g. 2025-04-20)",
+        user="Only entries made by this member",
+        limit="Max number of entries to show (Max: 100)",
+    )
     async def _admin_audit_search_cmd(
         self,
         interaction: discord.Interaction,

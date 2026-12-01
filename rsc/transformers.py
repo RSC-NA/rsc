@@ -4,7 +4,9 @@ from datetime import datetime
 
 import discord
 from discord import AppCommandOptionType
-from discord.app_commands import Transformer, TransformerError
+from discord.app_commands import Choice, Transformer, TransformerError
+
+from rsc.enums import Status
 
 log = logging.getLogger("rsc.transformers")
 
@@ -106,6 +108,30 @@ class GreedyMemberTransformer(Transformer):
                 raise TransformerError(m, AppCommandOptionType.user, self)
 
         return members
+
+
+class StatusTransformer(Transformer):
+    """A player status, suggested as you type instead of offered as a fixed list.
+
+    Discord counts every fixed choice toward a command's 8000 character limit,
+    and autocomplete suggestions count for nothing. Accepts the API code ("DE"),
+    the enum name ("DRAFT_ELIGIBLE") or the display name ("Draft Eligible").
+    """
+
+    async def autocomplete(self, interaction: discord.Interaction, value: float | str, /) -> list[Choice[float | str]]:
+        typed = str(value).strip().lower()
+        return [
+            Choice[float | str](name=status.full_name, value=status.value)
+            for status in Status
+            if typed in status.full_name.lower() or typed in status.name.lower() or typed == status.value.lower()
+        ][:25]
+
+    async def transform(self, interaction: discord.Interaction, value: str) -> Status:
+        typed = value.strip().lower()
+        for status in Status:
+            if typed in (status.value.lower(), status.name.lower(), status.full_name.lower()):
+                return status
+        raise TransformerError(value, AppCommandOptionType.string, self)
 
 
 class DateTransformer(Transformer):

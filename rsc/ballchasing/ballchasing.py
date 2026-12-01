@@ -310,6 +310,7 @@ class BallchasingMixIn(RSCMixIn):
 
     @_ballchasing.command(name="key", description="Configure the Ballchasing API key for the server")
     @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(key="Ballchasing API key")
     async def _bc_key(self, interaction: discord.Interaction, key: str):
         guild = interaction.guild
         if not guild:
@@ -385,6 +386,7 @@ class BallchasingMixIn(RSCMixIn):
         description="Configure the ballchasing management role (Ex: @Stats Committee)",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(role="Role that may use override on /reportmatch")
     async def _bc_management_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
             return
@@ -399,6 +401,7 @@ class BallchasingMixIn(RSCMixIn):
         description="Configure the logging channel for Ballchasing commands (Ex: #stats-committee)",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(channel="Text channel for ballchasing logs and report failures")
     async def _bc_log_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if not interaction.guild:
             return
@@ -413,6 +416,7 @@ class BallchasingMixIn(RSCMixIn):
         description="Configure the score reporting category for the server",
     )
     @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.describe(category="Category that holds the tier score reporting channels")
     async def _bc_score_category(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         if not interaction.guild:
             return
@@ -494,8 +498,9 @@ class BallchasingMixIn(RSCMixIn):
         home="Home team name",
         away="Away team name",
         day="Match day (Optional)",
-        override="Admin or stats only override",
+        override="Report a match you are not on. Needs Manage Server or the ballchasing manager role",
     )
+    @app_commands.guild_only
     async def _reportmatch_cmd(
         self,
         interaction: discord.Interaction,
@@ -529,6 +534,7 @@ class BallchasingMixIn(RSCMixIn):
             log.debug(f"Match lookup for {home} vs {away} was slow. Opening the modal without it.", guild=guild)
         except RscException as exc:
             log.warning(f"Early match lookup failed for {home} vs {away}: {exc}", guild=guild)
+            return await interaction.response.send_message(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
 
         if looked_up and not early:
             return await interaction.response.send_message(
@@ -606,7 +612,14 @@ class BallchasingMixIn(RSCMixIn):
                 ephemeral=True,
             )
 
-        match = early if looked_up else await self._find_report_match(guild, home=home, away=away, day=day)
+        if looked_up:
+            match = early
+        else:
+            try:
+                match = await self._find_report_match(guild, home=home, away=away, day=day)
+            except RscException as exc:
+                log.warning(f"Match lookup failed for {home} vs {away}: {exc}", guild=guild)
+                return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
         if not match:
             return await interaction.followup.send(
                 embed=ErrorEmbed(description=f"No matches found for **{home}** vs **{away}**."),

@@ -1,6 +1,8 @@
 from dataclasses import dataclass, field
 
+import discord
 from pydantic import BaseModel, Field
+from rscapi.models.league_player import LeaguePlayer
 
 from rsc.enums import MatchFormat, MatchType
 
@@ -29,6 +31,21 @@ class DepartedReport:
     labels: dict[int, str] = field(default_factory=dict)
     total_active: int = 0
     aborted: str | None = None
+
+
+@dataclass(frozen=True)
+class NonPlayingSyncPlan:
+    """Who `/admin sync nonplaying` and the nightly pass would sync, worked out before anyone confirms.
+
+    Each target holds a league role or a nickname prefix, or is a GM or AGM, and
+    has no effective row or a Dropped, Former or Banned one. A run strips the
+    franchise prefix from every target who is not a GM or AGM, so staff see
+    `losing_prefix` before confirming.
+    """
+
+    scanned: int
+    targets: list[tuple[discord.Member, LeaguePlayer | None]]
+    losing_prefix: list[discord.Member]
 
 
 class CreateMatchData(BaseModel):

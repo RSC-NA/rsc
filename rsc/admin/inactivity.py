@@ -40,7 +40,7 @@ class AdminInactivityMixIn(AdminMixIn):
 
     _inactive = app_commands.Group(
         name="inactivecheck",
-        description="Begin or end an activity check for players.",
+        description="Activity checks",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -80,6 +80,7 @@ class AdminInactivityMixIn(AdminMixIn):
         name="start",
         description="Create a channel and ping for inactive check. (DE players only)",
     )
+    @app_commands.describe(category="Category to create the inactivity-check channel in")
     async def _admin_inactive_check_start_cmd(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         guild = interaction.guild
         if not guild:
@@ -207,8 +208,8 @@ class AdminInactivityMixIn(AdminMixIn):
             ephemeral=True,
         )
 
-    @_inactive.command(name="manual", description="Manually change a players activity check status")
-    @app_commands.describe(player="RSC discord member", status="Active or Not Active")
+    @_inactive.command(name="manual", description="Manually change a player's activity check status")
+    @app_commands.describe(player="RSC discord member", status="Active or Not Active", override="Admin only override")
     async def _admin_inactive_check_manual_cmd(
         self,
         interaction: discord.Interaction,
@@ -273,8 +274,8 @@ class AdminInactivityMixIn(AdminMixIn):
             )
         )
 
-    @_inactive.command(name="role", description="Set the role to assign to players missing their activity check")
-    @app_commands.describe(role="Role to assign to players who have not completed the activity check")
+    @_inactive.command(name="role", description="Set the role for players missing their activity check")
+    @app_commands.describe(role="Role for players missing their activity check")
     async def _admin_inactive_check_role_cmd(self, interaction: discord.Interaction, role: discord.Role):
         guild = interaction.guild
         if not guild:
@@ -367,7 +368,7 @@ class AdminInactivityMixIn(AdminMixIn):
         )
         return assigned, failed, len(missing_checks)
 
-    @_inactive.command(name="populate", description="Populate the missing activity check role on players who haven't completed it")
+    @_inactive.command(name="populate", description="Give the missing activity check role to players who haven't completed it")
     async def _admin_inactive_check_populate_cmd(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:

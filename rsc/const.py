@@ -38,6 +38,10 @@ API_RETRY_EXCEPTIONS = frozenset({ServerDisconnectedError, ClientOSError})
 TEAM_NAME_MAX_LENGTH = 16
 FRANCHISE_PREFIX_MAX_LENGTH = 3
 
+MESSAGE_CONTENT_MAX_LENGTH = 2000
+# `/admin intents ping` posts "<@&role_id> message" as one message. Snowflakes run to 20 digits.
+INTENT_MISSING_MSG_MAX_LENGTH = MESSAGE_CONTENT_MAX_LENGTH - len("<@&00000000000000000000> ")
+
 # Role Names
 AGM_ROLE = "Assistant GM"
 ADMIN_ROLE = "Admin"
@@ -68,6 +72,9 @@ MATCH_CHECK_IN_CHANNEL = "match-check-in"
 # Name the RSC cog is registered under. Persistent DM components resolve the cog
 # by this name at click time, so a rename here must match the class name.
 RSC_COG_NAME = "RSC"
+
+# Left out of /help and the generated command reference.
+HIDDEN_COMMANDS = ["feet"]
 
 # Animated application emoji shown on live combine and Dev League lobby cards.
 # Uploaded from rsc/resources/emoji/live.gif (scripts/make_live_emoji.py) if the

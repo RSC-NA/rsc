@@ -6,14 +6,15 @@ from unittest.mock import AsyncMock, MagicMock, create_autospec
 
 import discord
 import pytest
-from tests.memory_store import api_bot
+from tests.memory_store import MemoryStore, api_bot
 from rscapi.models.error_code_enum import ErrorCodeEnum
 
 from rsc.admin.admin import MEMBER_FETCH_LIMIT, AdminMixIn
 from rsc.admin.intents import AdminIntentsMixIn
+from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import INTENT_DM_TEMPLATE, IntentDMButton, build_intent_dm_view, modmail_reference
 from rsc.core import RSC
-from rsc.db import Store
+from rsc.db import AdminSettings, Store
 from rsc.db.state.dm_runs import DmRunKind
 
 from .utils import api_error, command_callback, custom_ids
@@ -512,6 +513,21 @@ class TestCallbackSignupWindow:
         assert embed.description is not None
         assert str(MODMAIL_ID) in embed.description
 
+    async def test_no_season_taking_signups_reads_as_closed_not_as_a_failed_click(self, no_signup_season_lookup):
+        cog = _mock_cog()
+        cog.next_signup_season.side_effect = no_signup_season_lookup
+        interaction = _mock_interaction(cog)
+
+        await IntentDMButton(GUILD_ID, SEASON, returning=True).callback(interaction)
+
+        cog.declare_intent.assert_not_awaited()
+        interaction.followup.send.assert_not_awaited()
+        embed = _final_embed(interaction)
+        assert embed.title is not None
+        assert "Signups Are Closed" in embed.title
+        assert embed.description is not None
+        assert str(MODMAIL_ID) in embed.description
+
     async def test_no_signup_season_records_nothing(self):
         cog = _mock_cog(season=None)
         interaction = _mock_interaction(cog)
@@ -696,3 +712,41 @@ class TestDmRunTracking:
         cog._dm_helper.enqueue.assert_not_awaited()
         description = _final_embed(interaction).description
         assert description is not None and description.startswith("<@777> just queued these DMs.")
+
+
+# /admin intents ping (RSC-DISCORD-BOT-M: a saved message pushed the ping past 2000 characters)
+
+
+def _ping_cog(message):
+    role = MagicMock(spec=discord.Role, mention="<@&" + "9" * 20 + ">")
+    channel = MagicMock(spec=discord.TextChannel, mention="<#42>")
+    channel.send = AsyncMock()
+    cog = _autospec_cog()
+    cog.store = MemoryStore(GUILD_ID, AdminSettings(intent_missing_msg=message))
+    cog._get_intent_missing_role.return_value = role
+    cog._get_intent_channel.return_value = channel
+    interaction = _mock_interaction(cog)
+    interaction.guild = interaction.client.get_guild.return_value
+    interaction.response.send_message = AsyncMock()
+    return cog, interaction, channel
+
+
+async def test_ping_with_longest_allowed_message_fits_one_post():
+    max_length = IntentMissingModal(timeout=None).intent_msg.max_length
+    assert max_length is not None
+    cog, interaction, channel = _ping_cog("x" * max_length)
+
+    await command_callback(AdminIntentsMixIn._intents_missing_ping_cmd)(cog, interaction)
+
+    channel.send.assert_awaited_once()
+    assert len(channel.send.await_args.kwargs["content"]) <= 2000
+
+
+async def test_ping_refuses_a_saved_message_too_long_for_one_post():
+    cog, interaction, channel = _ping_cog("x" * 3000)
+
+    await command_callback(AdminIntentsMixIn._intents_missing_ping_cmd)(cog, interaction)
+
+    channel.send.assert_not_awaited()
+    embed = interaction.response.send_message.await_args.kwargs["embed"]
+    assert "/admin intents missingmsg" in embed.description

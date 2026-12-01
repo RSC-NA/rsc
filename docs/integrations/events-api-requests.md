@@ -210,7 +210,7 @@ For reference, and because it constrains what can change server-side without
 breaking the consumer. Per tick, per guild:
 
 ```
-GET /integrations/events/?ordering=id&id__gt=<watermark>&limit=<n>&league=<id>&is_public=true
+GET /integrations/events/?ordering=id&id__gt=<watermark>&limit=<n>&league=<id>
 ```
 
 One request. `count` on the envelope reports the whole backlog above the cursor,

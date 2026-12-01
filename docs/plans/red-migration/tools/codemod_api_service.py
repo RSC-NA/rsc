@@ -59,7 +59,8 @@ RSC_RULES = [
 ]
 
 KEY = r"[\w.]+"
-LEAGUE = r"(?!None\b)\w+"
+# A league is a name or an attribute of one, such as `THREES.id`.
+LEAGUE = r"(?!None\b)[\w.]+"
 # `_api_conf=` in a call, or `"_api_conf": ` in a dictionary of attributes.
 NAME = r'(?P<q>"?){}(?P=q)(?P<sep>=|: )'
 CONF = NAME.format("_api_conf") + rf"\{{(?P<guild>{KEY}): MagicMock\((?:host=(?P<url>[^()]+))?\)\}}"

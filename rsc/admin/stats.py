@@ -22,7 +22,7 @@ class AdminStatsMixIn(AdminMixIn):
 
     _stats = app_commands.Group(
         name="stats",
-        description="RSC League Stats",
+        description="League stats",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),

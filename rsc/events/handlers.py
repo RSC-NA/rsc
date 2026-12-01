@@ -42,8 +42,30 @@ async def handle_player_traded(cog: "RSCMixIn", guild: discord.Guild, event: "Le
     await process_trade_event(cog, guild, event)
 
 
+async def handle_member_banned(cog: "RSCMixIn", guild: discord.Guild, event: "LeagueEventData") -> None:
+    """A ban flips the member's league player rows to Banned and releases them from any team, so their roles must follow.
+
+    Covers bans made on the website. `MBN` is a private event, and the poller
+    fetches private events whatever `IncludePrivate` says, so this runs in
+    every guild whose API key can see them. A ban from `/admin members ban`
+    syncs here a second time, which is harmless because the role writer only
+    sends changes. That command announces the releases itself, so this handler
+    must not, or each release card would post twice.
+    """
+    payload = event.payload
+    discord_id = payload.get("discord_id") if isinstance(payload, dict) else None
+    if not isinstance(discord_id, int) or isinstance(discord_id, bool):
+        log.warning("Member ban event %d has no usable discord_id: %r", event.id, payload)
+        return
+    member = guild.get_member(discord_id)
+    if member is None:
+        return
+    await cog._best_effort_sync_member(guild, member)
+
+
 #: Optional side effects keyed by action. An action with no entry is logged and
 #: dispatched but triggers nothing else.
 EVENT_HANDLERS: dict[EventAction, EventHandler] = {
     EventAction.PLAYER_TRADED: handle_player_traded,
+    EventAction.MEMBER_BANNED: handle_member_banned,
 }

@@ -131,7 +131,7 @@ The RSC website exposes a REST API, and [rsc-api-client](https://github.com/RSC-
 - `has_api(guild.id)` and `has_league(guild.id)` say whether a guild is configured. `league_id(guild.id)` is the ID passed to almost every list call, and `find_league_id(guild.id)` is the same ID or `None`. `base_url(guild.id)` is the API URL that the website links are built from.
 - `async with self.bot.api.client(guild.id) as client:` hands out one **long-lived** `ApiClient` per guild and deliberately doesn't close it, so calls reuse the HTTP session instead of paying a TLS handshake each time. The client has an exponential retry policy (`API_RETRIES` attempts, retrying server errors and stale-socket errors; `POST` is never retried, so a transaction can't be applied twice). It is replaced, and the old one closed, only when the guild's URL or key changes. `RSCBot.close()` closes every client once the cog has unloaded.
 - For a guild with no URL or key, `client()` raises `NotConfiguredError`, and so does `league_id()` for a guild with no league. It is a `KeyError` and not an `RscException`, so a command that runs into it gives the generic error reply. Code that can run for an unconfigured guild checks `has_api()` and `has_league()` first.
-- Errors: the generated client raises `ApiException`. `client()` catches it as it leaves the `async with` block and raises `ApiError` from [rsc/exceptions.py](../rsc/exceptions.py). rscapi parses the API's error envelope into `rscapi.models.Error` (`message`, `code`, `extra`), and `ApiError.from_exception()` picks a subclass by `code` (`SignupsClosedError` for `signups_closed`) or by status (`NotFoundError` 404, `ConflictError` 409, `ServerError` 5xx). A body that isn't the envelope, such as a Cloudflare page or an empty body, gets the HTTP reason as its message and `code` `None`. Every `ApiError` is an `RscException`, which commands turn into an error embed with `ApiExceptionErrorEmbed`.
+- Errors: the generated client raises `ApiException`. `client()` catches it as it leaves the `async with` block and raises `ApiError` from [rsc/exceptions.py](../rsc/exceptions.py). rscapi parses the API's error envelope into `rscapi.models.Error` (`message`, `code`, `extra`), and `ApiError.from_exception()` picks a subclass by `code` (`SignupsClosedError` for `signups_closed`, `NoSignupSeasonError` for `no_signup_season`, `MemberBannedError` for `member_banned`) or by status (`NotFoundError` 404, `ConflictError` 409, `ServerError` 5xx). `NoSignupSeasonError` is the signup season lookup's 404. It is both a `SignupsClosedError` and a `NotFoundError`, so code that catches either one handles it. A body that isn't the envelope, such as a Cloudflare page or an empty body, gets the HTTP reason as its message and `code` `None`. Every `ApiError` is an `RscException`, which commands turn into an error embed with `ApiExceptionErrorEmbed`.
 - Pagination helpers for list endpoints are in [rsc/pagination.py](../rsc/pagination.py).
 
 The website also talks back: see [Web server](#web-server) and the [events poller](modules/events.md).
@@ -152,11 +152,12 @@ The tier, franchise and team name caches are also updated as a side effect of an
 
 ## Permissions
 
-Three layers, from coarse to strict:
+Four layers, from coarse to strict:
 
 1. **`default_permissions`** on a command or group controls who *sees* it in Discord. Server admins can override this per server in Discord's Integrations settings, so it is not security.
 2. **`elevated_role_required(*positions)`** in [rsc/checks.py](../rsc/checks.py) allows members with Manage Server, or members the RSC API says hold one of the given staff positions in this league. API failures deny access.
-3. **`bot_owner_required()`** restricts to the bot owners named in `OWNER_IDS`. Used for settings that could break the bot or leak data, such as API credentials and the event cursor.
+3. **`configured_role_required(label, role)`** allows members with Manage Server, or members holding a role the server configured in the bot, such as the Numbers Committee role. With no role configured, only Manage Server passes.
+4. **`bot_owner_required()`** restricts to the bot owners named in `OWNER_IDS`. Used for settings that could break the bot or leak data, such as API credentials and the event cursor.
 
 Some features add their own role checks (for example, the ballchasing manager role, GM/AGM checks in transactions). The module pages list who can run each command.
 
@@ -208,7 +209,7 @@ Buttons that must keep working after a restart (Intent to Play DMs, activity che
 ## Discord UI
 
 - Shared embed classes (`BlueEmbed`, `SuccessEmbed`, `ErrorEmbed`, `ApiExceptionErrorEmbed`, …) are in [rsc/embeds.py](../rsc/embeds.py).
-- Newer cards (transactions, lobby cards, player card, match results, sign-up) use **Components V2** `LayoutView`s. A V2 message can't carry `content` or `embeds`, and can never be edited back into an embed message. `ConfirmLayoutView` in [rsc/views.py](../rsc/views.py) is the V2 confirm/cancel prompt.
+- Newer cards (transactions, lobby cards, player card, match results, sign-up) use **Components V2** `LayoutView`s. A V2 message can't carry `content` or `embeds`, and can never be edited back into an embed message. `ConfirmLayoutView` in [rsc/views.py](../rsc/views.py) is the V2 confirm/cancel prompt. `send_view` in the same file shows a V2 view as the response, or as a followup when the command has already deferred.
 - Mentions only ping from message content or a V2 `TextDisplay`, never from inside an embed.
 - The ongoing redesign and its rules are tracked in [plans/discord-ui-refresh.md](plans/discord-ui-refresh.md).
 
@@ -237,7 +238,7 @@ The LLM loggers (`rsc.llm.*` and the `openai` client library) are pinned at DEBU
 | [rsc/core.py](../rsc/core.py) | The `RSC` cog: mixin list, lifecycle, web server, `/rsc` settings, `/help`, `/whatami` |
 | [rsc/abc.py](../rsc/abc.py) | `RSCMixIn` contract, `CompositeMetaClass` |
 | [rsc/settings.py](../rsc/settings.py) | Holder for the `/rsc` group |
-| [rsc/checks.py](../rsc/checks.py) | `bot_owner_required`, `elevated_role_required` |
+| [rsc/checks.py](../rsc/checks.py) | `bot_owner_required`, `elevated_role_required`, `configured_role_required` |
 | [rsc/const.py](../rsc/const.py) | Role names, timeouts, URLs, role permission sets, Discord copy |
 | [rsc/enums.py](../rsc/enums.py) | Enums mirroring API values (status, staff positions, transaction types, …) |
 | [rsc/embeds.py](../rsc/embeds.py), [rsc/views.py](../rsc/views.py) | Shared embeds and views |

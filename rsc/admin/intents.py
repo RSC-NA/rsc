@@ -8,7 +8,7 @@ from rscapi.models.season import Season
 from rsc.admin import AdminMixIn
 from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
-from rsc.const import MODAL_TIMEOUT
+from rsc.const import INTENT_MISSING_MSG_MAX_LENGTH, MESSAGE_CONTENT_MAX_LENGTH, MODAL_TIMEOUT
 from rsc.db import AdminSettings
 from rsc.db.state.dm_runs import DmRunKind, Superseded
 from rsc.embeds import (
@@ -35,7 +35,7 @@ class AdminIntentsMixIn(AdminMixIn):
 
     _intents = app_commands.Group(
         name="intents",
-        description="Manage player Intent to Play settings",
+        description="Intent to Play",
         parent=AdminMixIn._admin,
         guild_only=True,
         default_permissions=discord.Permissions(manage_guild=True),
@@ -44,7 +44,7 @@ class AdminIntentsMixIn(AdminMixIn):
     @_intents.command(name="set", description="Manually set intent for a player")
     @app_commands.describe(
         member="Discord member to declare intent on",
-        returning="Returning status. (True for returning, False for not returning)",
+        returning="True if returning, False if not",
         override="Admin override",
     )
     @app_commands.guild_only
@@ -89,7 +89,7 @@ class AdminIntentsMixIn(AdminMixIn):
     @_intents.command(name="setbyid", description="Manually set intent for a discord ID")
     @app_commands.describe(
         member="Discord ID to declare intent on",
-        returning="Returning status. (True for returning, False for not returning)",
+        returning="True if returning, False if not",
         override="Admin override",
     )
     @app_commands.guild_only
@@ -135,6 +135,7 @@ class AdminIntentsMixIn(AdminMixIn):
         name="missingrole",
         description="Configure the Intent to Play missing discord role",
     )
+    @app_commands.describe(role="Role given to players with a missing intent")
     async def _intents_set_missing_role_cmd(self, interaction: discord.Interaction, role: discord.Role):
         guild = interaction.guild
         if not guild:
@@ -153,6 +154,7 @@ class AdminIntentsMixIn(AdminMixIn):
         name="missingchannel",
         description="Configure the Intent to Play missing channel",
     )
+    @app_commands.describe(channel="Channel the missing intent ping is posted in")
     async def _intents_set_missing_channel_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel):
         guild = interaction.guild
         if not guild:
@@ -422,7 +424,7 @@ class AdminIntentsMixIn(AdminMixIn):
         )
 
     @_intents.command(name="dmtest", description="Preview the Intent to Play DM by sending it to yourself")
-    @app_commands.describe(message="Custom message to include in the DM (optional)")
+    @app_commands.describe(message="Custom message to include in the DM")
     async def _intents_dm_test_cmd(self, interaction: discord.Interaction, message: str | None = None):
         guild = interaction.guild
         if not guild:
@@ -465,8 +467,8 @@ class AdminIntentsMixIn(AdminMixIn):
 
     @_intents.command(name="dm", description="DM players who have not declared their Intent to Play")
     @app_commands.describe(
-        member="DM only this player instead of everyone with a missing intent",
-        message="Custom message to include in the DM (optional)",
+        member="DM only this player, not everyone with a missing intent",
+        message="Custom message to include in the DM",
     )
     async def _intents_dm_cmd(
         self,
@@ -606,8 +608,22 @@ class AdminIntentsMixIn(AdminMixIn):
         if not intent_channel:
             return await interaction.response.send_message(embed=ErrorEmbed(description="Intent missing channel has not been configured."))
 
+        # Messages saved before the modal had a max_length can exceed one message.
+        content = f"{intent_role.mention} {intent_msg}"
+        if len(content) > MESSAGE_CONTENT_MAX_LENGTH:
+            return await interaction.response.send_message(
+                embed=ErrorEmbed(
+                    description=(
+                        f"The intent missing message is {len(intent_msg)} characters, over the "
+                        f"{INTENT_MISSING_MSG_MAX_LENGTH} that fit in one ping. "
+                        "Shorten it with `/admin intents missingmsg`."
+                    )
+                ),
+                ephemeral=True,
+            )
+
         await intent_channel.send(
-            content=f"{intent_role.mention} {intent_msg}",
+            content=content,
             allowed_mentions=discord.AllowedMentions(roles=True, users=True),
         )
 

@@ -592,6 +592,7 @@ class TestBuildTransactionCard:
         [
             (TransactionType.CUT, "RELEASED · Elite", "leaves **Alpha** · Hex", "Released.png"),
             (TransactionType.IR_CUT, "RELEASED · Elite", "leaves **Alpha** · Hex", "Released.png"),
+            (TransactionType.BAN, "RELEASED · Elite", "leaves **Alpha** · Hex", "Released.png"),
             (TransactionType.INACTIVE_RESERVE, IR_MOVE, "moves to Inactive Reserve on **Alpha** · Hex", "InactiveReserve.png"),
             (TransactionType.IR_RETURN, IR_MOVE, "returns from Inactive Reserve to **Alpha** · Hex", "InactiveReserve.png"),
         ],
@@ -603,7 +604,7 @@ class TestBuildTransactionCard:
         assert (card.player_id, card.gm_id) == (mock_member.id, 999)
         assert card.colour == discord.Colour.orange()
         tier_colour.assert_awaited_once_with(mock_guild, "Elite")
-        if action in (TransactionType.CUT, TransactionType.IR_CUT):
+        if action in (TransactionType.CUT, TransactionType.IR_CUT, TransactionType.BAN):
             # Releases show the free agent badge for the tier, like the old embed's author icon
             assert isinstance(card.logo, Path) and card.logo.name == "EliteFA_64x64.png"
         else:
@@ -675,6 +676,7 @@ class TestTransactionBanner:
         [
             TransactionType.CUT,
             TransactionType.IR_CUT,
+            TransactionType.BAN,
             TransactionType.PICKUP,
             TransactionType.RESIGN,
             TransactionType.TEMP_FA,

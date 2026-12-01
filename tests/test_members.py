@@ -1,16 +1,27 @@
 import asyncio
 import io
+import logging
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
 from tests.memory_store import api_bot
+from rscapi.models.ban_kind_enum import BanKindEnum
+from rscapi.models.ban_state_enum import BanStateEnum
+from rscapi.models.error_code_enum import ErrorCodeEnum
+from rscapi.models.franchise_gm import FranchiseGM
+from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.member import Member
+from rscapi.models.member_ban import MemberBan
 
+from rsc import const
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
 from rsc.exceptions import RscException
 from rsc.members.members import MemberMixIn
 from rsc.members.tracker_links import TrackerLine
+from rsc.members.views.intent import IntentState, IntentToPlayView
+from rsc.views import ResultView
 from rsc.members.views.signup import (
     SignupFlowView,
     AlreadySignedUp,
@@ -23,6 +34,7 @@ from rsc.members.views.signup import (
     SignupSuccessView,
 )
 
+from .sync_fakes import MEMBER_ID, OCEAN_ROLE, TIERS, league_player, role_names, sync_guild, sync_member
 from .utils import api_error, api_exception, command_callback
 
 GUILD_ID = 395806681994493964
@@ -414,6 +426,59 @@ class TestTransferMembershipApi:
         assert result is transferred
 
 
+# --- ban API ---
+
+
+def _members_api_mixin(mock_guild):
+    """A mixin and the MembersApi double that records what each wrapper sends."""
+    return _create_mixin(bot=api_bot(mock_guild.id)), AsyncMock()
+
+
+async def _with_members_api(mock_api, call):
+    with patch("rsc.api.ApiClient") as mock_client:
+        mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
+        mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
+        with patch("rsc.members.members.MembersApi", return_value=mock_api):
+            return await call
+
+
+class TestBanApi:
+    async def test_ban_sends_a_league_ban_for_the_discord_id(self, mock_guild):
+        mixin, mock_api = _members_api_mixin(mock_guild)
+        ends = datetime(2027, 1, 5, tzinfo=UTC)
+
+        result = await _with_members_api(mock_api, mixin.ban_member(mock_guild, 111, note="Smurfing", expires_at=ends, executor=222))
+
+        assert result is mock_api.members_ban_create.return_value
+        kwargs = mock_api.members_ban_create.await_args.kwargs
+        assert kwargs["id"] == 111
+        request = kwargs["member_ban_request"]
+        assert (request.kind, request.note, request.expires_at, request.executor) == (BanKindEnum.LG, "Smurfing", ends, 222)
+
+    async def test_permanent_ban_sends_no_expiry(self, mock_guild):
+        mixin, mock_api = _members_api_mixin(mock_guild)
+
+        await _with_members_api(mock_api, mixin.ban_member(mock_guild, 111, note="Cheating", expires_at=None, executor=222))
+
+        assert mock_api.members_ban_create.await_args.kwargs["member_ban_request"].to_dict()["expires_at"] is None
+
+    async def test_unban_without_a_note_sends_an_empty_note(self, mock_guild):
+        mixin, mock_api = _members_api_mixin(mock_guild)
+
+        await _with_members_api(mock_api, mixin.unban_member(mock_guild, 111, note=None, executor=222))
+
+        kwargs = mock_api.members_unban_create.await_args.kwargs
+        assert kwargs["id"] == 111
+        assert kwargs["member_unban_request"].to_dict() == {"kind": "LG", "note": "", "executor": 222}
+
+    async def test_ban_history_asks_for_league_bans(self, mock_guild):
+        mixin, mock_api = _members_api_mixin(mock_guild)
+        mock_api.members_bans_list.return_value = []
+
+        assert await _with_members_api(mock_api, mixin.member_bans(mock_guild, 111)) == []
+        mock_api.members_bans_list.assert_awaited_once_with(id=111, kind="LG")
+
+
 # --- name_history API ---
 
 
@@ -752,6 +817,137 @@ class TestIntentToPlayFlowTimeout:
         mixin.declare_intent.assert_not_awaited()
 
 
+def _intent_mixin(row, **attrs):
+    defaults = {
+        "declare_intent": AsyncMock(return_value=MagicMock()),
+        "effective_player": AsyncMock(return_value=row),
+        "tiers": AsyncMock(return_value=TIERS),
+        "agm_franchise_of": AsyncMock(return_value=None),
+        "franchises": AsyncMock(return_value=[]),
+        "_get_welcome_roles": AsyncMock(return_value=[]),
+    }
+    defaults.update(attrs)
+    return _create_mixin(**defaults)
+
+
+async def _declare(mixin, member, returning: bool, on_reply=None) -> MagicMock:
+    interaction = MagicMock()
+    interaction.edit_original_response = AsyncMock(side_effect=on_reply)
+    with patch("rsc.members.members.IntentToPlayView") as view_cls:
+        view = view_cls.return_value
+        view.prompt = AsyncMock()
+        view.wait = AsyncMock(return_value=False)
+        view.state = IntentState.FINISHED
+        view.result = returning
+        await mixin._intent_to_play_flow(interaction, member.guild, member)
+    return interaction
+
+
+def _reply_title(interaction) -> str:
+    view = interaction.edit_original_response.await_args.kwargs["view"]
+    return next(item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
+
+
+ROSTERED_ROLES = [const.LEAGUE_ROLE, "Premier", OCEAN_ROLE]
+
+
+class TestIntentToPlayFlowSync:
+    async def test_returning_player_gets_the_new_rows_roles_before_the_reply(self):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+        mixin = _intent_mixin(league_player(Status.DRAFT_ELIGIBLE))
+        held_at_reply: list[set[str]] = []
+
+        interaction = await _declare(mixin, member, returning=True, on_reply=lambda **_: held_at_reply.append(role_names(member)))
+
+        assert held_at_reply == [{const.LEAGUE_ROLE, "Premier", const.DRAFT_ELIGIBLE}]
+        assert member.display_name == "DE | nickm"
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+
+    async def test_not_returning_player_becomes_non_playing(self):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+
+        interaction = await _declare(_intent_mixin(None), member, returning=False)
+
+        assert role_names(member) == {const.FORMER_PLAYER_ROLE}
+        assert member.display_name == "nickm"
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+
+    async def test_not_returning_player_keeps_a_roster_spot_that_still_holds(self):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+
+        interaction = await _declare(_intent_mixin(league_player(Status.ROSTERED)), member, returning=False)
+
+        assert role_names(member) == set(ROSTERED_ROLES)
+        assert member.display_name == "OCE | nickm"
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+
+    async def test_nickname_that_does_not_fit_still_gets_the_roles_and_the_success_reply(self, caplog):
+        name = "a" * 30
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick=name)
+
+        with caplog.at_level(logging.WARNING, logger="rsc.members"):
+            interaction = await _declare(_intent_mixin(league_player(Status.DRAFT_ELIGIBLE, name=name)), member, returning=True)
+
+        assert const.DRAFT_ELIGIBLE in role_names(member)
+        assert member.display_name == name
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+        assert [(r.levelname, r.exc_info) for r in caplog.records] == [("WARNING", None)]
+
+    @pytest.mark.parametrize("row", [None, league_player(Status.UNSIGNED_GM, name="someone")], ids=["no row", "unsigned GM row"])
+    async def test_gm_is_synced_as_the_gm_of_their_franchise(self, row):
+        member = sync_member(sync_guild(), held=[const.GM_ROLE], nick="someone")
+        ocean = FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
+
+        await _declare(_intent_mixin(row, franchises=AsyncMock(return_value=[ocean])), member, returning=row is not None)
+
+        assert {const.GM_ROLE, OCEAN_ROLE} <= role_names(member)
+        assert member.display_name == "OCE | someone"
+
+    async def test_failed_sync_still_reports_the_declaration(self):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+        mixin = _intent_mixin(None, effective_player=AsyncMock(side_effect=api_error(500)))
+
+        interaction = await _declare(mixin, member, returning=False)
+
+        assert role_names(member) == set(ROSTERED_ROLES)
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+
+    async def test_a_network_error_in_the_sync_still_reports_the_declaration_and_is_logged(self, caplog):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+        mixin = _intent_mixin(None, effective_player=AsyncMock(side_effect=ConnectionResetError("Connection reset by peer")))
+
+        with caplog.at_level(logging.WARNING, logger="rsc.members"):
+            interaction = await _declare(mixin, member, returning=False)
+
+        assert _reply_title(interaction) == "## Intent to Play Declared"
+        [record] = caplog.records
+        assert record.levelname == "ERROR"
+        assert str(MEMBER_ID) in record.getMessage()
+        assert record.exc_info is not None
+        assert record.exc_info[0] is ConnectionResetError
+
+    async def test_banned_member_sees_the_ban_notice_and_keeps_their_roles(self):
+        notice = "This account is banned from league play permanently."
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+        mixin = _intent_mixin(None, declare_intent=AsyncMock(side_effect=api_error(403, notice, code=ErrorCodeEnum.MEMBER_BANNED)))
+
+        interaction = await _declare(mixin, member, returning=True)
+
+        view = interaction.edit_original_response.await_args.kwargs["view"]
+        assert [t.content for t in view.walk_children() if isinstance(t, discord.ui.TextDisplay)] == ["## Intent to Play", notice]
+        assert view.children[0].accent_colour == discord.Colour.red()
+        assert role_names(member) == set(ROSTERED_ROLES)
+
+    async def test_refused_declaration_changes_no_roles(self):
+        member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
+        mixin = _intent_mixin(None, declare_intent=AsyncMock(side_effect=api_error(400, "Sign-ups are closed.")))
+
+        interaction = await _declare(mixin, member, returning=False)
+
+        assert role_names(member) == set(ROSTERED_ROLES)
+        assert _reply_title(interaction) == "## API Error"
+
+
 # --- /signup and /permfa ---
 
 EPIC_TRACKER = "https://rocketleague.tracker.network/rocket-league/profile/epic/Xentrick/overview"
@@ -766,6 +962,7 @@ def _signup_mixin(**attrs):
         "signup": AsyncMock(return_value=MagicMock()),
         "permfa_signup": AsyncMock(return_value=MagicMock()),
         "store": MagicMock(devleague_roles=MagicMock(mark=AsyncMock(return_value=False))),
+        "member_bans": AsyncMock(return_value=[]),
     }
     defaults.update(attrs)
     return _create_mixin(**defaults)
@@ -856,6 +1053,18 @@ class TestSignupFlow:
         assert isinstance(view, AlreadySignedUpView)
         assert view.state is AlreadySignedUp.SIGNUP
 
+    @pytest.mark.parametrize(("kind", "title"), [(SignupKind.FREE_AGENT, "RSC Sign-up"), (SignupKind.PERMFA, "RSC PermFA Sign-up")])
+    async def test_banned_member_sees_the_ban_notice(self, mock_guild, mock_member, kind, title):
+        notice = "This account is banned from league play until January 5, 2027."
+        banned = AsyncMock(side_effect=api_error(403, notice, code=ErrorCodeEnum.MEMBER_BANNED))
+        mixin = _signup_mixin(signup=banned, permfa_signup=banned)
+        flow = _flow_mock(kind)
+        await _run_flow(mixin, mock_guild, mock_member, flow)
+        view = flow.submit_interaction.edit_original_response.await_args.kwargs["view"]
+        assert isinstance(view, ResultView)
+        assert [t.content for t in view.walk_children() if isinstance(t, discord.ui.TextDisplay)] == [f"## {title}", notice]
+        assert view.children[0].accent_colour == discord.Colour.red()
+
     async def test_unconfirmed_answers_are_not_sent(self, mock_guild, mock_member):
         mixin = _signup_mixin()
         flow = _flow_mock(SignupKind.FREE_AGENT)
@@ -942,7 +1151,9 @@ class TestPermFACommand:
         interaction.guild = mock_guild
         interaction.user = mock_member
         interaction.response = MagicMock()
-        interaction.response.send_message = AsyncMock()
+        interaction.response.defer = AsyncMock()
+        interaction.followup = MagicMock()
+        interaction.followup.send = AsyncMock()
         return interaction
 
     async def test_existing_permfa_sees_e3_before_step_one(self, mock_guild, mock_member):
@@ -951,16 +1162,16 @@ class TestPermFACommand:
         await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
 
         mixin._signup_flow.assert_not_awaited()
-        view = interaction.response.send_message.await_args.kwargs["view"]
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+        view = interaction.followup.send.await_args.kwargs["view"]
         assert isinstance(view, AlreadySignedUpView)
         assert view.state is AlreadySignedUp.PERMFA
-        assert interaction.response.send_message.await_args.kwargs["ephemeral"] is True
 
     async def test_waiting_permfa_sees_e3w(self, mock_guild, mock_member):
         mixin = _signup_mixin(_permfa_precheck=AsyncMock(return_value=(AlreadySignedUp.PERMFA_WAITING, None)), _signup_flow=AsyncMock())
         interaction = self._interaction(mock_guild, mock_member)
         await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
-        assert interaction.response.send_message.await_args.kwargs["view"].state is AlreadySignedUp.PERMFA_WAITING
+        assert interaction.followup.send.await_args.kwargs["view"].state is AlreadySignedUp.PERMFA_WAITING
 
     async def test_anyone_else_starts_with_permfa_picked(self, mock_guild, mock_member):
         member = MagicMock(spec=Member)
@@ -968,7 +1179,7 @@ class TestPermFACommand:
         interaction = self._interaction(mock_guild, mock_member)
         await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
 
-        interaction.response.send_message.assert_not_awaited()
+        interaction.followup.send.assert_not_awaited()
         args = mixin._signup_flow.await_args
         context = args.args[3]
         assert (context.command, context.kind) == ("permfa", SignupKind.PERMFA)
@@ -976,3 +1187,255 @@ class TestPermFACommand:
 
         flow = SignupFlowView(interaction, context)
         assert flow.answers.kind is SignupKind.PERMFA
+
+
+# --- /signup and /permfa answer inside Discord's 3 second window ---
+
+ACK_DEADLINE = 3.0
+
+
+class _Clock:
+    """Time as the member's Discord client sees it, moved forward by each RSC API call"""
+
+    def __init__(self, now: float = 0.0):
+        self.now = now
+
+    def api_call(self, seconds: float, result=None, error: Exception | None = None) -> AsyncMock:
+        async def call(*args, **kwargs):
+            self.now += seconds
+            if error:
+                raise error
+            return result
+
+        return AsyncMock(side_effect=call)
+
+
+def _discord_interaction(mock_guild, mock_member, clock: _Clock) -> MagicMock:
+    """An interaction that, like Discord, answers 10062 to a first response sent after the 3 second window"""
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = mock_guild
+    interaction.user = mock_member
+    acknowledged = False
+
+    async def acknowledge(*args, **kwargs):
+        nonlocal acknowledged
+        if clock.now > ACK_DEADLINE:
+            raise discord.NotFound(MagicMock(status=404, reason="Not Found"), {"code": 10062, "message": "Unknown interaction"})
+        acknowledged = True
+
+    interaction.response = MagicMock()
+    interaction.response.is_done.side_effect = lambda: acknowledged
+    interaction.response.defer = AsyncMock(side_effect=acknowledge)
+    interaction.response.send_message = AsyncMock(side_effect=acknowledge)
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    interaction.edit_original_response = AsyncMock()
+    return interaction
+
+
+def _shown(interaction: MagicMock) -> list:
+    """Every view or embed the member was sent, by whichever route"""
+    calls = [
+        *interaction.response.send_message.await_args_list,
+        *interaction.followup.send.await_args_list,
+        *interaction.edit_original_response.await_args_list,
+    ]
+    return [call.kwargs.get("view") or call.kwargs.get("embed") for call in calls]
+
+
+class TestSignupAnswersInTime:
+    """However long the RSC API takes, the member gets an answer instead of "The application did not respond\""""
+
+    SEASON = MagicMock(id=12, number=28)
+
+    async def test_new_player_gets_step_one(self, mock_guild, mock_member):
+        clock = _Clock()
+        mixin = _signup_mixin(next_signup_season=clock.api_call(1.2, self.SEASON), players=clock.api_call(1.2, []))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        with patch.object(SignupFlowView, "wait_for_outcome", AsyncMock(return_value=SignupOutcome.CANCELLED)):
+            await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        assert clock.now > ACK_DEADLINE, "the lookups must outlast the window for this to prove anything"
+        [view] = _shown(interaction)
+        assert isinstance(view, SignupFlowView)
+
+    async def test_current_player_gets_the_intent_prompt(self, mock_guild, mock_member):
+        clock = _Clock()
+        mixin = _signup_mixin(next_signup_season=clock.api_call(1.6, self.SEASON), players=clock.api_call(1.6, [MagicMock()]))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        with patch.object(IntentToPlayView, "wait", AsyncMock(return_value=True)):
+            await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, IntentToPlayView)
+
+    async def test_api_error_is_reported(self, mock_guild, mock_member):
+        clock = _Clock()
+        mixin = _signup_mixin(next_signup_season=clock.api_call(3.5, error=api_error(500, "Down")))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        [embed] = _shown(interaction)
+        assert isinstance(embed, discord.Embed)
+
+    async def test_existing_permfa_is_told(self, mock_guild, mock_member):
+        clock = _Clock()
+        mixin = _signup_mixin(_permfa_precheck=clock.api_call(3.5, (AlreadySignedUp.PERMFA, None)), _signup_flow=AsyncMock())
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, AlreadySignedUpView)
+        assert view.state is AlreadySignedUp.PERMFA
+
+    async def test_new_permfa_gets_step_one(self, mock_guild, mock_member):
+        clock = _Clock()
+        mixin = _signup_mixin(_permfa_precheck=clock.api_call(3.5, (None, None)))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        with patch.object(SignupFlowView, "wait_for_outcome", AsyncMock(return_value=SignupOutcome.CANCELLED)):
+            await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, SignupFlowView)
+        assert view.answers.kind is SignupKind.PERMFA
+
+    async def test_an_interaction_discord_already_dropped_runs_no_lookups(self, mock_guild, mock_member):
+        clock = _Clock(now=ACK_DEADLINE + 1)
+        mixin = _signup_mixin(next_signup_season=clock.api_call(0.4, self.SEASON), players=clock.api_call(0.4, []))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        mixin.next_signup_season.assert_not_awaited()
+        assert _shown(interaction) == []
+
+
+# --- /signup, /permfa and /intent declare refuse a banned member up front ---
+
+BAN_ENDS = datetime(2027, 1, 5, tzinfo=UTC)
+
+
+def _ban(state: BanStateEnum, expires_at: datetime | None = BAN_ENDS) -> MemberBan:
+    return MemberBan(state=state, expires_at=expires_at, note="Smurfing on an alt")
+
+
+NOT_BANNED = {
+    "no bans": AsyncMock(return_value=[]),
+    "expired": AsyncMock(return_value=[_ban(BanStateEnum.EXPIRED)]),
+    "lifted": AsyncMock(return_value=[_ban(BanStateEnum.LIFTED, expires_at=None)]),
+    "no RSC member yet": AsyncMock(side_effect=api_error(404, "Not found.")),
+    "API down": AsyncMock(side_effect=api_error(500, "Down")),
+}
+
+
+def _ban_card(interaction: MagicMock) -> list[str]:
+    """The texts of the one card the member was shown, which must be a red, private result card"""
+    [call] = interaction.followup.send.await_args_list
+    view = call.kwargs["view"]
+    assert isinstance(view, ResultView)
+    assert call.kwargs["ephemeral"] is True
+    assert view.children[0].accent_colour == discord.Colour.red()
+    return [t.content for t in view.walk_children() if isinstance(t, discord.ui.TextDisplay)]
+
+
+class TestBannedMemberIsToldUpFront:
+    """A banned member learns of the ban when the command opens, not after filling in the whole sign-up"""
+
+    SEASON = MagicMock(id=12, number=28)
+
+    def _signup(self, member_bans: AsyncMock):
+        return _signup_mixin(
+            member_bans=member_bans,
+            next_signup_season=AsyncMock(return_value=self.SEASON),
+            players=AsyncMock(return_value=[]),
+            _signup_flow=AsyncMock(),
+        )
+
+    async def test_signup_shows_when_the_ban_ends(self, mock_guild, mock_member):
+        mixin = self._signup(AsyncMock(return_value=[_ban(BanStateEnum.LIFTED), _ban(BanStateEnum.ACTIVE)]))
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        assert _ban_card(interaction) == ["## RSC Sign-up", "You are banned from RSC league play until <t:1799107200:D>."]
+        mixin.players.assert_not_awaited()
+        mixin._signup_flow.assert_not_awaited()
+
+    async def test_signup_says_a_permanent_ban_is_permanent(self, mock_guild, mock_member):
+        mixin = self._signup(AsyncMock(return_value=[_ban(BanStateEnum.ACTIVE, expires_at=None)]))
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        assert _ban_card(interaction) == ["## RSC Sign-up", "You are banned from RSC league play permanently."]
+        mixin._signup_flow.assert_not_awaited()
+
+    @pytest.mark.parametrize("member_bans", NOT_BANNED.values(), ids=NOT_BANNED.keys())
+    async def test_signup_continues_without_an_active_ban(self, mock_guild, mock_member, member_bans):
+        mixin = self._signup(member_bans)
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        mixin._signup_flow.assert_awaited_once()
+
+    async def test_permfa_shows_the_ban(self, mock_guild, mock_member):
+        mixin = _signup_mixin(
+            member_bans=AsyncMock(return_value=[_ban(BanStateEnum.ACTIVE)]),
+            _permfa_precheck=AsyncMock(return_value=(None, None)),
+            _signup_flow=AsyncMock(),
+        )
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
+
+        assert _ban_card(interaction) == ["## RSC PermFA Sign-up", "You are banned from RSC league play until <t:1799107200:D>."]
+        mixin._permfa_precheck.assert_not_awaited()
+        mixin._signup_flow.assert_not_awaited()
+
+    @pytest.mark.parametrize("member_bans", NOT_BANNED.values(), ids=NOT_BANNED.keys())
+    async def test_permfa_continues_without_an_active_ban(self, mock_guild, mock_member, member_bans):
+        mixin = _signup_mixin(member_bans=member_bans, _permfa_precheck=AsyncMock(return_value=(None, None)), _signup_flow=AsyncMock())
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_permfa_signup)(mixin, interaction)
+
+        mixin._signup_flow.assert_awaited_once()
+
+    async def test_intent_shows_the_ban_instead_of_the_prompt(self, mock_guild, mock_member):
+        mixin = _intent_mixin(None, member_bans=AsyncMock(return_value=[_ban(BanStateEnum.ACTIVE, expires_at=None)]))
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._intents_declare_cmd)(mixin, interaction)
+
+        assert _ban_card(interaction) == ["## Intent to Play", "You are banned from RSC league play permanently."]
+        mixin.declare_intent.assert_not_awaited()
+
+    @pytest.mark.parametrize("member_bans", NOT_BANNED.values(), ids=NOT_BANNED.keys())
+    async def test_intent_prompts_without_an_active_ban(self, mock_guild, mock_member, member_bans):
+        mixin = _intent_mixin(None, member_bans=member_bans)
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        with patch.object(IntentToPlayView, "wait", AsyncMock(return_value=True)):
+            await command_callback(MemberMixIn._intents_declare_cmd)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, IntentToPlayView)
+
+    async def test_intent_prompt_survives_a_slow_ban_lookup(self, mock_guild, mock_member):
+        """The lookup runs after the deferral, so the prompt arrives as a followup the flow can still edit"""
+        clock = _Clock()
+        mixin = _intent_mixin(None, member_bans=clock.api_call(3.5, []))
+        interaction = _discord_interaction(mock_guild, mock_member, clock)
+
+        with patch.object(IntentToPlayView, "wait", AsyncMock(return_value=False)):
+            await command_callback(MemberMixIn._intents_declare_cmd)(mixin, interaction)
+
+        assert clock.now > ACK_DEADLINE
+        assert isinstance(interaction.followup.send.await_args.kwargs["view"], IntentToPlayView)
+        assert _reply_title(interaction) == "## Error"
