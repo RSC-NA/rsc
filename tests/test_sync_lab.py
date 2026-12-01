@@ -45,12 +45,15 @@ class TestRefusal:
 
     def test_a_running_bot_is_refused(self):
         assert "redbot" in lab.refusal(LAB_ENV, bot_running=True)
+        assert "python -m rsc" in lab.refusal(LAB_ENV, bot_running=True)
 
     def test_an_id_that_is_not_a_number_is_refused(self):
         assert lab.refusal(LAB_ENV | {"RSC_LAB_MEMBER_ID": "nickm"}, bot_running=False) is not None
 
 
-class TestRedbotRunning:
+class TestDevBotRunning:
+    """The lab must not run beside a process that holds the bot token: Red's `redbot`, or this bot's `python -m rsc`."""
+
     @staticmethod
     def _proc(tmp_path, *command_lines):
         for pid, argv in enumerate(command_lines, start=100):
@@ -66,14 +69,39 @@ class TestRedbotRunning:
         ],
     )
     def test_a_bot_started_either_way_is_seen(self, tmp_path, argv):
-        assert lab.redbot_running(self._proc(tmp_path, [b"zsh"], argv)) is True
+        assert lab.dev_bot_running(self._proc(tmp_path, [b"zsh"], argv)) is True
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            [b"python", b"-m", b"rsc"],
+            [b".venv/bin/python", b"-m", b"rsc"],
+            [b"/home/bot/rsc/.venv/bin/python3.11", b"-X", b"dev", b"-m", b"rsc", b"--sync"],
+        ],
+        ids=["module form", "the systemd unit's command", "with interpreter and bot options"],
+    )
+    def test_the_bot_run_as_a_module_is_seen(self, tmp_path, argv):
+        assert lab.dev_bot_running(self._proc(tmp_path, [b"zsh"], argv)) is True
 
     def test_a_command_that_only_mentions_the_bot_is_not_the_bot(self, tmp_path):
-        assert lab.redbot_running(self._proc(tmp_path, [b"zsh", b"-c", b"pgrep -f redbot"])) is False
+        assert lab.dev_bot_running(self._proc(tmp_path, [b"zsh", b"-c", b"pgrep -f redbot"])) is False
+
+    @pytest.mark.parametrize(
+        "argv",
+        [
+            [b"pgrep", b"-f", b"python -m rsc"],
+            [b"echo", b"python", b"-m", b"rsc"],
+            [b"python", b"-m", b"pytest", b"-k", b"rsc"],
+            [b"python", b"-m", b"rsc.command_reference"],
+        ],
+        ids=["one argument that quotes it", "another program given the words", "another module", "a module inside the package"],
+    )
+    def test_a_command_that_only_mentions_python_m_rsc_is_not_the_bot(self, tmp_path, argv):
+        assert lab.dev_bot_running(self._proc(tmp_path, argv)) is False
 
     def test_an_unreadable_process_list_stops_the_lab(self, tmp_path):
         with pytest.raises(lab.LabError, match="cannot be read"):
-            lab.redbot_running(tmp_path / "missing")
+            lab.dev_bot_running(tmp_path / "missing")
 
 
 class TestScenarios:
