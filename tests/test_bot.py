@@ -701,12 +701,13 @@ class TestStartup:
 class TestLogCommands:
     """`/rsc loglevel` and `/logs tail`, run against the logging the entry point sets up."""
 
-    @pytest.fixture
-    async def logged_bot(self, migrated_url, tmp_path, monkeypatch):
+    @pytest.fixture(params=["INFO"])
+    async def logged_bot(self, request, migrated_url, tmp_path, monkeypatch):
+        """A bot whose logging started at INFO. A test that asks for "DEBUG" gets one started in debug mode."""
         touched = ("", "rsc", "ballchasing", "discord", *LLM_PAYLOAD_LOGGERS)
         saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
         monkeypatch.setattr(sys, "stdout", io.StringIO())
-        bot = RSCBot(_settings(_dsn(migrated_url)), log_files=configure_logging(tmp_path, "INFO"))
+        bot = RSCBot(_settings(_dsn(migrated_url)), log_files=configure_logging(tmp_path, request.param))
         try:
             async with bot:
                 await bot.setup_hook()
@@ -742,3 +743,38 @@ class TestLogCommands:
         text = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8")
         assert "debug after the command" in text
         assert "debug before the command" not in text
+
+    async def test_rsc_loglevel_at_debug_does_not_start_llm_payload_logging(self, logged_bot, monkeypatch, tmp_path):
+        connect_wire(logged_bot, monkeypatch)
+
+        await deliver_interaction(logged_bot, slash_command("rsc", "loglevel", user_id=OWNER_ID, options={"level": "DEBUG"}))
+        logging.getLogger("rsc.core").debug("debug after the command")
+        logging.getLogger("rsc.llm").debug("Original Question: private text")
+        logging.getLogger("rsc.llm.agent").debug("Tool arguments: private text")
+
+        assert sorted(path.name for path in tmp_path.iterdir()) == [MAIN_LOG_NAME]
+        text = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8")
+        assert "debug after the command" in text
+        assert "private text" not in text
+
+    @pytest.mark.parametrize("logged_bot", ["INFO", "DEBUG"], indirect=True)
+    async def test_logs_traceback_never_shows_an_llm_debug_record(self, logged_bot, monkeypatch):
+        wire = connect_wire(logged_bot, monkeypatch)
+        traceback = slash_command("logs", "traceback", user_id=MEMBER_ID, guild_permissions=discord.Permissions(manage_guild=True))
+        await deliver_interaction(logged_bot, slash_command("rsc", "loglevel", user_id=OWNER_ID, options={"level": "DEBUG"}))
+        try:
+            raise TimeoutError("retried by the client")
+        except TimeoutError:
+            logging.getLogger("rsc.llm").debug("Original Question: private text", exc_info=True)
+
+        await deliver_interaction(logged_bot, traceback)
+        try:
+            raise TimeoutError("not retried")
+        except TimeoutError:
+            logging.getLogger("rsc.llm").exception("the answer failed")
+        await deliver_interaction(logged_bot, traceback)
+
+        _, nothing_yet, shown = wire.sent
+        assert nothing_yet.message["embeds"][0]["description"].startswith("No exceptions logged since")
+        assert "the answer failed" in shown.message["content"]
+        assert "private text" not in str(nothing_yet.message) + str(shown.message)

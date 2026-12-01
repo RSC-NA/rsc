@@ -434,7 +434,7 @@ Run these in the first hour. They follow section 13 of the [release test checkli
    docker compose ps db
    ```
 
-   The unit is `active (running)` with a start time that does not move. Both folders belong to your user with mode `drwx------`. `rsc.log` and `llm-debug.log` have mode `-rw-------`. Every local address in the listener lines starts with `127.0.0.1:` or `[::1]:`. The database is `Up` and `(healthy)`.
+   The unit is `active (running)` with a start time that does not move. Both folders belong to your user with mode `drwx------`. `rsc.log` has mode `-rw-------`. There is no `llm-debug.log`, because the bot writes that file only in debug mode. Every local address in the listener lines starts with `127.0.0.1:` or `[::1]:`. The database is `Up` and `(healthy)`.
 
 2. The log of the start.
 

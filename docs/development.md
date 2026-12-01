@@ -62,7 +62,7 @@ The bot is a plain [discord.py](https://discordpy.readthedocs.io/) program start
 
 5. Configure the server (see [Configuration](configuration.md)): `/rsc url`, `/rsc key`, `/rsc league`. These commands are restricted to the bot owner, which is whoever `OWNER_IDS` names.
 
-Add `--debug` to log at DEBUG whatever `LOG_LEVEL` says. It can be combined with `--sync`. In a terminal the console log is drawn by rich, with coloured levels and boxed tracebacks. Piped to a file or another program, it is plain text. [Operations: logs](operations.md#logs) has the details.
+Add `--debug` to log at DEBUG whatever `LOG_LEVEL` says. It can be combined with `--sync`. A start at DEBUG is debug mode, the only mode that writes the full LLM requests to `logs/llm-debug.log`. `/rsc loglevel DEBUG` on a bot started without it does not write them. In a terminal the console log is drawn by rich, with coloured levels and boxed tracebacks. Piped to a file or another program, it is plain text. [Operations: logs](operations.md#logs) has the details.
 
 Only one process may use a bot token at a time, so stop one copy before you start another. Two copies answer every command twice.
 
@@ -102,7 +102,7 @@ After editing code, restart the bot. Ctrl+C or SIGTERM closes it cleanly. The co
 }
 ```
 
-Both entries need the Python Debugger extension, which provides the `debugpy` type. They run the bot from the checkout's own `.venv`, at DEBUG, in the integrated terminal, so the console log keeps its rich layout. Press F5 to start "RSC bot". Use the second entry only for the first start of a bot account, as with `--sync` on the command line.
+Both entries need the Python Debugger extension, which provides the `debugpy` type. They run the bot from the checkout's own `.venv`, at DEBUG, in the integrated terminal, so the console log keeps its rich layout. Both are debug mode, so they write `logs/llm-debug.log`. Press F5 to start "RSC bot". Use the second entry only for the first start of a bot account, as with `--sync` on the command line.
 
 ### Adding a migration
 

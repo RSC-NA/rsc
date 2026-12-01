@@ -33,8 +33,12 @@ Run sections 1 to 11 on the dev bot or a staging bot. Section 11 also needs a ma
 
 - [ ] In a terminal, the console shows the rich layout (aligned time, coloured level, boxed tracebacks).
 - [ ] Piped or under systemd, the console lines are plain text.
-- [ ] `logs/rsc.log` and `logs/llm-debug.log` exist and are readable only by the bot's user (mode 0600).
-- [ ] A question to the LLM writes the full payload to `llm-debug.log`, and no payload appears in the console or in `rsc.log`.
+- [ ] `logs/rsc.log` exists and is readable only by the bot's user (mode 0600).
+- [ ] Started without `--debug` and without `LOG_LEVEL=DEBUG`, the bot creates no `logs/llm-debug.log`. Delete any part an earlier start left before checking.
+- [ ] Still without debug mode, run `/rsc loglevel DEBUG` and ask the LLM a question. DEBUG lines from `rsc.core` appear in `rsc.log`. The question's text appears in no file and not in the console, and there is still no `llm-debug.log`.
+- [ ] Started with `--debug`, a question to the LLM writes the full payload to `llm-debug.log` (mode 0600), and no payload appears in the console or in `rsc.log`.
+- [ ] Started with `LOG_LEVEL=DEBUG` and no flag, the same happens.
+- [ ] In debug mode, `/rsc loglevel INFO` does not stop the payloads. Only a restart without debug mode does.
 - [ ] `/rsc loglevel` changes the level at runtime.
 - [ ] `/logs tail` shows the end of `rsc.log`.
 - [ ] `/logs traceback` shows the last error after a command is made to fail.
@@ -161,7 +165,7 @@ The systemd unit:
 - [ ] Following "Install from nothing" in the deployment guide from step 1 on a clean user account ends with a running bot.
 - [ ] After `sudo cp` and the two edits, `git status` in the checkout is clean.
 - [ ] `systemctl is-active rsc-bot.service` prints `active`, and `systemctl show rsc-bot.service -p MainPID` names a `python -m rsc` process that runs as the bot's user.
-- [ ] `/var/lib/rsc-bot` and `/var/log/rsc-bot` exist, belong to the bot's user and have mode 0700. `rsc.log` and `llm-debug.log` are in the log folder, with mode 0600.
+- [ ] `/var/lib/rsc-bot` and `/var/log/rsc-bot` exist, belong to the bot's user and have mode 0700. `rsc.log` is in the log folder, with mode 0600. No `llm-debug.log` is there, because the unit does not start the bot in debug mode.
 - [ ] `journalctl -u rsc-bot.service` shows the same lines as `rsc.log`, as plain text.
 - [ ] `sudo systemctl stop rsc-bot.service` logs "Stop signal received. Closing the bot." and the unit ends as inactive, not failed.
 - [ ] `sudo kill -9` on the bot's process is followed by a new start about 5 seconds later.

@@ -1,9 +1,11 @@
 """Process logging, configured once by the entry point (`python -m rsc`).
 
 Records go to stdout and to `rsc.log` in the log folder. Stdout gets coloured columns when it is a
-terminal and plain lines when it is not. The files are always plain. The LLM loggers also write
-everything, DEBUG included, to `llm-debug.log`. Their DEBUG records hold whole questions and API
-payloads, so they reach that one file and nothing else.
+terminal and plain lines when it is not. The files are always plain.
+
+The DEBUG records of the LLM loggers hold whole questions and API payloads. They are written only in
+debug mode, which is a start at the DEBUG level, and then only to `llm-debug.log`. No output gets
+them outside debug mode, whatever level `/rsc loglevel` sets later.
 """
 
 import logging
@@ -23,6 +25,7 @@ LLM_LOG_NAME = "llm-debug.log"
 # Red kept 1 MB x 9 parts, about a month of production history. This keeps up to 55 MB.
 MAIN_MAX_BYTES = 5 * 1024 * 1024
 MAIN_BACKUPS = 10
+# The cap on the payload file. 10 MB a part and 5 older parts make 60 MB on disk at most.
 # One agent question logs its whole request on every tool round, so this file fills much faster.
 LLM_MAX_BYTES = 10 * 1024 * 1024
 LLM_BACKUPS = 5
@@ -49,11 +52,14 @@ def _payload_logger(name: str) -> str | None:
 
 
 class SharedOutputFilter(logging.Filter):
-    """Decides what the LLM loggers send to stdout and `rsc.log`.
+    """Decides what the LLM loggers send to stdout, `rsc.log` and `/logs traceback`.
 
-    Those loggers are pinned at DEBUG to feed `llm-debug.log`, so their own level no longer says
-    what the shared outputs should get. This applies the level of the logger above them, as if
-    they had none of their own, and never lets a DEBUG record through.
+    It never lets one of their DEBUG records through. Outside debug mode `/rsc loglevel` can still
+    put `rsc.llm` at DEBUG, and those records must not reach an output staff can read.
+
+    In debug mode those loggers are pinned at DEBUG to feed `llm-debug.log`, so their own level no
+    longer says what the shared outputs should get. This applies the level of the logger above
+    them, as if they had none of their own.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -91,11 +97,17 @@ class LogFiles:
     """The file handlers `configure_logging()` installed. `/logs tail` reads `main`."""
 
     main: RotatingFileHandler
-    llm: RotatingFileHandler
+    # The payload file. None outside debug mode, where nothing writes payloads.
+    llm: RotatingFileHandler | None
 
 
 def configure_logging(log_dir: Path, level: str) -> LogFiles:
-    """Install the stdout and file handlers. `level` is the root level, and `/rsc loglevel` changes `rsc.*` at runtime."""
+    """Install the stdout and file handlers. `level` is the root level, and `/rsc loglevel` changes `rsc.*` at runtime.
+
+    A start at DEBUG is debug mode. Only then are the LLM payloads written, to their own file.
+    The choice lasts until the process ends. `/rsc loglevel` is run from Discord, and it must not
+    start a log of member questions.
+    """
     log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     formatter = logging.Formatter(LOG_FORMAT, datefmt=LOG_DATE_FORMAT, style="{")
     shared_filter = SharedOutputFilter()
@@ -110,6 +122,9 @@ def configure_logging(log_dir: Path, level: str) -> LogFiles:
     for handler in (_console_handler(formatter), main):
         handler.addFilter(shared_filter)
         root.addHandler(handler)
+
+    if root.level != logging.DEBUG:
+        return LogFiles(main=main, llm=None)
 
     llm = PrivateRotatingFileHandler(log_dir / LLM_LOG_NAME, maxBytes=LLM_MAX_BYTES, backupCount=LLM_BACKUPS, encoding="utf-8")
     llm.setFormatter(formatter)

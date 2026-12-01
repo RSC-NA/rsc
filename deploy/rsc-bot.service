@@ -42,7 +42,7 @@ Environment=UV_NO_DEV=1
 # STATE_DIRECTORY, which the bot reads.
 StateDirectory=rsc-bot
 StateDirectoryMode=0700
-# /var/log/rsc-bot holds rsc.log and llm-debug.log. The same records also go to the journal.
+# /var/log/rsc-bot holds rsc.log, and llm-debug.log after a start in debug mode. The records of rsc.log also go to the journal.
 LogsDirectory=rsc-bot
 LogsDirectoryMode=0700
 Environment=LOG_DIR=/var/log/rsc-bot

@@ -133,7 +133,7 @@ Phase 3b was a refactor, so these keep the behaviour they had. Each is a small f
 ## Operations notes for the cutover guide
 
 - PostgreSQL becomes a hard dependency. With the database down, settings reads keep working from memory, but lobbies cannot be posted, polls cannot record answers, and check-ins fail. The systemd unit has to start after the database, and the guide has to say how to check it before a match night.
-- The LLM loggers always write DEBUG records, full questions and API payloads included, to `llm-debug.log` (10 MB x 6 files, mode 0600). Under Red, production wrote them only when started with `--debug`. The operator has been told and can ask for a switch.
+- The LLM loggers write DEBUG records, full questions and API payloads included, only in debug mode, which is a start with `--debug` or `LOG_LEVEL=DEBUG`. They go to `llm-debug.log` (10 MB x 6 files, 60 MB at most, mode 0600) and nowhere else. `/rsc loglevel` cannot turn them on. The operator ruled this on 2026-12-01. Before that the branch always wrote them. Under Red, production wrote them only when started with `--debug`.
 - Red's `info.json` held the end-user data statement, and it was inaccurate. It is deleted. Phase 6 writes a correct one into the docs (validation.md, "Per-user data").
 - `/dev` is hidden from members without Administrator. The owner needs Administrator in a server, or a command permission override there, to see it.
 - Production logs show Ballchasing rejecting the saved API key for one guild at every startup. That is a production config issue, not a migration one.

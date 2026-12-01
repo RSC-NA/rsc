@@ -3,7 +3,8 @@
 python -m rsc           run the bot
 python -m rsc --sync    register the slash commands with Discord once, then run the bot
 python -m rsc --check   load every command without Discord or the database, and say what is wrong
-python -m rsc --debug   run the bot with DEBUG logging, whatever LOG_LEVEL says. Works with --sync
+python -m rsc --debug   run the bot with DEBUG logging, whatever LOG_LEVEL says. Works with --sync.
+                        A start at DEBUG also writes the full LLM payloads to llm-debug.log
 """
 
 import argparse
@@ -22,7 +23,9 @@ def main(argv: Sequence[str] | None = None, *, checkout: Path = bootguard.REPO_R
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--sync", action="store_true", help="register the slash commands with Discord at startup, then keep running")
     mode.add_argument("--check", action="store_true", help="load every command without Discord or the database, then exit")
-    parser.add_argument("--debug", action="store_true", help="log at DEBUG, whatever LOG_LEVEL says")
+    parser.add_argument(
+        "--debug", action="store_true", help="log at DEBUG, whatever LOG_LEVEL says, and write the LLM payloads to llm-debug.log"
+    )
     args = parser.parse_args(argv)
 
     # The bot is imported only below this line. The guard has to count this start, and may have to put

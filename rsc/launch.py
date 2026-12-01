@@ -147,7 +147,8 @@ def check() -> int:
 def run(*, sync: bool, debug: bool, checkout: Path) -> int:
     """Read the settings and run the bot. Returns the exit code for the process.
 
-    `debug` logs at DEBUG whatever `LOG_LEVEL` says.
+    `debug` logs at DEBUG whatever `LOG_LEVEL` says. A start at DEBUG, by either one, is debug mode,
+    the only mode that writes the LLM payloads to `llm-debug.log`.
 
     An update that is waiting on this start is rolled back at once when the environment cannot run
     the new build. The old build ran in this environment a minute ago, and a retry changes nothing.

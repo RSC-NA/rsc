@@ -53,7 +53,8 @@ class DeveloperMixIn(RSCMixIn):
         # On the root logger, so it sees task loop, view and listener errors as well
         # as command errors. Removed again in cog_unload().
         self._exception_recorder = ExceptionRecorder()
-        # The LLM loggers run at DEBUG for llm-debug.log. A timeout the client retried is not an error to show staff.
+        # A DEBUG record from an LLM logger can carry a traceback, such as a timeout the client retried.
+        # It is not an error to show staff, and its message can hold a member's question.
         self._exception_recorder.addFilter(SharedOutputFilter())
         logging.getLogger().addHandler(self._exception_recorder)
         super().__init__()

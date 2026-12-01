@@ -12,7 +12,10 @@ from unittest.mock import MagicMock
 
 import discord
 import pytest
+import sentry_sdk
 from pydantic import SecretStr
+from sentry_sdk.envelope import Envelope
+from sentry_sdk.transport import Transport
 from sqlalchemy.engine import URL
 
 import rsc.launch
@@ -446,6 +449,7 @@ class TestDebugFlag:
         async def _run(settings, log_files, *, sync: bool, checkout: Path) -> Stopped:
             synced.append(sync)
             logging.getLogger("rsc.core").debug("a detail only DEBUG shows")
+            logging.getLogger("rsc.llm").debug("Original Question: private text")
             log_files.main.flush()
             return Stopped(0)
 
@@ -468,6 +472,32 @@ class TestDebugFlag:
         assert run() == 0
 
         assert "a detail only DEBUG shows" not in self._log(tmp_path)
+
+    def test_debug_writes_the_llm_payloads_to_their_own_file(self, start, tmp_path):
+        run, _ = start
+
+        assert run("--debug") == 0
+
+        assert "[DEBUG] rsc.llm: Original Question: private text" in (tmp_path / "logs" / "llm-debug.log").read_text(encoding="utf-8")
+        assert "private text" not in self._log(tmp_path)
+
+    def test_a_debug_log_level_writes_the_llm_payloads_without_the_flag(self, start, tmp_path, monkeypatch):
+        run, _ = start
+        monkeypatch.setenv("LOG_LEVEL", "DEBUG")
+
+        assert run() == 0
+
+        assert "[DEBUG] rsc.llm: Original Question: private text" in (tmp_path / "logs" / "llm-debug.log").read_text(encoding="utf-8")
+        assert "private text" not in self._log(tmp_path)
+
+    @pytest.mark.parametrize("level", ["INFO", "WARNING"])
+    def test_without_debug_no_llm_payload_file_is_created(self, start, tmp_path, monkeypatch, level):
+        run, _ = start
+        monkeypatch.setenv("LOG_LEVEL", level)
+
+        assert run() == 0
+
+        assert [path.name for path in (tmp_path / "logs").iterdir()] == ["rsc.log"]
 
     def test_debug_can_be_combined_with_sync(self, start, tmp_path):
         run, synced = start
@@ -507,3 +537,29 @@ class TestSentry:
         assert (options["dsn"], options["environment"], options["release"]) == ("https://public@sentry.invalid/1", "staging", "abc123")
         assert {"key", "openai_key", "auth_key"} <= set(options["event_scrubber"].denylist)
         assert "send_default_pii" not in options
+
+    def test_an_llm_debug_record_is_never_sent_to_sentry(self, monkeypatch, clean_logging):
+        sent: list[Envelope] = []
+
+        class Kept(Transport):
+            def capture_envelope(self, envelope: Envelope) -> None:
+                sent.append(envelope)
+
+        start = sentry_sdk.init
+        # The real SDK with only the integrations the bot names, so it patches nothing else in the test process.
+        monkeypatch.setattr("rsc.sentry.sentry_sdk.init", lambda **options: start(**options, transport=Kept(), default_integrations=False))
+        logging.getLogger("rsc").setLevel(logging.DEBUG)
+        try:
+            with sentry_sdk.isolation_scope():
+                assert init_sentry(self._settings(sentry_dsn="https://public@sentry.invalid/1", sentry_release="abc123")) is True
+                logging.getLogger("rsc.llm").debug("Original Question: private text")
+                logging.getLogger("rsc.llm.usage").info("guild=1 tokens=20")
+                logging.getLogger("rsc.core").error("the lookup failed")
+                sentry_sdk.flush()
+        finally:
+            sentry_sdk.get_global_scope().set_client(None)
+
+        (event,) = [event for envelope in sent if (event := envelope.get_event()) is not None]
+        assert "the lookup failed" in str(event.get("logentry"))
+        assert "guild=1 tokens=20" in str(event.get("breadcrumbs"))
+        assert "private text" not in str(event)

@@ -226,7 +226,8 @@ It then builds a transcript of the newest `message_limit` messages (in order, at
 - `rsc.llm` (DEBUG): `Original Question: ...` and `Question sent to the agent: ...` for mentions. Declined mentions are logged with their reason.
 - `rsc.llm.agent` (WARNING/INFO): tool API errors, timeouts and bad arguments; token-ceiling and iteration-cap cutoffs; OpenAI errors and rate-limit retries.
 - `rsc.llm.agent.safety` (WARNING): leaked tool-call text that was stripped.
-- Everything above also goes to `llm-debug.log` in the log folder, together with the DEBUG records and the OpenAI client library's request logging. That includes the full request payload: the user block, tool-call `arguments` and each `function_call_output`. Those DEBUG records are written to that file only, never to stdout, `rsc.log` or Sentry. Grep it for `Original Question`, `'arguments':` and `rsc.llm.usage` when working out why an answer was wrong. See [Operations: logs](../operations.md#logs).
+- The DEBUG records are written only in debug mode, which is a start with `--debug` or `LOG_LEVEL=DEBUG`. Everything above then also goes to `llm-debug.log` in the log folder, together with the OpenAI client library's request logging. That includes the full request payload: the user block, tool-call `arguments` and each `function_call_output`. Those DEBUG records are written to that file only, never to stdout, `rsc.log` or Sentry. Grep it for `Original Question`, `'arguments':` and `rsc.llm.usage` when working out why an answer was wrong.
+- Without debug mode there is no `llm-debug.log` and the DEBUG records are written nowhere, even after `/rsc loglevel DEBUG`. The INFO and WARNING lines above go to `rsc.log` in both modes. See [Operations: debug mode](../operations.md#debug-mode-and-the-llm-payloads).
 
 ## Gotchas
 

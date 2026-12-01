@@ -11,7 +11,9 @@ import pytest
 
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.logsetup import (
+    LLM_BACKUPS,
     LLM_LOG_NAME,
+    LLM_PAYLOAD_LOGGERS,
     MAIN_LOG_NAME,
     PrivateRotatingFileHandler,
     SharedOutputFilter,
@@ -23,21 +25,43 @@ from .postgres import REPO
 STDOUT = "stdout"
 
 
+LLM_LOGGER_NAMES = ["rsc.llm", "rsc.llm.agent", "openai", "openai._base_client"]
+
+
 @pytest.fixture
-def logs(tmp_path, clean_logging, monkeypatch):
-    """Configure logging at INFO and return a reader for `rsc.log`, `llm-debug.log` and what went to stdout."""
+def start_logging(tmp_path, clean_logging, monkeypatch):
+    """Returns a function that configures logging at a level and returns a reader for a log file or for stdout."""
     stdout = io.StringIO()
     monkeypatch.setattr(sys, "stdout", stdout)
-    files = configure_logging(tmp_path / "logs", "INFO")
 
-    def read(name: str) -> str:
-        if name == STDOUT:
-            return stdout.getvalue()
-        for handler in (files.main, files.llm):
-            handler.flush()
-        return (tmp_path / "logs" / name).read_text(encoding="utf-8")
+    def start(level: str):
+        configure_logging(tmp_path / "logs", level)
 
-    return read
+        def read(name: str) -> str:
+            if name == STDOUT:
+                return stdout.getvalue()
+            return (tmp_path / "logs" / name).read_text(encoding="utf-8")
+
+        return read
+
+    return start
+
+
+@pytest.fixture
+def logs(start_logging):
+    """Logging at INFO, which is not debug mode."""
+    return start_logging("INFO")
+
+
+@pytest.fixture
+def debug_logs(start_logging):
+    """Logging in debug mode, as `--debug` or `LOG_LEVEL=DEBUG` starts it."""
+    return start_logging("DEBUG")
+
+
+def _written(tmp_path) -> list[str]:
+    """Every file in the log folder."""
+    return sorted(path.name for path in (tmp_path / "logs").iterdir())
 
 
 class Terminal(io.StringIO):
@@ -76,7 +100,6 @@ def test_an_info_record_reaches_stdout_and_the_main_file(logs):
 
     assert "[INFO] rsc.core: bot started" in logs(MAIN_LOG_NAME)
     assert "[INFO] rsc.core: bot started" in logs(STDOUT)
-    assert "bot started" not in logs(LLM_LOG_NAME)
 
 
 def test_a_terminal_gets_the_time_the_level_and_the_logger_in_columns(terminal):
@@ -130,7 +153,6 @@ def test_llm_debug_payloads_stay_off_a_terminal(terminal):
 
     logging.getLogger("rsc.core").debug("cache detail")
     logging.getLogger("rsc.llm").debug("Original Question: private text")
-    logging.getLogger("openai._base_client").debug("Request options: private text")
 
     assert "rsc.core: cache detail" in terminal()
     assert "private text" not in terminal()
@@ -189,46 +211,97 @@ def test_a_debug_record_is_dropped_at_the_default_level(logs):
     assert "noisy detail" not in logs(STDOUT)
 
 
-@pytest.mark.parametrize("name", ["rsc.llm", "rsc.llm.agent", "openai", "openai._base_client"])
-def test_llm_debug_payloads_reach_only_the_llm_file(logs, name):
-    logging.getLogger(name).debug("Request options: the whole question")
+@pytest.mark.parametrize("level", ["INFO", "WARNING"])
+@pytest.mark.parametrize("name", LLM_LOGGER_NAMES)
+def test_without_debug_mode_an_llm_debug_record_reaches_no_output_and_no_payload_file_is_created(start_logging, tmp_path, level, name):
+    logs = start_logging(level)
 
-    assert f"[DEBUG] {name}: Request options: the whole question" in logs(LLM_LOG_NAME)
+    logging.getLogger(name).debug("Request options: the whole question")
+    logging.getLogger(name).error("the answer failed")
+
+    assert "the answer failed" in logs(MAIN_LOG_NAME)
     assert "the whole question" not in logs(MAIN_LOG_NAME)
     assert "the whole question" not in logs(STDOUT)
+    assert _written(tmp_path) == [MAIN_LOG_NAME]
+    assert not logging.getLogger(name).isEnabledFor(logging.DEBUG)
 
 
-def test_llm_payloads_stay_out_of_the_main_file_when_rsc_is_at_debug(logs):
+def test_raising_the_rsc_level_to_debug_at_runtime_writes_no_llm_payload_anywhere(logs, tmp_path):
+    # What `/rsc loglevel DEBUG` does. tests/test_bot.py runs the command itself.
     logging.getLogger("rsc").setLevel(logging.DEBUG)
 
     logging.getLogger("rsc.core").debug("cache detail")
     logging.getLogger("rsc.llm").debug("Original Question: private text")
+    logging.getLogger("rsc.llm.agent").debug("Tool arguments: private text")
 
     assert "cache detail" in logs(MAIN_LOG_NAME)
+    assert "cache detail" in logs(STDOUT)
     assert "private text" not in logs(MAIN_LOG_NAME)
     assert "private text" not in logs(STDOUT)
-    assert "private text" in logs(LLM_LOG_NAME)
+    assert _written(tmp_path) == [MAIN_LOG_NAME]
 
 
-def test_llm_info_records_go_to_both_files(logs):
+def test_without_debug_mode_llm_info_records_are_logged_like_any_others(logs):
+    logging.getLogger("rsc.llm.usage").info("guild=1 tokens=20")
+    logging.getLogger("rsc").setLevel(logging.WARNING)
+    logging.getLogger("rsc.llm.usage").info("quiet usage line")
+    logging.getLogger("rsc.llm").warning("loud warning")
+
+    assert "[INFO] rsc.llm.usage: guild=1 tokens=20" in logs(MAIN_LOG_NAME)
+    assert "[INFO] rsc.llm.usage: guild=1 tokens=20" in logs(STDOUT)
+    assert "quiet usage line" not in logs(MAIN_LOG_NAME)
+    assert "loud warning" in logs(MAIN_LOG_NAME)
+
+
+@pytest.mark.parametrize("name", LLM_LOGGER_NAMES)
+def test_in_debug_mode_llm_debug_payloads_reach_only_the_llm_file(debug_logs, tmp_path, name):
+    logging.getLogger("rsc.core").debug("cache detail")
+    logging.getLogger(name).debug("Request options: the whole question")
+
+    assert f"[DEBUG] {name}: Request options: the whole question" in debug_logs(LLM_LOG_NAME)
+    assert "cache detail" in debug_logs(MAIN_LOG_NAME)
+    assert "the whole question" not in debug_logs(MAIN_LOG_NAME)
+    assert "the whole question" not in debug_logs(STDOUT)
+    assert _written(tmp_path) == [LLM_LOG_NAME, MAIN_LOG_NAME]
+
+
+def test_in_debug_mode_only_the_llm_loggers_write_to_the_llm_file(debug_logs):
+    logging.getLogger("rsc.core").debug("cache detail")
+    logging.getLogger("rsc.llm").debug("Original Question: private text")
+
+    assert "private text" in debug_logs(LLM_LOG_NAME)
+    assert "cache detail" not in debug_logs(LLM_LOG_NAME)
+
+
+def test_in_debug_mode_llm_info_records_go_to_both_files(debug_logs):
     logging.getLogger("rsc.llm.usage").info("guild=1 tokens=20")
 
-    assert "guild=1 tokens=20" in logs(MAIN_LOG_NAME)
-    assert "guild=1 tokens=20" in logs(LLM_LOG_NAME)
+    assert "guild=1 tokens=20" in debug_logs(MAIN_LOG_NAME)
+    assert "guild=1 tokens=20" in debug_logs(STDOUT)
+    assert "guild=1 tokens=20" in debug_logs(LLM_LOG_NAME)
 
 
-def test_llm_loggers_follow_the_level_above_them_on_the_shared_outputs(logs):
+def test_in_debug_mode_llm_loggers_follow_the_level_above_them_on_the_shared_outputs(debug_logs):
     logging.getLogger("rsc").setLevel(logging.WARNING)
 
     logging.getLogger("rsc.llm.usage").info("quiet usage line")
     logging.getLogger("rsc.llm").warning("loud warning")
 
-    assert "quiet usage line" not in logs(MAIN_LOG_NAME)
-    assert "loud warning" in logs(MAIN_LOG_NAME)
-    assert "quiet usage line" in logs(LLM_LOG_NAME)
+    assert "quiet usage line" not in debug_logs(MAIN_LOG_NAME)
+    assert "loud warning" in debug_logs(MAIN_LOG_NAME)
+    assert "quiet usage line" in debug_logs(LLM_LOG_NAME)
 
 
-def test_the_exception_recorder_can_ignore_llm_debug_tracebacks(logs):
+def test_in_debug_mode_lowering_the_rsc_level_at_runtime_keeps_the_payload_file(debug_logs):
+    logging.getLogger("rsc").setLevel(logging.INFO)
+
+    logging.getLogger("rsc.llm").debug("Original Question: private text")
+
+    assert "private text" in debug_logs(LLM_LOG_NAME)
+    assert "private text" not in debug_logs(MAIN_LOG_NAME)
+
+
+def test_the_exception_recorder_can_ignore_llm_debug_tracebacks(debug_logs):
     recorder = ExceptionRecorder()
     recorder.addFilter(SharedOutputFilter())
     logging.getLogger().addHandler(recorder)
@@ -257,18 +330,28 @@ def test_the_discord_logger_stays_at_info_under_a_debug_root(tmp_path, clean_log
 
 
 def test_the_returned_handlers_are_the_installed_ones(tmp_path, clean_logging):
-    files = configure_logging(tmp_path, "INFO")
+    files = configure_logging(tmp_path, "DEBUG")
 
     assert files.main.baseFilename == str(tmp_path / MAIN_LOG_NAME)
+    assert files.llm is not None
     assert files.llm.baseFilename == str(tmp_path / LLM_LOG_NAME)
     assert files.main in logging.getLogger().handlers
     assert files.llm not in logging.getLogger().handlers
 
 
+def test_no_llm_handler_is_returned_or_installed_without_debug_mode(tmp_path, clean_logging):
+    before = {name: list(logging.getLogger(name).handlers) for name in LLM_PAYLOAD_LOGGERS}
+
+    files = configure_logging(tmp_path, "INFO")
+
+    assert files.llm is None
+    assert {name: logging.getLogger(name).handlers for name in LLM_PAYLOAD_LOGGERS} == before
+
+
 def test_log_files_are_private_and_the_folder_is_created(tmp_path, clean_logging):
     log_dir = tmp_path / "var" / "logs"
 
-    configure_logging(log_dir, "INFO")
+    configure_logging(log_dir, "DEBUG")
 
     assert _mode(log_dir / MAIN_LOG_NAME) == 0o600
     assert _mode(log_dir / LLM_LOG_NAME) == 0o600
@@ -310,5 +393,31 @@ def test_the_main_file_keeps_several_times_the_history_red_did(tmp_path, clean_l
     red_bytes = 9 * 1024 * 1024
 
     assert files.main.maxBytes * (files.main.backupCount + 1) >= 5 * red_bytes
+
+
+def test_the_llm_file_is_capped_at_60_mb_on_disk(tmp_path, clean_logging):
+    files = configure_logging(tmp_path, "DEBUG")
+
+    assert files.llm is not None
     assert files.llm.maxBytes > 0
     assert files.llm.backupCount > 0
+    assert files.llm.maxBytes * (files.llm.backupCount + 1) <= 60 * 1024 * 1024
+
+
+def test_the_llm_file_rolls_over_and_never_holds_more_than_its_cap(tmp_path, clean_logging, monkeypatch):
+    part_bytes = 2000
+    monkeypatch.setattr("rsc.logsetup.LLM_MAX_BYTES", part_bytes)
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    configure_logging(tmp_path, "DEBUG")
+
+    for n in range(400):
+        logging.getLogger("rsc.llm").debug("payload %03d %s", n, "x" * 60)
+        on_disk = [path for path in tmp_path.iterdir() if path.name.startswith(LLM_LOG_NAME)]
+        assert len(on_disk) <= LLM_BACKUPS + 1
+        assert sum(path.stat().st_size for path in on_disk) <= part_bytes * (LLM_BACKUPS + 1)
+
+    parts = sorted(path.name for path in tmp_path.iterdir() if path.name.startswith(LLM_LOG_NAME))
+    assert parts == [LLM_LOG_NAME, *(f"{LLM_LOG_NAME}.{n}" for n in range(1, LLM_BACKUPS + 1))]
+    assert {_mode(tmp_path / name) for name in parts} == {0o600}
+    assert "payload 399" in (tmp_path / LLM_LOG_NAME).read_text(encoding="utf-8")
+    assert "payload 000" not in "".join((tmp_path / name).read_text(encoding="utf-8") for name in parts)

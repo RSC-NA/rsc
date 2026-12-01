@@ -289,7 +289,7 @@ The routes and payloads are in the [web server section of Architecture](architec
 
 `.env` must be mode 0600 and owned by the bot's user. Check it with `stat -c '%a %U' ~/repos/rsc/.env`, which prints `600` and the user.
 
-The database, its dumps in `~/backup` and in the bucket, and `llm-debug.log` are all sensitive. The log file holds members' questions to the rules assistant.
+The database, its dumps in `~/backup` and in the bucket, and `llm-debug.log` are all sensitive. The log file holds members' questions to the rules assistant. It exists only after a start in debug mode. See [Operations: debug mode](operations.md#debug-mode-and-the-llm-payloads).
 
 ## Check before a match night
 

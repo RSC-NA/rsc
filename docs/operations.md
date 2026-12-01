@@ -10,19 +10,33 @@ The bot writes every record to stdout and to rotating files in `LOG_DIR`. The de
 logs/
     rsc.log            current log
     rsc.log.1 … .10    older parts, newest first. Each part is up to 5 MB
-    llm-debug.log      everything the rules assistant logs, DEBUG included
+    llm-debug.log      in debug mode only. Everything the rules assistant logs, DEBUG included
     llm-debug.log.1 … .5   older parts. Each part is up to 10 MB
 ```
 
 When stdout is a terminal, [rich](https://rich.readthedocs.io/) draws the console lines. The time, a coloured level and the message sit in columns, the message starts with the logger name, and a traceback is boxed and leaves out local variables. When stdout is a pipe, a file or the journal of a service, the console lines are the same plain text as the lines in `rsc.log`. The files are always plain.
 
-`rsc.log` keeps up to 55 MB, several times what the Red deployment kept (1 MB in each of 9 parts, about a month). Both files are created readable only by the user the bot runs as, because they hold member messages. A restart does not start a new file.
+`rsc.log` keeps up to 55 MB, several times what the Red deployment kept (1 MB in each of 9 parts, about a month). Both files are created readable only by the user the bot runs as, because they can hold member messages. A restart does not start a new file.
 
 Every line from the bot comes from a logger named `rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep rsc.transactions` narrows things quickly. Under Red these loggers were named `red.rsc.<module>`, so saved searches need the prefix dropped.
 
 `LOG_LEVEL` sets the level at startup (default `INFO`). `python -m rsc --debug` starts the bot at DEBUG whatever `LOG_LEVEL` says, and can be combined with `--sync`. Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors.
 
-The [LLM assistant](modules/llm.md) always logs at DEBUG to `llm-debug.log`, whatever the level elsewhere. That file has each full OpenAI request, including the member's question, tool call arguments and tool results. It is the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `rsc.llm.usage`). Those DEBUG records never reach stdout, `rsc.log` or Sentry, so the file is the one place that holds them. Treat it as sensitive and keep it on the host.
+### Debug mode and the LLM payloads
+
+The bot is in debug mode when it starts at DEBUG, with `--debug` or with `LOG_LEVEL=DEBUG`. The mode is decided once, at startup, and lasts until the process ends.
+
+Only in debug mode does the [LLM assistant](modules/llm.md) write its DEBUG records, and it writes them to `llm-debug.log` and nowhere else. That file has each full OpenAI request, including the member's question, tool call arguments and tool results. It is the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `rsc.llm.usage`). Treat it as sensitive and keep it on the host.
+
+Without debug mode the bot creates no `llm-debug.log`, and the assistant's DEBUG records are written nowhere. `/rsc loglevel DEBUG` does not change that. It turns on the DEBUG lines of the rest of the bot, and the assistant's DEBUG records still reach no file, no console, no `/logs traceback` reply and no Sentry event. In debug mode, `/rsc loglevel` cannot stop the payload file either. The assistant's INFO lines and above, such as `rsc.llm.usage`, go to `rsc.log` in both modes like any other logger's.
+
+To capture the payloads on the production host:
+
+1. Add `LOG_LEVEL=DEBUG` to `.env` and restart the service.
+2. Reproduce the problem and read `llm-debug.log`.
+3. Remove the line from `.env` and restart the service again.
+
+`llm-debug.log` holds at most 60 MB on disk, which is the current part and five older parts of up to 10 MB each. When the current part is full, the bot deletes the oldest part. The limits are `LLM_MAX_BYTES` and `LLM_BACKUPS` in [rsc/logsetup.py](../rsc/logsetup.py). A start without debug mode does not delete the parts an earlier debug start left, so delete them by hand when you are done with them.
 
 ## Health checks
 

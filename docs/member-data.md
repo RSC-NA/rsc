@@ -30,13 +30,13 @@ The questions members ask the rules assistant are not stored in the database.
 The log files are in `/var/log/rsc-bot` on the production host. Only the bot's user can read them. See [Operations: logs](operations.md#logs).
 
 - `rsc.log` and its older parts, up to 55 MB in all. Lines can name members and servers.
-- `llm-debug.log` and its older parts, up to 60 MB in all. It holds each full request to OpenAI, with the member's question, the tool calls and their results.
+- `llm-debug.log` and its older parts, up to 60 MB in all. The bot writes this file only in debug mode, which the operator turns on at startup (`--debug` or `LOG_LEVEL=DEBUG`) to diagnose a problem. It then holds each full request to OpenAI, with the member's question, the tool calls and their results. Without debug mode the bot does not create the file and logs no full request anywhere. Parts from an earlier debug start stay on disk until the operator deletes them.
 
 The same records as `rsc.log` also go to the systemd journal, which keeps them as long as the host's journal settings say.
 
 ## In Sentry
 
-When `SENTRY_DSN` is set, each error the bot logs is sent to Sentry with its traceback, the values of local variables in the stack, and the log lines at INFO and above that came before it. Those can name members. API keys are removed from the variables before an event leaves the host, and the SDK's collection of personal data is off. The `llm-debug.log` records never reach Sentry. The code is in [rsc/sentry.py](../rsc/sentry.py).
+When `SENTRY_DSN` is set, each error the bot logs is sent to Sentry with its traceback, the values of local variables in the stack, and the log lines at INFO and above that came before it. Those can name members. API keys are removed from the variables before an event leaves the host, and the SDK's collection of personal data is off. The DEBUG records that hold the full LLM requests never reach Sentry, in debug mode or out of it. The code is in [rsc/sentry.py](../rsc/sentry.py).
 
 ## In backups
 
