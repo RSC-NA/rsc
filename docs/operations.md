@@ -122,7 +122,7 @@ A long DM batch is lost by the restart, as it is by any restart. Wait for it to 
 | Record | The update is written to `pending_update.json` in the [state directory](configuration.md#state-directory) | Nothing has changed |
 | Merge | `git merge --ff-only` to the fetched commit | Rolled back |
 | Install | `uv sync --locked`. Set uv's own variables, such as `UV_NO_DEV`, in the bot's environment to choose the dependency groups | Rolled back |
-| Check | `python -m rsc --check` on the new code, in a separate process. It loads every command with no Discord login and no database | Rolled back |
+| Check | `python -m rsc --check` on the new code, in a separate process. It loads every command with no Discord login and no database, and checks the command list against Discord's size limits | Rolled back |
 | Migrate | `alembic upgrade head`, with the bot's `DATABASE_URL` | Rolled back |
 | Restart | The bot closes and the process exits with code 0 | See [When the new build does not start](#when-the-new-build-does-not-start) |
 

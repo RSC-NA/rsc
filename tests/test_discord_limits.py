@@ -1,7 +1,8 @@
-"""Every slash command fits Discord's limits, so `[p]slash sync` never fails at upload.
+"""Every slash command fits Discord's limits, so `/dev sync` never fails at upload.
 
-The command list comes from the cog, so a new command or group is checked
-without adding anything here. A failure names the command and the limit.
+The command list is the one the command reference is built from, every command
+Discord gets, so a new command or group is checked without adding anything
+here. A failure names the command and the limit.
 """
 
 from typing import Any
@@ -12,11 +13,11 @@ from discord import app_commands
 from discord.ext import commands
 
 from rsc import command_limits
-from rsc.core import RSC
+from rsc.command_reference import published_commands
 from rsc.enums import Status
 from rsc.transformers import StatusTransformer
 
-TOP_LEVEL = [c for c in RSC.__cog_app_commands__ if c.parent is None]
+TOP_LEVEL = published_commands()
 
 
 def _payload(command: Any) -> dict[str, Any]:
@@ -38,6 +39,16 @@ def test_command_fits_discord_limits(command):
 
 def test_top_level_command_count_fits():
     assert len(TOP_LEVEL) <= command_limits.MAX_TOP_LEVEL_COMMANDS
+
+
+def test_the_whole_list_is_checked_for_its_size_and_for_each_command():
+    payloads = [{"name": f"cmd{n}", "description": "d"} for n in range(command_limits.MAX_TOP_LEVEL_COMMANDS)]
+    assert command_limits.list_problems(payloads) == []
+
+    found = command_limits.list_problems([*payloads, {"name": "Bad Name", "description": "d"}])
+
+    assert found[0] == "101 top-level commands, over Discord's 100"
+    assert any(line.startswith("/Bad Name: name must be") for line in found)
 
 
 # The checker itself, on commands built to break each limit.

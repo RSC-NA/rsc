@@ -4,11 +4,14 @@ When one command breaks a limit, Discord refuses the whole sync and no command i
 updated. `problems()` takes the payload discord.py uploads for one top-level
 command (`command.to_dict(tree)`) and lists every limit it breaks, so a test can
 check every command, group or not, without knowing anything about it.
+`list_problems()` does the same for the whole list, which is what the preflight
+(`python -m rsc --check`) runs.
 
 Limits are from https://discord.com/developers/docs/interactions/application-commands
 """
 
 import re
+from collections.abc import Sequence
 from typing import Any
 
 MAX_COMMAND_SIZE = 8000
@@ -41,6 +44,14 @@ def problems(command: dict[str, Any]) -> list[str]:
         found.append(f"/{command['name']} is {total} characters, over Discord's {MAX_COMMAND_SIZE}")
     _check(command, f"/{command['name']}", found)
     return found
+
+
+def list_problems(commands: Sequence[dict[str, Any]]) -> list[str]:
+    """Every limit the uploaded command list breaks: how many commands there are, then each command's own."""
+    found = []
+    if len(commands) > MAX_TOP_LEVEL_COMMANDS:
+        found.append(f"{len(commands)} top-level commands, over Discord's {MAX_TOP_LEVEL_COMMANDS}")
+    return found + [line for command in commands for line in problems(command)]
 
 
 def _check(node: dict[str, Any], path: str, found: list[str]) -> None:

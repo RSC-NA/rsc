@@ -5,17 +5,40 @@ from discord import app_commands
 from discord.ext import commands
 
 from rsc.checks import bot_owner_required, configured_role_required, elevated_role_required
-from rsc.command_reference import collect, render
-from rsc.core import RSC
+from rsc.command_reference import collect, page, published_commands, render
 from rsc.enums import StaffPositions
+from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
 
 COMMANDS_PAGE = Path(__file__).parent.parent / "docs" / "commands.md"
 
 
 def test_committed_page_matches_the_code():
-    assert render(collect(RSC.__cog_app_commands__)) == COMMANDS_PAGE.read_text(), (
+    assert page() == COMMANDS_PAGE.read_text(), (
         "docs/commands.md is out of date. Run `uv run python -m rsc.command_reference` and commit the result."
     )
+
+
+def test_the_page_is_built_from_every_command_discord_gets():
+    assert {command.name for command in published_commands()} == SYNCED_COMMANDS
+
+
+def test_the_page_documents_no_command_that_is_kept_out_of_discord():
+    headings = {line.split()[1] for line in page().splitlines() if line.startswith("## /")}
+
+    assert headings.isdisjoint(f"/{name}" for name in UNPUBLISHED_COMMANDS)
+    assert "/dev" in headings
+
+
+def test_the_page_ends_by_naming_the_unpublished_commands_and_their_issue():
+    closing = page().splitlines()[-1]
+
+    assert all(f"`/{name}`" in closing for name in UNPUBLISHED_COMMANDS)
+    assert "https://github.com/RSC-NA/rsc/issues/30" in closing
+
+
+def test_the_dev_commands_are_shown_as_bot_owner_only():
+    for heading in ("### /dev sync", "### /dev update"):
+        assert "**Who can run it:** Bot owner only" in _section(page(), heading)
 
 
 class AccessCog(commands.Cog):
@@ -76,7 +99,7 @@ def test_every_option_has_a_description_that_fits():
     one to 100 characters ending in "…", so a trailing "…" means one or the other.
     """
     problems = []
-    for root in RSC.__cog_app_commands__:
+    for root in published_commands():
         nodes = [root, *root.walk_commands()] if isinstance(root, app_commands.Group) else [root]
         for node in nodes:
             if len(node.description) > 100:

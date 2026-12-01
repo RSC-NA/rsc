@@ -17,6 +17,7 @@ from sqlalchemy.engine import URL
 
 import rsc.launch
 import rsc.tree
+from rsc import command_limits
 from rsc.__main__ import main
 from rsc.bootguard import UpdateState
 from rsc.bot import RSCBot
@@ -84,6 +85,18 @@ class TestPreflight:
 
         captured = capsys.readouterr()
         assert "/devtest is defined but is in neither" in captured.err
+        assert "Preflight passed" not in captured.out
+
+    def test_check_fails_and_names_a_command_discord_would_refuse(self, monkeypatch, capsys):
+        """`/admin` is by far the largest command, so a lower limit puts it over."""
+        monkeypatch.setattr(command_limits, "MAX_COMMAND_SIZE", 5000)
+
+        assert main(["--check"]) == 1
+
+        captured = capsys.readouterr()
+        (problem,) = captured.err.splitlines()
+        assert problem.startswith("Discord would refuse the command list. /admin is ")
+        assert problem.endswith("characters, over Discord's 5000")
         assert "Preflight passed" not in captured.out
 
 

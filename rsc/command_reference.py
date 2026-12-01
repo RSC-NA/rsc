@@ -1,4 +1,4 @@
-"""Generate docs/commands.md, the reference page for every slash command.
+"""Generate docs/commands.md, the reference page for every slash command Discord gets.
 
 Run `uv run python -m rsc.command_reference` after changing any command.
 tests/test_command_reference.py fails while the committed page is stale.
@@ -15,11 +15,15 @@ from discord import AppCommandOptionType, app_commands
 from discord.utils import MISSING
 
 from rsc.const import HIDDEN_COMMANDS
+from rsc.core import RSC
+from rsc.dev import Dev
 from rsc.enums import StaffPositions
+from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
 
 AppCommand = app_commands.Command[Any, ..., Any] | app_commands.Group
 
 OUTPUT = Path(__file__).resolve().parent.parent / "docs" / "commands.md"
+UNPUBLISHED_ISSUE = "https://github.com/RSC-NA/rsc/issues/30"
 
 PERMISSION_LABELS = {
     "administrator": "Administrator",
@@ -101,6 +105,24 @@ class TopLevelDoc:
     description: str
     is_group: bool
     commands: tuple[CommandDoc, ...]
+
+
+def published_commands() -> list[AppCommand]:
+    """The top-level commands Discord gets: those of the RSC and Dev cogs that `rsc.tree.SYNCED_COMMANDS` names."""
+    return [command for cog in (RSC, Dev) for command in cog.__cog_app_commands__ if command.name in SYNCED_COMMANDS]
+
+
+def page() -> str:
+    """docs/commands.md, as the code stands."""
+    return render(collect(published_commands())) + "\n" + unpublished_note()
+
+
+def unpublished_note() -> str:
+    names = [f"`/{name}`" for name in sorted(UNPUBLISHED_COMMANDS)]
+    return (
+        f"The code also defines {_join(names)}. They are not published to Discord, so nobody can run them. "
+        f"[Issue #30]({UNPUBLISHED_ISSUE}) tracks finishing or removing each one.\n"
+    )
 
 
 def collect(top_level: Sequence[AppCommand]) -> list[TopLevelDoc]:
@@ -186,7 +208,7 @@ def _access(command: app_commands.Command[Any, ..., Any], root: AppCommand) -> A
         permissions=frozenset(permissions),
         staff_positions=frozenset(StaffPositions(v) for v in getattr(callback, "__rsc_elevated_positions__", ())),
         configured_role=getattr(callback, "__rsc_configured_role__", None),
-        owner_only=getattr(callback, "__rsc_owner_only__", False),
+        owner_only=any(getattr(gate, "__rsc_owner_only__", False) for gate in (callback, *command.checks)),
         dm_allowed=not (command.guild_only or root.guild_only),
     )
 
@@ -255,7 +277,5 @@ def _anchor(heading: str) -> str:
 
 
 if __name__ == "__main__":
-    from rsc.core import RSC
-
-    OUTPUT.write_text(render(collect(RSC.__cog_app_commands__)))
+    OUTPUT.write_text(page())
     print(f"Wrote {OUTPUT}")

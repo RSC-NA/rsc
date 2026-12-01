@@ -17,8 +17,17 @@ log = logging.getLogger("rsc.dev")
 SLOW_SYNC_SECONDS = 3
 
 
-async def _is_owner(interaction: discord.Interaction[RSCBot]) -> bool:
-    return await interaction.client.is_owner(interaction.user)
+class _OwnerCheck:
+    """The check on every `/dev` command. Only a bot owner passes."""
+
+    # rsc.command_reference shows a command with a check marked like this as "Bot owner only".
+    __rsc_owner_only__ = True
+
+    async def __call__(self, interaction: discord.Interaction[RSCBot]) -> bool:
+        return await interaction.client.is_owner(interaction.user)
+
+
+_is_owner = _OwnerCheck()
 
 
 def _card(title: str, *body: str | discord.ui.Separator, colour: discord.Colour) -> discord.ui.LayoutView:

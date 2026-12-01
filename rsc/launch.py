@@ -12,7 +12,7 @@ import discord
 import uvloop
 from pydantic import SecretStr
 
-from rsc import bootguard
+from rsc import bootguard, command_limits
 from rsc.bot import RSCBot
 from rsc.config import BotSettings, SettingsError
 from rsc.const import RSC_COG_NAME
@@ -101,7 +101,8 @@ async def _run(settings: BotSettings, log_files: LogFiles, *, sync: bool, checko
 async def preflight() -> list[str]:
     """Build the bot and load every command, with no Discord login and no database connection.
 
-    Returns what would stop the bot from starting or would change which commands Discord gets.
+    Returns what would stop the bot from starting, would change which commands Discord gets, or
+    would make Discord refuse the command list.
     Empty means the code is fit to start. CI runs it, `/dev update` runs it on the new code before
     it restarts, and it is safe to run beside a live bot.
     """
@@ -124,10 +125,12 @@ async def preflight() -> list[str]:
             return [f"The {RSC_COG_NAME} cog is not loaded."]
         problems = command_list_problems({command.name for cog in bot.cogs.values() for command in cog.get_app_commands()})
         try:
-            for command in bot.tree.get_commands():
-                command.to_dict(bot.tree)
+            payloads = [command.to_dict(bot.tree) for command in bot.tree.get_commands()]
         except Exception as exc:
             problems.append(f"The command list cannot be sent to Discord. {type(exc).__name__}: {exc}")
+        else:
+            # One command over a limit makes Discord refuse the whole sync.
+            problems += [f"Discord would refuse the command list. {line}" for line in command_limits.list_problems(payloads)]
         return problems
 
 
