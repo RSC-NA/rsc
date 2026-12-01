@@ -37,8 +37,8 @@ The scratch clones used for the proof run were under `/tmp` and do not last. Not
 
 ### Next steps
 
-1. Ask the operator for a fresh production backup, then run the importer dry run (catch-up step 8, `master-catchup.md` line 64 has the commands and the numbers it must report).
-2. Tell the operator the live test of `/dev update` is ready. `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
+1. Look for a production backup newer than 2026-11-04 in `/mnt/d/rsc/bot_backups` (the operator said on 2026-12-01 they would take one). When it is there, run the importer dry run (catch-up step 8, `master-catchup.md` line 64 has the commands and the numbers it must report).
+2. Wait for the operator's live test of `/dev update`, and fix what it shows. Do not push before it. `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
 3. Operator's steps, unchanged: push and open the PR, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host.
 4. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
@@ -68,6 +68,12 @@ More operator rulings, 2026-12-01:
 - The handoff goes in this page, not in a separate file: "There is an existing document we have already, use that please". A `.handoff/migrate-off-red.md` file was written first and deleted.
 - "We are about to run out of session limit, document everything please" (the reason this section was rewritten mid-step).
 
+Operator rulings at the second pickup, late on 2026-12-01:
+
+- The production backup for step 8: "I'll take one now". The orchestrator runs the importer dry run when it appears in `/mnt/d/rsc/bot_backups`.
+- What comes next: "Wait for my live test". Nothing is pushed and no pull request is opened until the operator has tried `/dev update` on the dev bot.
+- Hook versions: "Leave pinned". No autoupdate workflow, and ruff and ty stay as pinned hooks. The operator runs `pre-commit autoupdate` by hand.
+
 The catch-up agent's choices in `06af5d3..9bac657`, accepted by the orchestrator in review and open to the operator:
 
 - Debug mode lasts until the restart. In debug mode `/rsc loglevel INFO` does not stop the payload file.
@@ -92,7 +98,7 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - Type checking is `ty` only, never mypy, never `typing.cast`. After `06af5d3` the hook pins ty 1.0.0, and the gate is `uvx pre-commit run --all-files`. The `ty` on `PATH` on the dev box is 0.0.115, which is what `uv run ty check` runs. Both pass on the branch.
 - No attribution lines in commit messages or PR descriptions.
 - Docs and replies use no long dashes and no colon as a mid-sentence connector.
-- The branch has no upstream and is not pushed. It is 109 commits ahead of `origin/master` (`fa87610`) and 0 behind.
+- The branch has no upstream and is not pushed. At `e769f71` it was 110 commits ahead of `origin/master` (`fa87610`) and 0 behind.
 - A bot started without debug mode no longer writes `llm-debug.log`. Parts that an earlier start left in a log folder stay until someone deletes them.
 - The role matrix needs master's own environment, because master imports Red. Clone the repo to a scratch folder, `git checkout --detach fa87610`, `uv sync --locked --all-groups` there, and run `uv run python scripts/role_matrix.py --random 205 --json <out>` in it (and again with `--agm`). Run the same two in a fresh clone of the branch, then `--compare <master json> <branch json>`. Send the table output to `/dev/null`. It is large.
 - Never `pkill -f` on a pattern that is also in your own command line. It killed the orchestrator's shell on 2026-12-01 (exit 144).
@@ -145,8 +151,6 @@ Never verified by anyone: `/dev update` from Discord, the systemd unit under a r
 
 ### Open questions
 
-- Always-newest hooks: the operator asked whether pre-commit can always use the newest version. The answer given was no, with a recommendation (ruff and ty through `uv run` in the dev group, plus a weekly autoupdate pull request). The operator has not said whether to set that up. A yes adds one tooling change.
-- A fresh production backup: needed for catch-up step 8. Without it the import numbers stay those of the 2026-11-04 export.
 - Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no. The same goes for turning it off: in debug mode it stays on until the restart.
 - Whether `docs/configuration.md` should name settings by their stored field names (as it does since `4c7b4b4`) or keep the Red key names staff knew. A no means reverting that page's part of the commit.
 - Whether the six unpublished commands should keep limit tests.
