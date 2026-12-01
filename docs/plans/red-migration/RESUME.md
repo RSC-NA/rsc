@@ -2,9 +2,9 @@
 
 ## Handoff state
 
-Updated 2026-12-01, after the catch-up agent's last commit. Branch `migrate-off-red` is at the commit that last changed this page, one after `d147875`. `git log --oneline -1` names it. The only uncommitted file is `decisions.tsv`.
+Updated 2026-12-01, late in the day, by the orchestrator as the session ran out. Branch `migrate-off-red` is at the commit that last changed this page, one after `9bac657`. `git log --oneline -1` names it. The working tree is clean.
 
-This section is the short state, written by `/handoff`. Everything below it is the long cold-start note. The catch-up agent brought both parts up to date in its last commit, so they agree as of that commit.
+This section is the short state, written by `/handoff`. Everything below it is the long cold-start note, which the catch-up agent brought up to date in `9bac657`. Where the two disagree about the review or step 7, this section is newer. Step 7 in [The catch-up with master](#the-catch-up-with-master-2026-12-01) below is done, whatever that part says.
 
 ### Goal
 
@@ -19,29 +19,28 @@ Move the RSC Discord bot off Red-DiscordBot (GitHub issue RSC-NA/rsc#10). After 
 | Catch-up step 2, Dev League grant only when the status gives the role | Done, reviewed | `2e1c81f`, `claim_devleague_role` in `rsc/transactions/roles.py` |
 | Catch-up step 3, command reference and limits check | Done, reviewed | `ba2a8bc` |
 | Catch-up step 4, `scripts/sync_lab.py` and `scripts/sync_season_probe.py` | Done, reviewed | `d86deeb` |
-| `pre-commit autoupdate` (operator request) | Committed by the agent, not yet reviewed | `06af5d3`: ruff 0.17.6, ty 1.0.0, uv 0.13.10. The only fix the new hooks needed was the renamed ignore rule on three lines of `rsc/checks.py`. 3992 tests |
-| Catch-up step 5, LLM payloads only in debug mode, capped at 60 MB | Committed by the agent, not yet reviewed | `12e4fdb`. 4014 tests. `mutate_llm_logging.py` broke 14 behaviours and a test failed for each |
-| Catch-up step 6, docs, release checklist, cutover guide facts, `RESUME.md` | Committed by the agent, not yet reviewed | `4c7b4b4` (docs and comments that still described Red), `d147875` (section 14 of the release checklist and the cutover guide's facts), and the commit after it (this page, `plan.md`, `master-catchup.md`). 4014 tests at each |
-| Catch-up step 7, full proof run | Not started | |
-| Catch-up step 8, importer on a fresh production backup | Not started, needs the operator | |
+| `pre-commit autoupdate` (operator request) | Done, reviewed by the orchestrator | `06af5d3`: ruff 0.17.6, ty 1.0.0, uv 0.13.10. The diff is three pins and the renamed ignore rule on three lines of `rsc/checks.py`. Every hook passes on a fresh clone at `9bac657` |
+| Catch-up step 5, LLM payloads only in debug mode, capped at 60 MB | Done, reviewed | `12e4fdb`. The orchestrator read `rsc/logsetup.py` in full and reran `mutate_llm_logging.py` on a fresh clone at `9bac657`: 14 of 14 caught |
+| Catch-up step 6, docs, release checklist, cutover guide facts, `RESUME.md` | Done, reviewed | `4c7b4b4`, `d147875`, `9bac657`. The orchestrator read the code and comment diff, read checklist section 14 and checked nine of its claims against the code by grep (all held), and checked the docs key rename: `SETTINGS_MAP` has 57 keys and no key maps to two fields, and `codemod_doc_keys.py --check` reports 0 left. The other docs pages were not read line by line |
+| Catch-up step 7, full proof run | Done 2026-12-01, by the orchestrator at `9bac657` | Gates, role matrix against master, update end-to-end run and four mutation scripts all pass. Numbers under Verify |
+| Catch-up step 8, importer on a fresh production backup | Not started, needs the operator | The newest production backup on disk is still `redv3_rscbot2_2026-11-04T20-54-01.tar.gz` (checked 2026-12-01) |
 
-The role matrix comparison (no difference from master across 135 cases and 5535 random ones) and the port's 30 mutations are the merge agent's evidence. The orchestrator did not rerun them.
+Fresh clone at `9bac657`, run by the orchestrator on 2026-12-01: ruff and format clean, `uvx pre-commit run --all-files` all nine hooks passed, `pytest -n 32` 4014 passed, `--check` "Preflight passed", red gate exit 0.
+
+The port's 30 mutations are the merge agent's evidence. The orchestrator did not rerun them.
 
 ### In progress
 
-Nothing. Background agent `a044eaae2c955496b` ("Catch-up: hooks, LLM logging, docs") finished its five commits on base `d86deeb`: `06af5d3` (hook update), `12e4fdb` (LLM logging), `4c7b4b4` (docs), `d147875` (release checklist and cutover guide) and the commit after it (this page, `plan.md` and `master-catchup.md`). It left nothing uncommitted.
+Nothing. No agent and no background command is running. Background agent `a044eaae2c955496b` finished and left nothing uncommitted.
 
-`docs/plans/red-migration/decisions.tsv` is modified by the orchestrator only. Agents never stage it.
+The scratch clones used for the proof run were under `/tmp` and do not last. Nothing in them is needed.
 
 ### Next steps
 
-1. Confirm the agent's work is all there: `git -C /home/xentrick/dev/rsc-migrate-off-red log --oneline d86deeb..HEAD` shows five commits and `git status --short` only `decisions.tsv`.
-2. Review its commits on a fresh clone, never in the main checkout: `git clone -q --branch migrate-off-red /home/xentrick/dev/rsc <scratch>/verify3 && cd <scratch>/verify3 || exit 1`, then `uv sync --locked --all-groups`, the gates under Verify, and read `rsc/logsetup.py` for the debug-only payload handler. `python3 -I docs/plans/red-migration/tools/mutate_llm_logging.py` reruns the logging mutation check in about four minutes. The docs commit also renamed 78 Red key names to field names with `tools/codemod_doc_keys.py`, in `docs/configuration.md` and five module pages. That is wider than the brief listed, so read it.
-3. Log the review in `docs/plans/red-migration/decisions.tsv` and commit that file.
-4. Catch-up step 7: every gate, `scripts/role_matrix.py --json` and `--compare` against master (plain and `--agm`), `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>`, and the mutation scripts `mutate_dev_update.py`, `mutate_deploy.py` and `mutate_llm_logging.py`. The catch-up agent ran only the last of these.
-5. Ask the operator for a fresh production backup, then rerun the importer dry run (catch-up step 8).
-6. Move `/home/xentrick/dev/rsc-live-test` forward (`git pull` there, it follows the local branch) so the operator can try `/dev update` live.
-7. Operator's steps, unchanged: `/dev update` live on the dev bot, push and open the PR, run `release-test-checklist.md`, follow `docs/migration-from-red.md` on the host.
+1. Ask the operator for a fresh production backup, then run the importer dry run (catch-up step 8, `master-catchup.md` line 64 has the commands and the numbers it must report).
+2. Tell the operator the live test of `/dev update` is ready. `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
+3. Operator's steps, unchanged: push and open the PR, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host.
+4. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
 ### Decisions
 
@@ -64,7 +63,20 @@ Orchestrator defaults, open to the operator (reasons in `master-catchup.md`):
 - Debug mode for LLM payloads is decided at startup only (`--debug` or `LOG_LEVEL=DEBUG`). `/rsc loglevel` does not turn it on. The agent checked who can run that command: it is bot owner only (`bot_owner_required()` in `rsc/core.py`), so no staff role reaches it.
 - The limits tests cover the 62 published commands, not the six unpublished ones (the merge agent's choice, reported to the operator).
 
-Dropped: rebasing the branch onto master (a merge commit was used, no history rewrite). Merging first and analysing afterwards.
+More operator rulings, 2026-12-01:
+
+- The handoff goes in this page, not in a separate file: "There is an existing document we have already, use that please". A `.handoff/migrate-off-red.md` file was written first and deleted.
+- "We are about to run out of session limit, document everything please" (the reason this section was rewritten mid-step).
+
+The catch-up agent's choices in `06af5d3..9bac657`, accepted by the orchestrator in review and open to the operator:
+
+- Debug mode lasts until the restart. In debug mode `/rsc loglevel INFO` does not stop the payload file.
+- A start without debug mode leaves older `llm-debug.log` parts on disk. The docs tell the operator to delete them by hand.
+- `tools/codemod_doc_keys.py` renamed 78 Red key names to stored field names in `docs/configuration.md` and five module pages, and five more were changed by hand. That is wider than the brief asked. Mapping tables with a "Red key" column are kept. Reverting the `docs/configuration.md` part of `4c7b4b4` restores the Red names if the operator prefers them.
+- Section 14 sits at the end of the release checklist, so sections 1 to 13 keep their numbers. Section 1 names the pre-commit hook as the type check.
+- The `Dockerfile` still copies uv from the `0.13.7` image. It is not a hook, so the hook update left it.
+
+Dropped: rebasing the branch onto master (a merge commit was used, no history rewrite). Merging first and analysing afterwards. A role matrix run with `--random 5535`, which did not finish one of four runs in ten minutes. The merge agent's "5535 random cases" was `--random 205` (27 columns times 205 members), and that takes about two minutes a run.
 
 Older decisions are in `RESUME.md` and `decisions.tsv`.
 
@@ -82,6 +94,13 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - Docs and replies use no long dashes and no colon as a mid-sentence connector.
 - The branch has no upstream and is not pushed. It is 109 commits ahead of `origin/master` (`fa87610`) and 0 behind.
 - A bot started without debug mode no longer writes `llm-debug.log`. Parts that an earlier start left in a log folder stay until someone deletes them.
+- The role matrix needs master's own environment, because master imports Red. Clone the repo to a scratch folder, `git checkout --detach fa87610`, `uv sync --locked --all-groups` there, and run `uv run python scripts/role_matrix.py --random 205 --json <out>` in it (and again with `--agm`). Run the same two in a fresh clone of the branch, then `--compare <master json> <branch json>`. Send the table output to `/dev/null`. It is large.
+- Never `pkill -f` on a pattern that is also in your own command line. It killed the orchestrator's shell on 2026-12-01 (exit 144).
+- `mutate_deploy.py` checks every text it replaces before it runs anything. When a file it mutates changes, it stops with "the text to replace appears 0 times". Fix the entry in the tool. That happened on 2026-12-01 for `scripts/db_backup.sh`.
+- A foreground command stops at 10 minutes. Run the mutation scripts as one background command that writes each script's output to a file.
+- The dev box has 15 GB of memory. Run one `pytest -n 32` at a time.
+- No `redbot` or `python -m rsc` process was running on the dev box at the start of this session on 2026-12-01 (checked with `pgrep`). Check again before any live test.
+- `git stash list` in the repo shows one stash, "On master: superseded: concurrent lobby creation". It is not this work. Leave it.
 - Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `3f2fd81`, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
 
 ### Files
@@ -97,9 +116,11 @@ Committed since the pickup (`7112608..HEAD`):
 - `12e4fdb`: LLM payload logging in debug mode only. `rsc/logsetup.py`, wording in `rsc/launch.py`, `rsc/__main__.py` and `rsc/developer/developer.py`, tests in `tests/test_logsetup.py`, `tests/test_bot.py` and `tests/test_entrypoint.py`, `tools/mutate_llm_logging.py`, ten docs pages, `.env.example` and a comment in `deploy/rsc-bot.service`.
 - `4c7b4b4`: docs and comments that still described Red. `tools/codemod_doc_keys.py`, `docs/configuration.md`, the architecture, development, operations and staff-guide pages, nine module pages, `docs/plans/README.md`, `docs/plans/sync-rework-test-checklist.md`, comments in five files under `rsc/` and three test docstrings.
 - `d147875`: section 14 of `release-test-checklist.md` and the facts in `docs/migration-from-red.md`.
-- The commit after `d147875`: this page, `plan.md` and `master-catchup.md`.
+- `9bac657`: this page, `plan.md` and `master-catchup.md`.
 
-Uncommitted: `decisions.tsv` only.
+- The commit after `9bac657`: this section, `decisions.tsv` (the rows of 2026-12-01, with the review and step 7), step 7 marked done in `master-catchup.md` and `plan.md`, and `tools/mutate_deploy.py` (one stale backup mutation repaired, two added for the dated copies).
+
+Uncommitted: nothing. Nothing is pushed.
 
 ### Verify
 
@@ -107,14 +128,18 @@ Run from a fresh clone of the branch, after `unset VIRTUAL_ENV` and `uv sync --l
 
 | Command | Last result |
 |---|---|
-| `uv run ruff check . && uv run ruff format --check .` | Clean at `d86deeb` (orchestrator, fresh clone). Clean at the tip (catch-up agent, in the worktree) |
-| `uvx pre-commit run --all-files` | Every hook passed at the tip with ty 1.0.0, `uv-audit` included (catch-up agent, in the worktree). The `ty` hook alone was exit 0 at `d86deeb` with ty 0.0.97 (orchestrator) |
-| `uv run pytest -n 32 -q` | 3992 passed at `d86deeb` (orchestrator, fresh clone). 4014 passed at the tip, three runs (catch-up agent, in the worktree) |
-| `uv run python scripts/red_remaining.py --gate` | Exit 0 at `d86deeb` and at the tip |
-| `uv run python -m rsc --check` | "Preflight passed" at `d86deeb` and at the tip |
-| `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>` | Passed at `d86deeb` by the merge agent, and at `2195d4f` by the orchestrator on 2026-11-11 |
-| `scripts/role_matrix.py --json` then `--compare` against master | No difference, by the merge agent only |
-| `python3 -I docs/plans/red-migration/tools/mutate_llm_logging.py` | 14 of 14 caught at `12e4fdb` (catch-up agent). No commit after it changes code that runs |
+| `uv run ruff check . && uv run ruff format --check .` | Clean at `9bac657` (orchestrator, fresh clone, 2026-12-01) |
+| `uvx pre-commit run --all-files` | All nine hooks passed at `9bac657` with ty 1.0.0, `uv-lock` and `uv-audit` included (orchestrator, fresh clone) |
+| `uv run pytest -n 32 -q` | 4014 passed in 36 s at `9bac657` (orchestrator, fresh clone) |
+| `uv run python scripts/red_remaining.py --gate` | Exit 0 at `9bac657` (orchestrator, fresh clone) |
+| `uv run python -m rsc --check` | "Preflight passed. Every command loaded and the command lists match." at `9bac657` (orchestrator, fresh clone) |
+| `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>` | "Every check passed.", exit 0, at `9bac657` (orchestrator, fresh clone) |
+| `scripts/role_matrix.py --random 205 --json`, plain and `--agm`, then `--compare` master against the branch | "Final state differences: none, across 5670 cases" for both, exit 0, master `fa87610` against `9bac657` (orchestrator) |
+| `python3 -I docs/plans/red-migration/tools/mutate_llm_logging.py` | 14 of 14 caught at `9bac657` (orchestrator, fresh clone) |
+| `python3 -I docs/plans/red-migration/tools/mutate_dev_update.py` | 65 of 65 caught, exit 0, at `9bac657` (orchestrator, fresh clone). It takes about 20 minutes |
+| `python3 -I docs/plans/red-migration/tools/mutate_deploy.py` | 59 of 59 caught, exit 0, with the repaired tool on the code of `9bac657` (orchestrator). Without `--image`, so the Dockerfile mutations were not run |
+| `python3 -I docs/plans/red-migration/tools/mutate_api_service.py` | 18 of 18 caught, exit 0, at `9bac657` (orchestrator, fresh clone) |
+| `uv run python docs/plans/red-migration/tools/codemod_doc_keys.py --check` | "0 Red keys left" at `9bac657` (orchestrator) |
 
 Never verified by anyone: `/dev update` from Discord, the systemd unit under a real systemd, CI on GitHub, the `gcloud` upload, and every cutover guide command that needs the production host.
 
@@ -122,7 +147,8 @@ Never verified by anyone: `/dev update` from Discord, the systemd unit under a r
 
 - Always-newest hooks: the operator asked whether pre-commit can always use the newest version. The answer given was no, with a recommendation (ruff and ty through `uv run` in the dev group, plus a weekly autoupdate pull request). The operator has not said whether to set that up. A yes adds one tooling change.
 - A fresh production backup: needed for catch-up step 8. Without it the import numbers stay those of the 2026-11-04 export.
-- Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no.
+- Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no. The same goes for turning it off: in debug mode it stays on until the restart.
+- Whether `docs/configuration.md` should name settings by their stored field names (as it does since `4c7b4b4`) or keep the Red key names staff knew. A no means reverting that page's part of the commit.
 - Whether the six unpublished commands should keep limit tests.
 - Whether to open an issue for moving the API wrapper methods off the mixins after cutover. The orchestrator offered on 2026-11-11 and got no answer.
 
@@ -232,9 +258,10 @@ By 2026-12-01 `origin/master` had gained 122 commits from 20 pull requests since
 | 5. LLM payloads in debug mode only | `12e4fdb` | `llm-debug.log` is written only after a start with `--debug` or `LOG_LEVEL=DEBUG`, and holds 60 MB at most. `/rsc loglevel` cannot turn it on |
 | 6. Docs, the release checklist, the cutover guide, this page | `4c7b4b4`, `d147875` and the commit after it | Pages that still described Red, section 14 of the checklist, and a guide that reads production's commit and counts on the day |
 
+**Step 7, the proof run.** Done on 2026-12-01 at `9bac657`. Every gate on a fresh clone, the role matrix against `master` (plain and with `--agm`), `tools/e2e_dev_update.py` and the four mutation scripts all pass. The numbers are in the Verify table of [Handoff state](#handoff-state) and in [master-catchup.md](master-catchup.md).
+
 Still open:
 
-- **Step 7, the proof run.** Every gate on a fresh clone, `scripts/role_matrix.py --json` and `--compare` between `master` and the branch (plain and with `--agm`), `tools/e2e_dev_update.py`, and the mutation scripts `mutate_dev_update.py` and `mutate_deploy.py`. `mutate_llm_logging.py` ran at `12e4fdb` and caught 14 of 14.
 - **Step 8, the importer on a fresh production backup.** Production runs newer code than the 2026-11-04 export. `master` added no Red Config key, so the importer should account for every key, but only a dry run on a fresh export shows it. It needs the operator to take the backup.
 - **The operator's part, unchanged.** The live `/dev update` test on the dev bot, the push and the pull request, sections 1 to 11 and 14 of the [release test checklist](release-test-checklist.md), the rehearsal in section 12, and the cutover with [docs/migration-from-red.md](../../migration-from-red.md).
 - **A `/dev sync` is due after the cutover build first starts.** The merge changed command descriptions and one option type, so the command list differs from any list synced before it.

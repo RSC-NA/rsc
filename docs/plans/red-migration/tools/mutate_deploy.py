@@ -151,8 +151,12 @@ MUTATIONS = [
     ("the backup does not upload", "scripts/db_backup.sh", BACKUP,
      "gcloud storage cp \"$dump\" \"$object\"\n", ""),
     ("the backup uploads before the dump is in place", "scripts/db_backup.sh", BACKUP,
-     "mv -f \"$partial\" \"$dump\"\n\ngcloud storage cp \"$dump\" \"$object\"\n",
-     "gcloud storage cp \"$dump\" \"$object\"\nmv -f \"$partial\" \"$dump\"\n"),
+     "chmod 600 \"$partial\"\nmv -f \"$partial\" \"$dump\"\n",
+     "chmod 600 \"$partial\"\ngcloud storage cp \"$dump\" \"$object\"\nmv -f \"$partial\" \"$dump\"\n"),
+    ("the backup keeps no dated copy", "scripts/db_backup.sh", BACKUP,
+     "ln -f \"$dump\" \"$backup_dir/rsc_bot_db.$(date +%F).dump\"\n", ""),
+    ("the backup never removes an old dated copy", "scripts/db_backup.sh", BACKUP,
+     " | sort -r | tail -n \"+$((keep + 1))\" | xargs -r rm -f\n", " >/dev/null\n"),
 ]
 
 IMAGE_MUTATIONS = [
