@@ -101,7 +101,7 @@ Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 
 
 ## 9. Import from Red
 
-- [ ] A dry run of `scripts/import_red_settings.py` on a fresh production export reports every key as imported, default or stale, with 0 anomalies. The 2026-11-04 export gave 552 keys, 546 imported, 4 default and 2 stale.
+- [ ] A dry run of `scripts/import_red_settings.py` on a fresh production export reports every key as imported, default or stale, with 0 anomalies. The 2026-11-04 export gave 552 keys, 546 imported, 4 default and 2 stale. The 2026-12-01 export gave 567 keys, 560 imported, 5 default and 2 stale.
 - [ ] `--apply` into an empty database writes the rows.
 - [ ] A second `--apply` is refused and names the tables.
 - [ ] Spot check one guild's settings in Discord against what Red shows for the same guild.

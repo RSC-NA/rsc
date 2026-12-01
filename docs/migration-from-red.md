@@ -275,7 +275,7 @@ Never start the new bot while Red runs. Both use one token, and two processes on
    .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/preview.json
    ```
 
-   The report starts with these lines. The numbers in it change as Red stores more, so read them from this run. As an example, the export of 2026-11-04 gave 552 keys, 546 imported, 4 default and 2 stale. Production has run for weeks since, on newer code, and that export must not be imported.
+   The report starts with these lines. The numbers in it change as Red stores more, so read them from this run. As examples, the export of 2026-11-04 gave 552 keys, 546 imported, 4 default and 2 stale, and the export of 2026-12-01 gave 567 keys, 560 imported, 5 default and 2 stale. Production has run since both, and neither export may be imported.
 
    ```
    leaf keys stored: <n>
@@ -360,7 +360,7 @@ If something in this section goes wrong, the way back is short. Stop the new bot
    env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-cutover/settings.json --apply
    ```
 
-   The report from step 4 prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write`. As an example, on the export of 2026-11-04 it was 499.
+   The report from step 4 prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write`. As examples, it was 499 on the export of 2026-11-04 and 505 on the export of 2026-12-01.
 
    If the command ends with `The database already holds rows in ...`, see [The importer refuses to write](#the-importer-refuses-to-write).
 

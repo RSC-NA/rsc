@@ -188,7 +188,7 @@ Two things in the phases above changed with it:
 - Phase 3 step 4 gave the LLM payloads a file of their own that was always written. Since `12e4fdb` the bot writes that file only in debug mode, which is a start with `--debug` or `LOG_LEVEL=DEBUG`, and caps it at 60 MB. The operator ruled this on 2026-12-01.
 - The type check gate is the `ty` hook at the version `.pre-commit-config.yaml` pins, which is `v1.0.0` since `06af5d3`.
 
-Step 7, the proof run at the branch tip, passed on 2026-12-01 at `9bac657` ([master-catchup.md](master-catchup.md) has the numbers). Open: step 8, an importer dry run on a fresh production backup. Then the operator's live test, the release checklist, the rehearsal and the cutover, as before.
+Step 7, the proof run at the branch tip, passed on 2026-12-01 at `9bac657` ([master-catchup.md](master-catchup.md) has the numbers). Step 8, the importer on a fresh production backup, passed the same day on the 22:58 UTC export: 567 keys, 0 anomalies, 0 unaccounted, 505 rows applied. The catch-up is complete. Next come the operator's live test, the release checklist, the rehearsal and the cutover, as before.
 
 ## Out of scope
 
