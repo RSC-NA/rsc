@@ -8,7 +8,7 @@ from discord.utils import MISSING
 from discord import app_commands
 from discord.app_commands import Transform
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.embeds import BlueEmbed, ErrorEmbed
 from rsc.logs import GuildLogAdapter
 from rsc.transformers import DateTransformer
@@ -133,12 +133,12 @@ class AdminAuditMixIn(AdminMixIn):
 
         super().__init__()
 
-    _stats = app_commands.Group(
+    _stats = AdminGroup(
         name="audit",
         description="Audit log",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     async def audit_action_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[int]]:

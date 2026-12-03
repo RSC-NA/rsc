@@ -45,6 +45,18 @@ MEMBER_FETCH_LIMIT = 25
 CHUNK_TIMEOUT = 30.0
 
 
+class AdminGroup(app_commands.Group):
+    """`/admin` and each of its subgroups.
+
+    The Administrator default permission only hides the group, and a server's Integrations
+    settings can show it to anyone. discord.py runs only a command's direct parent's check,
+    so every subgroup needs this class, not just `/admin`.
+    """
+
+    async def interaction_check(self, interaction: discord.Interaction) -> bool:
+        return interaction.permissions.administrator
+
+
 class AdminMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing AdminMixIn")
@@ -53,11 +65,11 @@ class AdminMixIn(RSCMixIn):
 
     # Top Level Group
 
-    _admin: app_commands.Group = app_commands.Group(
+    _admin: app_commands.Group = AdminGroup(
         name="admin",
         description="Admin Only Commands",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Settings

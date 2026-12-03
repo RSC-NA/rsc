@@ -8,9 +8,9 @@ Run `/help` in Discord to see the commands available to you, or `/help <command>
 
 Commands are gated three ways:
 
-- **Discord permissions.** Most staff commands need **Manage Server**, some **Manage Roles**, **Manage Channels** or **Manage Messages**. Server admins can change who sees a command in Discord's Server Settings > Integrations.
+- **Discord permissions.** `/admin`, `/ballchasing`, `/welcome`, `/logs` and `/setchannelperm` need **Administrator**. Most other staff commands need **Manage Server**, some **Manage Roles**, **Manage Channels** or **Manage Messages**. A command is hidden from members without its permission. Server admins can change who sees a command in Discord's Server Settings > Integrations.
 - **RSC staff positions.** Some commands also let in members whom the RSC website lists in a staff position for this league (for example Numbers), even without the Discord permission.
-- **Bot owner.** API credentials and a few dangerous settings are limited to the bot's operator.
+- **Bot owner.** `/rsc`, `/llm` (except `/llm summarize`), `/dev` and a few dangerous settings are limited to the bot's operator.
 
 ## Players
 
@@ -101,7 +101,7 @@ See [combines](modules/combines.md) and [devleague](modules/devleague.md).
 
 ## Ticket (ModMail) staff
 
-In a ticket channel: `/assign <group>` moves it to that team's category and pings their role, `/unassign` sends it back, `/resolve` marks it resolved. `/llm summarize` (Manage Server) writes a private summary of a long ticket. See [moderator](modules/moderator.md) and [llm](modules/llm.md).
+In a ticket channel: `/assign <group>` moves it to that team's category and pings their role, `/unassign` sends it back, `/resolve` marks it resolved. `/llm summarize` (Administrator) writes a private summary of a long ticket. See [moderator](modules/moderator.md) and [llm](modules/llm.md).
 
 ## Admins
 
@@ -113,8 +113,8 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 2. **Roles and tiers:** a Discord role named exactly like each tier, plus `<Tier>FA`. Then `/admin sync requiredroles`, `sync tiers`, `sync franchiseroles`, `sync transactionchannels`. ([admin](modules/admin.md), [tiers](modules/tiers.md))
 3. **Transactions:** `/transactions transactionchannel`, `logchannel`, `role`, and the notification toggles. ([transactions](modules/transactions.md))
 4. **Match reporting:** `/ballchasing key`, `toplevelgroup`, `category`, `log`, `manager`. ([ballchasing](modules/ballchasing.md))
-5. **Events feed** (bot owner): `/rsc events channel`, then `/rsc events toggle`. Staff with Manage Server can check it with `/rsc events status`. ([events](modules/events.md))
-6. **Rules assistant:** `/llm apikey`, then `/llm toggle`. ([llm](modules/llm.md))
+5. **Events feed** (bot owner): `/rsc events channel`, then `/rsc events toggle`. `/rsc events status` shows its health. ([events](modules/events.md))
+6. **Rules assistant** (bot owner): `/llm apikey`, then `/llm toggle`. ([llm](modules/llm.md))
 7. **Tickets:** `/thread category`, `/thread role`, `/thread groups add`. ([moderator](modules/moderator.md))
 8. **Numbers:** `/numbers role`. ([numbers](modules/numbers.md))
 9. **Combines and Dev League:** see [above](#combines-and-dev-league).

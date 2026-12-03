@@ -14,7 +14,6 @@ from typing import Any
 from discord import AppCommandOptionType, app_commands
 from discord.utils import MISSING
 
-from rsc.const import HIDDEN_COMMANDS
 from rsc.core import RSC
 from rsc.dev import Dev
 from rsc.enums import StaffPositions
@@ -128,8 +127,6 @@ def unpublished_note() -> str:
 def collect(top_level: Sequence[AppCommand]) -> list[TopLevelDoc]:
     docs = []
     for root in top_level:
-        if root.name in HIDDEN_COMMANDS:
-            continue
         leaves = sorted(_leaves(root), key=lambda c: c.qualified_name)
         docs.append(
             TopLevelDoc(

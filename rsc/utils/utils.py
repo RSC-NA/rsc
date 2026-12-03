@@ -1203,6 +1203,7 @@ class UtilsMixIn(RSCMixIn):
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.checks.bot_has_permissions(manage_roles=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_roles=True)
     async def _addrole(
         self,
         interaction: discord.Interaction,
@@ -1251,6 +1252,7 @@ class UtilsMixIn(RSCMixIn):
     @app_commands.guild_only
     @app_commands.checks.bot_has_permissions(manage_roles=True)
     @app_commands.checks.has_permissions(manage_roles=True)
+    @app_commands.default_permissions(manage_roles=True)
     async def _bulkaddrole_cmd(
         self,
         interaction: discord.Interaction,
@@ -1316,6 +1318,7 @@ class UtilsMixIn(RSCMixIn):
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.checks.bot_has_permissions(manage_roles=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_roles=True)
     async def _removerole(
         self,
         interaction: discord.Interaction,
@@ -1363,6 +1366,7 @@ class UtilsMixIn(RSCMixIn):
     @app_commands.checks.has_permissions(manage_roles=True)
     @app_commands.checks.bot_has_permissions(manage_roles=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_roles=True)
     async def _bulkremoverole(
         self,
         interaction: discord.Interaction,
@@ -1424,8 +1428,9 @@ class UtilsMixIn(RSCMixIn):
         permission="Permission to modify",
         value="Value of permission (Allow/Inherit/Deny)",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.checks.bot_has_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
     @app_commands.guild_only
     async def _util_set_channel_perms_cmd(
         self,

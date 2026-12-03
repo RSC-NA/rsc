@@ -10,6 +10,7 @@ import discord
 from discord import app_commands
 
 from rsc.abc import RSCMixIn
+from rsc.checks import bot_owner_required
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.embeds import BlueEmbed, ErrorEmbed
 from rsc.logsetup import SharedOutputFilter
@@ -65,7 +66,7 @@ class DeveloperMixIn(RSCMixIn):
         name="logs",
         description="Display information from bot log files",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Test Development Function
@@ -74,7 +75,8 @@ class DeveloperMixIn(RSCMixIn):
         description="Test command for development purposes",
     )
     @app_commands.guild_only
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.default_permissions(administrator=True)
+    @bot_owner_required()
     async def _dev_test_cmd(self, interaction: discord.Interaction):
         await interaction.response.send_message(content="Developer test successful!", ephemeral=True)
 
@@ -84,7 +86,7 @@ class DeveloperMixIn(RSCMixIn):
         name="tail",
         description=f"Tail the latest log file (Max {BUFMAX} bytes)",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def _logs_tail_cmd(
         self,
         interaction: discord.Interaction,
@@ -122,7 +124,7 @@ class DeveloperMixIn(RSCMixIn):
     async def _traceback_autocomplete(self, interaction: discord.Interaction, current: str) -> list[app_commands.Choice[str]]:
         # Autocomplete skips the command's checks, and server admins can widen
         # who sees the command, so gate it the same way the command is gated.
-        if not interaction.permissions.manage_guild:
+        if not interaction.permissions.administrator:
             return []
         now = time.time()
         choices = [
@@ -139,7 +141,7 @@ class DeveloperMixIn(RSCMixIn):
     )
     @app_commands.describe(exception="A recent exception (default: the newest)")
     @app_commands.autocomplete(exception=_traceback_autocomplete)
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def _logs_traceback_cmd(
         self,
         interaction: discord.Interaction,

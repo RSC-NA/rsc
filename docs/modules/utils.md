@@ -50,9 +50,9 @@ The rest of the package is code other modules call: the bot's single rate-limite
 | `/removerole <role> <member>` | Manage Roles (bot too) | Removes a role from one member, same limits. |
 | `/bulkaddrole <role> [members] [to_role]` | Manage Roles (bot too) | After a confirm prompt, adds `role` to each listed member, or to everyone in `to_role`. Same limits; reports who failed. |
 | `/bulkremoverole <role> [members]` | Manage Roles (bot too) | After a confirm prompt, removes `role` from each listed member, or from everyone who has it if no list is given. |
-| `/setchannelperm <channel> <target> <permission> <value>` | Manage Server (bot too) | Sets one permission overwrite (Allow, Deny or Inherit) for a member or role on a text channel. |
+| `/setchannelperm <channel> <target> <permission> <value>` | Administrator (the bot needs Manage Server) | Sets one permission overwrite (Allow, Deny or Inherit) for a member or role on a text channel. |
 
-"Manage Roles" and "Manage Server" here are runtime checks, not `default_permissions`, so everyone sees these commands but only those with the permission can use them.
+Each command also sets the same permission as its `default_permissions`, so members without it do not see the command. Server admins can change who sees it under Server Settings > Integrations, but the runtime check still applies.
 
 **`/accolades` (`TrophyMixIn`)**
 

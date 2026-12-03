@@ -13,7 +13,7 @@ The `/ballchasing` group holds the server settings for all of this.
 
 ## Using it
 
-**Server admins (Manage Server)** set it up once:
+**Server admins (Administrator)** set it up once:
 
 1. `/ballchasing key` with the league's ballchasing.com API key.
 2. `/ballchasing toplevelgroup` with the ID of the league's top-level ballchasing group, for example `rsc-v4rxmuxj6o`. Every match group is created under it.
@@ -43,18 +43,18 @@ If two people report the same match at once, the second waits for the first to f
 
 ## Commands
 
-**`/ballchasing`** (group default permission: Manage Server, server only. Each subcommand except `scanmissing` also checks Manage Server in code.)
+**`/ballchasing`** (group default permission: Administrator, server only. Each subcommand also checks Administrator in code.)
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/ballchasing settings` | Manage Server | Show whether a key is set, the manager role, log channel, report category and the top-level group link. |
-| `/ballchasing key key` | Manage Server | Check the ballchasing API key and save it if ballchasing accepts it. Takes effect immediately. |
-| `/ballchasing ping` | Manage Server | Test the key. Shows the Steam name, Steam ID and Patreon tier of the key's owner. |
-| `/ballchasing manager role` | Manage Server | Set the ballchasing management role, for example the Stats Committee. |
-| `/ballchasing log channel` | Manage Server | Set the channel for upload failure reports. |
-| `/ballchasing category category` | Manage Server | Set the category that holds the `<tier>-score-reporting` channels. |
-| `/ballchasing toplevelgroup group` | Manage Server | Set the top-level ballchasing group ID. |
-| `/ballchasing scanmissing [matchday] [matchtype]` | Manage Server (default permission) | Not implemented. It replies with a not-implemented message. |
+| `/ballchasing settings` | Administrator | Show whether a key is set, the manager role, log channel, report category and the top-level group link. |
+| `/ballchasing key key` | Administrator | Check the ballchasing API key and save it if ballchasing accepts it. Takes effect immediately. |
+| `/ballchasing ping` | Administrator | Test the key. Shows the Steam name, Steam ID and Patreon tier of the key's owner. |
+| `/ballchasing manager role` | Administrator | Set the ballchasing management role, for example the Stats Committee. |
+| `/ballchasing log channel` | Administrator | Set the channel for upload failure reports. |
+| `/ballchasing category category` | Administrator | Set the category that holds the `<tier>-score-reporting` channels. |
+| `/ballchasing toplevelgroup group` | Administrator | Set the top-level ballchasing group ID. |
+| `/ballchasing scanmissing [matchday] [matchtype]` | Administrator | Not implemented. It replies with a not-implemented message. |
 
 **Match reporting**
 

@@ -12,7 +12,7 @@ from rscapi.models.player_transaction_updates import PlayerTransactionUpdates
 from rscapi.models.simple_member import SimpleMember
 from rscapi.models.transaction_response import TransactionResponse
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -129,12 +129,12 @@ class AdminMembersMixIn(AdminMixIn):
 
         super().__init__()
 
-    _members = app_commands.Group(
+    _members = AdminGroup(
         name="members",
         description="League members",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_members.command(name="namehistory", description="Get an RSC discord member's API name history")

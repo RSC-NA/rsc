@@ -8,7 +8,7 @@ from rscapi.models.franchise_rebrand import FranchiseRebrand
 from rscapi.models.team_rebrand import TeamRebrand
 
 from rsc import const
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.modals import FranchiseRebrandModal
 from rsc.admin.views import (
     CreateFranchiseView,
@@ -74,12 +74,12 @@ class AdminFranchiseMixIn(AdminMixIn):
 
         super().__init__()
 
-    _franchise = app_commands.Group(
+    _franchise = AdminGroup(
         name="franchise",
         description="Franchises",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_franchise.command(name="addteam", description="Add a new team to a franchise")

@@ -2,9 +2,8 @@ import logging
 from pprint import pformat
 
 import discord
-from discord import app_commands
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.enums import Status
 from rsc.exceptions import LeagueNotConfigured, RscException, SignupsClosedError
@@ -20,12 +19,12 @@ class AdminStatsMixIn(AdminMixIn):
 
         super().__init__()
 
-    _stats = app_commands.Group(
+    _stats = AdminGroup(
         name="stats",
         description="League stats",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_stats.command(name="intents", description="Intent to Play statistics")

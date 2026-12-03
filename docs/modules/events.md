@@ -24,13 +24,13 @@ It is off by default and is set up by the bot operator.
 
 ## Commands
 
-All are under `/rsc events`. The `/rsc` group has `default_permissions` of Manage Server; some subcommands also require the bot owner (`OWNER_IDS`).
+All are under `/rsc events`. The `/rsc` group has `default_permissions` of Administrator, so members without it do not see it. Every subcommand also requires the bot owner (`OWNER_IDS`).
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/rsc events settings` | Manage Server | Shows enabled state, interval, whether private events are posted, the global flag, log channel and filters. |
-| `/rsc events status` | Manage Server | Shows loop state, confirmed event ID, latest event time, pending dedup IDs, lifetime and since-start counts, last poll, last success, consecutive failures and last error. |
-| `/rsc events replay <id> [post]` | Manage Server | Fetches one event by ID and shows its embed privately, or posts it to the log channel with `post: True`. |
+| `/rsc events settings` | bot owner | Shows enabled state, interval, whether private events are posted, the global flag, log channel and filters. |
+| `/rsc events status` | bot owner | Shows loop state, confirmed event ID, latest event time, pending dedup IDs, lifetime and since-start counts, last poll, last success, consecutive failures and last error. |
+| `/rsc events replay <id> [post]` | bot owner | Fetches one event by ID and shows its embed privately, or posts it to the log channel with `post: True`. |
 | `/rsc events toggle` | bot owner | Turns polling on or off for this server. |
 | `/rsc events channel <channel>` | bot owner | Sets the log channel (text channel or thread). |
 | `/rsc events interval <seconds>` | bot owner | Sets the poll interval, 30 to 3600 seconds. |
@@ -97,4 +97,3 @@ Filters store the API's short codes, for example `TRN` or `PTR`.
 - If the log channel is deleted or the bot loses permission there, the channel setting is cleared and events keep being processed without being posted. Set the channel again.
 - The interval is checked on the 30 second tick, so the real interval is rounded up to a multiple of 30 seconds.
 - Private events only reach the bot if the server's API key has admin privileges. Without that, `/rsc events private` changes nothing and the `MBN` handler never runs, so a ban made on the website does not reach Discord until the member's roles are next synced.
-- `/rsc events settings`, `status` and `replay` are open to anyone with Manage Server; the rest need the bot owner.

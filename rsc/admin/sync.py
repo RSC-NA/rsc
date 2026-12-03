@@ -9,7 +9,7 @@ from discord.ext import tasks
 from discord import app_commands
 
 from rsc import const
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.models import NonPlayingSyncPlan
 from rsc.admin.sync_job import (
     NO_PINGS,
@@ -342,12 +342,12 @@ class AdminSyncMixIn(AdminMixIn):
         report = await job.run(stats, progress)
         await progress.finish(report)
 
-    _sync = app_commands.Group(
+    _sync = AdminGroup(
         name="sync",
         description="Sync API data to Discord",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_sync.command(

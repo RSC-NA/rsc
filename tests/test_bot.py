@@ -16,6 +16,7 @@ from discord.ext import commands
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
+from rsc.admin import AdminGroup
 from rsc.bot import COG_EXTENSION, DEV_EXTENSION, RSCBot
 from rsc.config import BotSettings
 from rsc.const import RSC_COG_NAME
@@ -237,6 +238,28 @@ async def started(migrated_url):
     async with bot:
         await bot.setup_hook()
         yield bot
+
+
+class TestAdminGroup:
+    async def test_admin_and_every_subgroup_check_for_administrator(self, started):
+        admin = started.tree.get_command("admin")
+
+        assert isinstance(admin, AdminGroup)
+        assert admin.default_permissions == discord.Permissions(administrator=True)
+        subgroups = [c for c in admin.walk_commands() if isinstance(c, discord.app_commands.Group)]
+        assert subgroups
+        assert all(isinstance(group, AdminGroup) for group in subgroups)
+
+    async def test_manage_server_without_administrator_is_refused(self, started, monkeypatch):
+        wire = connect_wire(started, monkeypatch)
+
+        await deliver_interaction(
+            started,
+            slash_command("admin", "dmstatus", user_id=MEMBER_ID, guild_permissions=discord.Permissions(manage_guild=True)),
+        )
+
+        (reply,) = wire.sent
+        assert reply.message["content"] == "You are not permitted to use this command."
 
 
 class TestDevSync:
@@ -762,7 +785,7 @@ class TestLogCommands:
 
         await deliver_interaction(
             logged_bot,
-            slash_command("logs", "tail", user_id=MEMBER_ID, guild_permissions=discord.Permissions(manage_guild=True)),
+            slash_command("logs", "tail", user_id=MEMBER_ID, guild_permissions=discord.Permissions(administrator=True)),
         )
 
         (reply,) = wire.sent
@@ -824,7 +847,7 @@ class TestLogCommands:
     @pytest.mark.parametrize("logged_bot", ["INFO", "DEBUG"], indirect=True)
     async def test_logs_traceback_never_shows_an_llm_debug_record(self, logged_bot, monkeypatch):
         wire = connect_wire(logged_bot, monkeypatch)
-        traceback = slash_command("logs", "traceback", user_id=MEMBER_ID, guild_permissions=discord.Permissions(manage_guild=True))
+        traceback = slash_command("logs", "traceback", user_id=MEMBER_ID, guild_permissions=discord.Permissions(administrator=True))
         await deliver_interaction(logged_bot, slash_command("rsc", "loglevel", user_id=OWNER_ID, options={"level": "DEBUG"}))
         try:
             raise TimeoutError("retried by the client")
