@@ -109,16 +109,18 @@ def test_the_operations_page_describes_every_target():
 
 @pytest.mark.skipif(not COMPLETION.exists(), reason="bash-completion is not installed")
 def test_bash_completion_offers_every_target_and_nothing_else():
+    # bash-completion 2.12 renamed _make to _comp_cmd_make, so the function is read from `complete -p`.
     script = f"""
         . /usr/share/bash-completion/bash_completion
         . {COMPLETION}
+        completer=$(complete -p make | sed -E 's/.* -F ([^ ]+) .*/\\1/')
         COMP_WORDS=(make ""); COMP_CWORD=1; COMP_LINE="make "; COMP_POINT=5; COMP_TYPE=9
-        _make make "" make
+        "$completer" make "" make
         printf '%s\\n' "${{COMPREPLY[@]}}"
     """
     result = subprocess.run(["bash", "-c", script], cwd=REPO, capture_output=True, text=True, check=False)  # noqa: S607
 
-    assert sorted(result.stdout.split()) == sorted(_rules())
+    assert sorted(result.stdout.split()) == sorted(_rules()), result.stderr
 
 
 def test_no_target_runs_a_command_that_destroys_data():
