@@ -8,6 +8,9 @@ import subprocess
 import sys
 
 import pytest
+from aiohttp import web
+from aiohttp.test_utils import TestServer
+from aiohttp_retry import ExponentialRetry, RetryClient
 
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.logsetup import (
@@ -327,6 +330,30 @@ def test_the_discord_logger_stays_at_info_under_a_debug_root(tmp_path, clean_log
     text = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8")
     assert "raw gateway frame" not in text
     assert "wanted detail" in text
+
+
+async def test_the_api_clients_first_attempt_is_not_logged_and_a_real_retry_is(debug_logs):
+    """`aiohttp_retry` logs "Attempt 1 out of 3" before every request. Only a later attempt says something was retried."""
+    answers = iter([500, 200, 200])
+
+    async def answer(_: web.Request) -> web.Response:
+        return web.Response(status=next(answers))
+
+    app = web.Application()
+    app.router.add_get("/", answer)
+    async with TestServer(app) as server, RetryClient(retry_options=ExponentialRetry(attempts=3, start_timeout=0.01)) as client:
+        async with client.get(server.make_url("/")) as retried:
+            assert retried.status == 200
+        before_second_request = debug_logs(MAIN_LOG_NAME)
+        async with client.get(server.make_url("/")) as first_time:
+            assert first_time.status == 200
+
+    assert "Attempt 2 out of 3" in before_second_request
+    assert "Attempt 2 out of 3" in debug_logs(STDOUT)
+    assert "Attempt 1 out of 3" not in debug_logs(MAIN_LOG_NAME)
+    assert "Attempt 1 out of 3" not in debug_logs(STDOUT)
+    # The request that needed no retry added no line from the library.
+    assert debug_logs(MAIN_LOG_NAME).count("aiohttp_retry") == before_second_request.count("aiohttp_retry")
 
 
 def test_the_returned_handlers_are_the_installed_ones(tmp_path, clean_logging):

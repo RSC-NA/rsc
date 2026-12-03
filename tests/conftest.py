@@ -100,7 +100,11 @@ def clean_logging():
     """Put back every logger `configure_logging()` changes, and close the handlers it opened."""
     touched = ("", "rsc", "discord", *LLM_PAYLOAD_LOGGERS)
     saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
+    retry_logger = logging.getLogger("aiohttp_retry")
+    retry_filters = list(retry_logger.filters)
     yield
+    for added in set(retry_logger.filters) - set(retry_filters):
+        retry_logger.removeFilter(added)
     for name, (level, handlers) in saved.items():
         logger = logging.getLogger(name)
         for handler in set(logger.handlers) - set(handlers):

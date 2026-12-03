@@ -70,6 +70,22 @@ class SharedOutputFilter(logging.Filter):
         return record.levelno >= max(logging.INFO, parent.getEffectiveLevel())
 
 
+class FirstAttemptFilter(logging.Filter):
+    """Drops the line `aiohttp_retry` logs for the first attempt of a request.
+
+    The API client is given retries, and the library logs "Attempt 1 out of 3" at DEBUG before
+    every request it sends, so a debug log fills with lines that say nothing was retried. A real
+    retry is attempt 2 or later, and those lines stay.
+    """
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return not record.getMessage().startswith("Attempt 1 out of ")
+
+
+# One instance, so a second `configure_logging()` does not add the filter twice.
+_FIRST_ATTEMPT_FILTER = FirstAttemptFilter()
+
+
 def _console_handler(plain: logging.Formatter) -> logging.Handler:
     """The stdout handler. Coloured columns in a terminal, plain lines for a service's journal, a pipe or a file."""
     if not sys.stdout.isatty():
@@ -116,6 +132,7 @@ def configure_logging(log_dir: Path, level: str) -> LogFiles:
     root.setLevel(level)
     # Discord's DEBUG is the raw gateway traffic, which a DEBUG root would otherwise turn on.
     logging.getLogger("discord").setLevel(logging.INFO)
+    logging.getLogger("aiohttp_retry").addFilter(_FIRST_ATTEMPT_FILTER)
 
     main = PrivateRotatingFileHandler(log_dir / MAIN_LOG_NAME, maxBytes=MAIN_MAX_BYTES, backupCount=MAIN_BACKUPS, encoding="utf-8")
     main.setFormatter(formatter)
