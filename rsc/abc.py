@@ -825,6 +825,7 @@ class RSCMixIn(ABC):
         status: TrackerLinksStatus | None = None,
         player: discord.Member | int | None = None,
         name: str | None = None,
+        is_active: bool | None = None,
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[TrackerLink]: ...
 
