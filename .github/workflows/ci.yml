@@ -1,9 +1,20 @@
 name: CI
 
+# Prose-only changes skip CI. Later patterns override earlier ones, so the last two put back
+# the markdown the code reads: the bot loads rsc/resources/ at runtime, and
+# tests/test_command_reference.py checks docs/commands.md against the commands.
 on:
   push:
     branches: [master]
+    paths: &code-paths
+      - "**"
+      - "!**.md"
+      - "!LICENSE"
+      - "!.claude/**"
+      - "rsc/resources/**"
+      - "docs/commands.md"
   pull_request:
+    paths: *code-paths
   workflow_dispatch:
 
 concurrency:
