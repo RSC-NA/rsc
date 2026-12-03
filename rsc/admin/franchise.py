@@ -9,13 +9,14 @@ from rscapi.models.team_rebrand import TeamRebrand
 
 from rsc import const
 from rsc.admin import AdminGroup, AdminMixIn
-from rsc.admin.modals import FranchiseRebrandModal
+from rsc.admin.modals import FranchiseRebrandModal, GmTransferMessageModal
 from rsc.admin.views import (
     CreateFranchiseView,
     DeleteFranchiseView,
     RebrandFranchiseView,
     TransferFranchiseView,
 )
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     ErrorEmbed,
@@ -844,6 +845,36 @@ class AdminFranchiseMixIn(AdminMixIn):
 
         return cleared, unresolved
 
+    async def _post_gm_welcome(self, guild: discord.Guild, tchannel: discord.TextChannel, gm: discord.Member) -> str:
+        """The transfer has already happened, so a missing message or a failed send is reported to staff, not raised."""
+        gm_msg = self.store.settings.get(AdminSettings, guild.id).gm_transfer_message
+        if not gm_msg:
+            return "Not posted. Set one with `/admin franchise transfermessage`."
+
+        try:
+            await tchannel.send(
+                content=f"{gm.mention}\n\n{gm_msg}",
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
+        except discord.HTTPException as exc:
+            log.warning(f"Unable to post GM transfer message in {tchannel.id}: {exc}", guild=guild)
+            return f"Could not post in {tchannel.mention}: {exc.text or exc.status}"
+        return f"Posted in {tchannel.mention}"
+
+    @_franchise.command(name="transfermessage", description="Configure the message posted to a new GM after a transfer")
+    async def _franchise_transfer_message(self, interaction: discord.Interaction):
+        guild = interaction.guild
+        if not guild:
+            return
+
+        current = self.store.settings.get(AdminSettings, guild.id).gm_transfer_message
+        modal = GmTransferMessageModal(current, timeout=const.MODAL_TIMEOUT)
+        await interaction.response.send_modal(modal)
+        if await modal.wait():
+            return
+
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(gm_transfer_message=modal.gm_msg.value))
+
     @_franchise.command(name="transfer", description="Transfer ownership of a franchise")
     @app_commands.describe(franchise="Franchise name", gm="General Manager")
     @app_commands.autocomplete(franchise=FranchiseMixIn.franchise_autocomplete)
@@ -1036,6 +1067,7 @@ class AdminFranchiseMixIn(AdminMixIn):
             await tchannel.set_permissions(old_gm, overwrite=None)
 
         embed = SuccessEmbed(description=f"**{franchise}** has been transferred to {gm.mention}")
+        embed.add_field(name="Welcome Message", value=await self._post_gm_welcome(guild, tchannel, gm), inline=False)
 
         # Surface the AGMs, since the incoming GM has to decide who to re-appoint
         # and a non-playing former AGM may still be carrying a franchise prefix.

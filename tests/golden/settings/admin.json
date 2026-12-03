@@ -3,6 +3,7 @@
   "activity_check_msg_id": 202,
   "agm_message": "Annual meeting {date}",
   "dates": "Week 1: Jan 5",
+  "gm_transfer_message": "Your old AGMs were removed",
   "intent_channel": 203,
   "intent_missing_msg": "Declare your intent",
   "intent_missing_role": 204,

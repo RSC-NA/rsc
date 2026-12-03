@@ -34,6 +34,7 @@ class AdminSettings(Settings):
     activity_check_msg_id: Snowflake | None = None
     agm_message: str | None = None
     dates: str | None = None
+    gm_transfer_message: str | None = None
     intent_channel: Snowflake | None = None
     intent_missing_role: Snowflake | None = None
     intent_missing_msg: str | None = None
