@@ -402,6 +402,13 @@ class TestSeasonCache:
         await mixin.prepare_season_cache(mock_guild)
         assert mock_guild.id not in mixin._season_cache
 
+    async def test_a_load_that_fails_raises_and_keeps_the_old_map(self, mock_guild):
+        mixin = self._mixin([_make_season(id=12, number=25)], api_error(500, "Error"))
+        assert await mixin.load_season_cache(mock_guild) == {25: 12}
+        with pytest.raises(RscException):
+            await mixin.load_season_cache(mock_guild)
+        assert await mixin.season_id_for_number(mock_guild, 25) == 12
+
     async def test_hit_does_not_refetch(self, mock_guild):
         mixin = self._mixin([_make_season(id=12, number=25)])
         await mixin.prepare_season_cache(mock_guild)

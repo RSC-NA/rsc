@@ -2,9 +2,11 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
+from typing import Protocol, runtime_checkable
 
 import discord
 from discord.ext import commands
@@ -12,6 +14,7 @@ from discord.ext import commands
 from rsc import bootguard
 from rsc.api import ApiService
 from rsc.config import BotSettings
+from rsc.const import RSC_COG_NAME
 from rsc.db import DatabaseConfig, Store
 from rsc.logsetup import LogFiles
 from rsc.tree import SYNCED_COMMANDS, RSCTree, command_list_hash
@@ -39,6 +42,34 @@ class SyncResult:
     registered: tuple[str, ...]
     added: tuple[str, ...]
     removed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuildRefresh:
+    """What filling the caches did for one server. Whatever is named in `failures` keeps the value it had."""
+
+    guild: discord.Guild
+    # Each league cache that loaded, and how many entries it was given.
+    counts: Mapping[str, int]
+    # Each step that failed, and the error that stopped it.
+    failures: Mapping[str, BaseException]
+    # What the server has not set, when that is why no league cache was read.
+    unset: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CacheRefresh:
+    """What filling the caches did: the parts every server shares, then each server."""
+
+    failures: Mapping[str, BaseException]
+    guilds: tuple[GuildRefresh, ...]
+
+
+@runtime_checkable
+class CacheOwner(Protocol):
+    """What holds the caches, which is the RSC cog. The bot finds it by name, so `rsc.dev` never imports it."""
+
+    async def refresh_caches(self) -> CacheRefresh: ...
 
 
 class SyncRefusedError(Exception):
@@ -173,6 +204,11 @@ class RSCBot(commands.AutoShardedBot):
         except OSError as exc:
             log.warning(f"The sync could not be recorded in {self.settings.state_directory} ({exc.strerror}).")
         return result
+
+    async def refresh_caches(self) -> CacheRefresh | None:
+        """Read every cache the RSC cog holds again. None when the cog is not loaded, so there is nothing to read."""
+        cog = self.get_cog(RSC_COG_NAME)
+        return await cog.refresh_caches() if isinstance(cog, CacheOwner) else None
 
     def sync_held_until(self) -> datetime | None:
         """When Discord will take the next sync, if this process synced less than a minute ago. None when it will go at once."""

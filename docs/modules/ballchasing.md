@@ -147,7 +147,7 @@ The banner takes about two seconds of CPU to draw, so it doesn't add to the wait
 ### Invariants
 
 - One reporter per match at a time: the per-match `asyncio.Lock` is reference-counted so waiters keep the same lock. Group creation is serialized per guild. The match lock is always the outer lock.
-- Locks, the group cache and the ledger are in memory only. They reset on restart, and the ledger entries also expire after an hour.
+- Locks, the group cache and the ledger are in memory only. They reset on restart, and the ledger entries also expire after an hour. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) empties a server's group cache, so a group deleted on ballchasing.com is searched for again. It leaves the locks and the ledger alone.
 - Fingerprints never use timestamps or the match GUID. A series played in one lobby shares one GUID, so the GUID cannot tell games apart.
 
 ## Gotchas

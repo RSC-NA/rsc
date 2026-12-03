@@ -24,7 +24,7 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/combinemanager](#combinemanager) | Manage combines | 7 |
 | [/combines](#combines) | Play in RSC Combines | 4 |
 | [/dates](#dates) | Display important RSC dates | 1 |
-| [/dev](#dev) | Bot maintenance for the bot owner | 2 |
+| [/dev](#dev) | Bot maintenance for the bot owner | 3 |
 | [/devleague](#devleague) | RSC Dev league commands | 5 |
 | [/devleaguemanager](#devleaguemanager) | Manage dev league | 6 |
 | [/drafteligible](#drafteligible) | Display draft eligible players | 1 |
@@ -1118,6 +1118,12 @@ Display important RSC dates
 ## /dev
 
 Bot maintenance for the bot owner
+
+### /dev refreshcache
+
+Read every cache again without restarting the bot
+
+**Who can run it:** Bot owner only
 
 ### /dev sync
 

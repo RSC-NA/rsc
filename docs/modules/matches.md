@@ -63,7 +63,7 @@ None. No settings or environment variables. The check-in channel is found by its
 3. A named team needs the caller to be a GM or AGM of a franchise in the match, or Manage Server.
 4. `match_team_by_user()` decides the caller's side, and `match_card()` gathers the card. The two franchise logos are fetched at the same time.
 
-The card's `/reportmatch` mention comes from the synced command list, fetched once per server and cached on the cog. If `/reportmatch` isn't synced, the card shows it as plain code.
+The card's `/reportmatch` mention comes from the synced command list, fetched once per server and cached on the cog. If `/reportmatch` isn't synced, the card shows it as plain code, and that answer is cached too. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) drops the cached mention, so the next card looks it up again.
 
 ### Helpers used by other modules
 
