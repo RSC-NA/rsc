@@ -19,11 +19,15 @@ Run for real, off the production host:
 - `python -m rsc --check`, the list of 62 commands, and every message this page quotes from the bot.
 - A start by hand with `--sync`, `/dev sync` and `/dev update`, on the development bot.
 
+Run on the production host during the cutover that began on 2026-12-03:
+
+- Pre-flight steps 1 to 5. Every command printed what its step says. Red's unit was active and enabled. It was started with the one owner and no co-owner flag, so `OWNER_IDS` needs no edit. Its drop-in sets a Sentry DSN. The data path was the default one with JSON storage. The checkout and the cog were both at `fa87610`, the cog was pinned, and `git status` was clean. `RSCBot` and `RSC6Mans` were active, and neither had loaded a file from `~/repos/rsc`.
+
 Not run by anyone yet. The cutover is the first time for each:
 
 - A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
 - The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
-- Every pre-flight command that reads Red's units, and the stop and start of Red's unit.
+- Pre-flight steps 6 to 12, and the stop and start of Red's unit.
 - [Roll back to Red](#roll-back-to-red) and [After the rollback window](#after-the-rollback-window).
 
 Each of these comes before the downtime starts or has a check right after it, and Red's files are never changed, so the way back stays open until [After the rollback window](#after-the-rollback-window).
@@ -129,7 +133,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git -C ~/repos/rsc status --short
    ```
 
-   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it. Read it here and do not take it from a plan or an older note. Production was at `967c01b` when the migration started on 2026-11-04, and at `fa87610` in its backup of 2026-12-01.
+   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it. Read it here and do not take it from a plan or an older note. Production was at `967c01b` when the migration started on 2026-11-04, and at `fa87610`, pinned, when pre-flight ran on 2026-12-03.
 
 5. Check the other two Red instances, so you can confirm later that they were not touched.
 
