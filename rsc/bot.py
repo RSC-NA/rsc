@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
@@ -39,6 +40,27 @@ class SyncResult:
     registered: tuple[str, ...]
     added: tuple[str, ...]
     removed: tuple[str, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class GuildRefresh:
+    """What filling the caches did for one server. Whatever is named in `failures` keeps the value it had."""
+
+    name: str
+    # Each league cache that loaded, and how many entries it was given.
+    counts: Mapping[str, int]
+    # Each step that failed, and the error that stopped it.
+    failures: Mapping[str, BaseException]
+    # What the server has not set, when that is why no league cache was read.
+    unset: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class CacheRefresh:
+    """What filling the caches did: the parts every server shares, then each server."""
+
+    failures: Mapping[str, BaseException]
+    guilds: tuple[GuildRefresh, ...]
 
 
 class SyncRefusedError(Exception):

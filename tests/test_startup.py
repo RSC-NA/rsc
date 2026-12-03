@@ -9,6 +9,7 @@ import discord
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
+from rsc.bot import GuildRefresh
 from rsc.admin.views import ActivityCheckDMButton, IntentDMButton, PermFAPollButton
 from rsc.combines.guide import ReplayLocationButton
 from rsc.combines.runner import CombinesLeague
@@ -70,7 +71,7 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            prepare_season_cache=AsyncMock(),
+            load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -106,7 +107,7 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            prepare_season_cache=AsyncMock(),
+            load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -136,7 +137,7 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            prepare_season_cache=AsyncMock(),
+            load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -160,7 +161,7 @@ class TestSetupGuild:
             tiers=AsyncMock(),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            prepare_season_cache=AsyncMock(),
+            load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
@@ -171,7 +172,7 @@ class TestSetupGuild:
         cog.tiers.assert_awaited_once_with(mock_guild)
         cog.franchises.assert_awaited_once_with(mock_guild)
         cog.teams.assert_awaited_once_with(mock_guild)
-        cog.prepare_season_cache.assert_awaited_once_with(mock_guild)
+        cog.load_season_cache.assert_awaited_once_with(mock_guild)
         cog.setup_persistent_activity_check.assert_awaited_once_with(mock_guild)
         cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
 
@@ -190,13 +191,58 @@ class TestSetupGuild:
             tiers=AsyncMock(side_effect=exc),
             franchises=AsyncMock(),
             teams=AsyncMock(),
-            prepare_season_cache=AsyncMock(),
+            load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
             prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
         await cog._setup_guild(mock_guild)
+
+    async def test_it_reports_how_much_each_league_cache_loaded(self, mock_guild):
+        cog = _create_cog(
+            bot=api_bot(mock_guild.id, league=1),
+            tiers=AsyncMock(return_value=["Premier", "Elite"]),
+            franchises=AsyncMock(return_value=["The Ocean"]),
+            teams=AsyncMock(return_value=["Sharks", "Whales", "Eels"]),
+            load_season_cache=AsyncMock(return_value={24: 11}),
+            setup_permfa_poll_timers=AsyncMock(return_value=None),
+            prepare_ballchasing=AsyncMock(return_value=None),
+            setup_persistent_activity_check=AsyncMock(return_value=None),
+        )
+
+        result = await cog._setup_guild(mock_guild)
+
+        assert result == GuildRefresh(mock_guild.name, {"tiers": 2, "franchises": 1, "teams": 3, "seasons": 1}, {})
+
+    async def test_a_read_that_fails_is_reported_and_the_caches_beside_it_still_load(self, mock_guild):
+        down = RuntimeError("the teams read failed")
+        cog = _create_cog(
+            bot=api_bot(mock_guild.id, league=1),
+            tiers=AsyncMock(return_value=["Premier"]),
+            franchises=AsyncMock(return_value=["The Ocean"]),
+            teams=AsyncMock(side_effect=down),
+            load_season_cache=AsyncMock(return_value={24: 11}),
+            setup_permfa_poll_timers=AsyncMock(return_value=None),
+            prepare_ballchasing=AsyncMock(return_value=None),
+            setup_persistent_activity_check=AsyncMock(return_value=None),
+        )
+
+        result = await cog._setup_guild(mock_guild)
+
+        assert result == GuildRefresh(mock_guild.name, {"tiers": 1, "franchises": 1, "seasons": 1}, {"teams": down})
+
+    @pytest.mark.parametrize(("league", "url", "unset"), [(None, "https://api.example.test", "a league"), (1, None, "an API url and key")])
+    async def test_a_guild_that_is_not_configured_reports_what_it_has_not_set(self, mock_guild, league, url, unset):
+        cog = _create_cog(
+            bot=api_bot(mock_guild.id, league=league, url=url),
+            setup_permfa_poll_timers=AsyncMock(return_value=None),
+            prepare_ballchasing=AsyncMock(return_value=None),
+        )
+
+        result = await cog._setup_guild(mock_guild)
+
+        assert result == GuildRefresh(mock_guild.name, {}, {}, unset)
 
 
 class TestSetupIsolation:

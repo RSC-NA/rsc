@@ -92,13 +92,14 @@ cog_load()             subscribe the ballchasing rebuild to settings changes
 on_ready() ───┴─► setup()   (serialised by _setup_lock; runs on load AND every on_ready/reconnect)
                     ├─ start_webapp()               bind WEB_HOST:WEB_PORT once
                     ├─ add_dynamic_items(...)       persistent buttons
-                    ├─ prepare_application_emojis() upload the "live" emoji if missing
-                    ├─ load_rulebooks()             parse rule Markdown for the LLM
-                    └─ for every guild, concurrently: _setup_guild()
-                         ├─ bot.api.has_api()      without a url and key, skip every API cache
-                         ├─ bot.api.has_league()   without a league, skip the league caches
-                         └─ TaskGroup: FA cache, PermFA timers, ballchasing,
-                                       tiers, franchises, teams, seasons, activity check
+                    └─ _prepare_caches()            fill every cache, and return what loaded and what failed
+                         ├─ prepare_application_emojis() upload the "live" emoji if missing
+                         ├─ load_rulebooks()             parse rule Markdown for the LLM
+                         └─ for every guild, concurrently: _setup_guild()
+                              ├─ bot.api.has_api()      without a url and key, skip every API cache
+                              ├─ bot.api.has_league()   without a league, skip the league caches
+                              └─ all at once: PermFA timers, ballchasing, tiers,
+                                              franchises, teams, seasons, activity check
 cog_unload()           cancel loops and timers, remove dynamic items, drop DM queue,
                        close ballchasing sessions, stop the web server
 RSCBot.close()         unload the extensions (which runs cog_unload), close the
@@ -109,6 +110,7 @@ Things worth knowing:
 
 - `setup()` is **idempotent** and runs more than once: on cog load, and again on every `on_ready`, which fires after gateway reconnects. Everything it does must tolerate a second run. `start_webapp()` returns early if the server is already up. `setup()` never touches the API clients, so a reconnect cannot close one under a request that is still in flight.
 - Guilds are prepared concurrently with `asyncio.gather(..., return_exceptions=True)`, so one broken guild (bad key, API down) doesn't leave the others without caches. Failures are logged with the guild name.
+- Inside a guild every step runs to its end, so one read that fails doesn't stop the caches beside it from loading. A cache whose read failed keeps what it held. `_setup_guild()` returns a `GuildRefresh` ([rsc/bot.py](../rsc/bot.py)) with a count for each league cache that loaded and the error for each step that failed.
 - A guild with no API URL/key skips every API-backed cache. A guild with an API but no league skips the league caches and logs a warning.
 - `cog_unload()` **must** cancel every `tasks.loop`. `tasks.Loop` gives each cog instance its own copy, so a cog loaded a second time would otherwise start a second poller. If you add a loop, add its `.cancel()` there.
 - The DM queue is discarded on unload, not drained, so shutdown never blocks behind a large batch of DMs.
@@ -145,7 +147,7 @@ To keep autocomplete and common lookups fast, the bot caches league data in memo
 | tiers | `tiers()` | Tier autocomplete and colours |
 | franchises (`_franchise_cache`) | `franchises()` | Franchise autocomplete |
 | teams (`_team_cache`) | `teams()` | Team autocomplete |
-| seasons | `prepare_season_cache()` | Season number ↔ ID mapping |
+| seasons | `load_season_cache()` | Season number ↔ ID mapping |
 | elevated roles (`_elevated_role_cache`) | on demand, with expiry | `elevated_role_required` checks |
 
 The tier, franchise and team name caches are also updated as a side effect of any call that lists those objects: names are merged in (`merge_name_cache()`), and an unfiltered list replaces the cache outright. A restart rebuilds everything.
