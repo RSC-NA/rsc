@@ -19,7 +19,7 @@ Two Red-DiscordBot instances share the host. Nothing on this page touches them. 
 
 ## Install from nothing
 
-You need Docker with the compose plugin, `git`, and a user that is in the `docker` group. The bot account needs the Presence, Server Members and Message Content intents turned on in the Discord developer portal.
+You need Docker with the compose plugin (on Debian, from [Docker's own package source](https://docs.docker.com/engine/install/debian/#install-using-the-repository), because Debian 12 does not package the plugin), `git`, and a user that is in the `docker` group. The bot account needs the Presence, Server Members and Message Content intents turned on in the Discord developer portal.
 
 1. Install uv, clone the repo and build the environment. uv downloads Python 3.11.15, which [.python-version](../.python-version) pins, if the host does not have it.
 

@@ -22,12 +22,13 @@ Run for real, off the production host:
 Run on the production host during the cutover that began on 2026-12-03:
 
 - Pre-flight steps 1 to 5. Every command printed what its step says. Red's unit was active and enabled. It was started with the one owner and no co-owner flag, so `OWNER_IDS` needs no edit. Its drop-in sets a Sentry DSN. The data path was the default one with JSON storage. The checkout and the cog were both at `fa87610`, the cog was pinned, and `git status` was clean. `RSCBot` and `RSC6Mans` were active, and neither had loaded a file from `~/repos/rsc`.
+- Pre-flight step 6. The host had no Docker, which this page had assumed. Step 6 now holds the install. `git` 2.39.5 was in `/usr/bin` and `uv` 0.13.7 in `~/.local/bin`, both on the unit's `PATH`. `uv` knew `UV_NO_DEV`. systemd was 252, one of the versions the unit was verified under.
 
 Not run by anyone yet. The cutover is the first time for each:
 
 - A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
 - The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
-- Pre-flight steps 6 to 12, and the stop and start of Red's unit.
+- Pre-flight steps 7 to 12, and the stop and start of Red's unit.
 - [Roll back to Red](#roll-back-to-red) and [After the rollback window](#after-the-rollback-window).
 
 Each of these comes before the downtime starts or has a check right after it, and Red's files are never changed, so the way back stays open until [After the rollback window](#after-the-rollback-window).
@@ -158,7 +159,47 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    systemctl --version | head -1
    ```
 
-   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. Each path that `command -v` prints must be in `~/.local/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The `grep` prints `1`. The unit keeps the dev packages out of the environment with `UV_NO_DEV=1`, and a uv too old to know that variable would install them at the first `/dev update`. If it prints `0`, run `uv self update` first. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
+   `docker ps` works without `sudo`. If it is refused, add the user to the `docker` group and log in again. If `docker` is not found, install it as the block below this step says, then run this step again. Each path that `command -v` prints must be in `~/.local/bin`, `/usr/local/bin`, `/usr/bin` or `/bin`. The unit gives the bot only those folders, and `/dev update` needs `git` and `uv`. The `grep` prints `1`. The unit keeps the dev packages out of the environment with `UV_NO_DEV=1`, and a uv too old to know that variable would install them at the first `/dev update`. If it prints `0`, run `uv self update` first. The unit was checked with `systemd-analyze verify` under systemd 249, 252 and 255.
+
+   Docker was not installed on the production host on 2026-12-03. These are the commands of [Docker's guide for Debian](https://docs.docker.com/engine/install/debian/#install-using-the-repository), which supports Debian 12 and 13. The Debian package `docker.io` will not do, because Debian 12 has no package for the `docker compose` plugin that this page and `scripts/db_backup.sh` use. Installing Docker stops and restarts nothing else on the host.
+
+   First check that no older Docker package is in the way. This prints nothing on a host that never had Docker. If it lists a package, remove it with `sudo apt remove <package>` first.
+
+   ```sh
+   dpkg --get-selections docker.io docker-compose docker-doc docker-buildx podman-docker containerd runc 2>/dev/null
+   ```
+
+   Add Docker's package source and install.
+
+   ```sh
+   sudo apt update
+   sudo apt install ca-certificates curl
+   sudo install -m 0755 -d /etc/apt/keyrings
+   sudo curl -fsSL https://download.docker.com/linux/debian/gpg -o /etc/apt/keyrings/docker.asc
+   sudo chmod a+r /etc/apt/keyrings/docker.asc
+   sudo tee /etc/apt/sources.list.d/docker.sources <<EOF
+   Types: deb
+   URIs: https://download.docker.com/linux/debian
+   Suites: $(. /etc/os-release && echo "$VERSION_CODENAME")
+   Components: stable
+   Architectures: $(dpkg --print-architecture)
+   Signed-By: /etc/apt/keyrings/docker.asc
+   EOF
+   sudo apt update
+   sudo apt install docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+   ```
+
+   Check that Docker runs and starts at boot, and let your user run it.
+
+   ```sh
+   systemctl is-active docker.service
+   systemctl is-enabled docker.service containerd.service
+   sudo usermod -aG docker "$USER"
+   ```
+
+   The first prints `active` and the second prints `enabled` twice. Then log out and open a new SSH session, because a session keeps the groups it started with. In the new session, `id -nG` lists `docker`, and `docker ps` prints an empty table without `sudo`.
+
+   Two things to know. A member of the `docker` group can become root on the host, so add only the bot's user. Docker adds its own firewall rules, and a port that a container publishes is reachable past `ufw` and `firewalld`. `compose.yaml` publishes the database on `127.0.0.1` only, so nothing new is reachable from outside.
 
 7. Check the ports.
 
