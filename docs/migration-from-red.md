@@ -29,10 +29,11 @@ Run on the production host during the cutover that began on 2026-12-03:
 - Pre-flight step 9. The home folder and `/var/lib/docker` are on one disk, with 29 GB free.
 - [Back up everything](#back-up-everything), all five steps. The Red backup exited 0 and is 1.3 GB. Its copy holds the three files the check counts, and its upload to the bucket under its own name worked, which proved write access. The unit copy holds `red2@.service` and the drop-in. The crontab names no file under `~/repos/rsc`. Only the `~/bin/bot_backup.sh` link and Red's drop-in do.
 - Pre-flight step 12. Red's `!slash list` had 62 commands switched on. They are the new bot's 62 with `intenttoplay` in place of `dev`. The six that Red had switched off are the six the new bot does not publish. The output is kept in [production-slash-list-2026-12-03.txt](plans/red-migration/production-slash-list-2026-12-03.txt).
+- [The cutover](#the-cutover) steps 1 to 14, on 2026-12-03 from 14:05 to about 14:25 local time. Every step printed what it says, apart from the `Removed: none.` above. The dry run and the import matched the export of 2026-12-01: 567 keys, 505 rows, one open lobby. The first start by hand answered `/roster` and `/healthz`. Under systemd, `/healthz` went from no listener to a `503` that named `gateway` to `200` within about 20 seconds.
 
 Not run by anyone yet. The cutover is the first time for each:
 
-- A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
+- A `/dev update` restarted by `rsc-bot.service`. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
 - The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
 - Pre-flight step 11, and the stop and start of Red's unit.
 - The move of Red's checkout to `~/repos/rsc-red` and back. The operator asked on 2026-12-03 for the new bot to live in `~/repos/rsc` and for a full backup before anything is stopped, so the order of this page changed that day. Its commands are the ones that were run. Their order was not rehearsed.
@@ -481,7 +482,7 @@ Never start the new bot while Red runs. Both use one token, and two processes on
     Within about 20 seconds the console shows these lines, among others.
 
     - `Syncing the commands with Discord in the background.`
-    - `Synced 62 commands with Discord. Added: dev. Removed: intenttoplay.`
+    - `Synced 62 commands with Discord. Added: dev. Removed: intenttoplay.` On production it was `Removed: none.`, because `!slash list` showed `intenttoplay` under `(unknown)`, and Red's sync leaves out a command that no loaded cog provides. Either is right.
     - `Finished preparing caches.`
 
     If the `Synced` line names other added or removed commands, Discord's list was not what step 6 compared. Note the names. A removed command that members use is a reason to add it to `SYNCED_COMMANDS` on `master` and run `/dev update` and `/dev sync` today. A warning that Discord has not answered the sync after 10 seconds is not an error. The bot is running, and the sync finishes when Discord takes it.
