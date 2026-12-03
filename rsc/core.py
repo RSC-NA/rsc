@@ -220,6 +220,33 @@ class RSC(
             await self._prepare_caches()
             log.info("Finished preparing caches.")
 
+    async def refresh_caches(self) -> CacheRefresh:
+        """Read every cache again while the bot runs. `/dev refreshcache` reaches this through `RSCBot.refresh_caches()`.
+
+        A setup that is running finishes first, and a ready that arrives meanwhile
+        waits, so two fills never run at once.
+        """
+        async with self._setup_lock:
+            failures: dict[str, BaseException] = {}
+            try:
+                # The store's own sweep would see a change within seconds. Reading now lets the fill below use it.
+                await self.store.settings.refresh()
+            except Exception as exc:
+                log.error(f"Could not read the settings again: {exc!r}", exc_info=exc)
+                failures["settings"] = exc
+            filled = await self._prepare_caches()
+            for server in filled.guilds:
+                if not server.failures:
+                    self._forget_lazy_caches(server.guild)
+            return CacheRefresh({**failures, **filled.failures}, filled.guilds)
+
+    def _forget_lazy_caches(self, guild: discord.Guild) -> None:
+        """Empty the caches that fill on first use, so the next use reads its source again."""
+        self.invalidate_elevated_role_cache(guild)
+        self._reportmatch_mentions.pop(guild.id, None)
+        self._bc_group_cache.pop(guild.id, None)
+        self._llm_tool_cache.forget(guild.id)
+
     async def _prepare_caches(self) -> CacheRefresh:
         """Fill every cache from its source, and say what loaded and what failed.
 
@@ -230,11 +257,12 @@ class RSC(
         failures: dict[str, BaseException] = {}
         await self.prepare_application_emojis()
 
-        # Parse the rulebooks once, off the event loop, so the first rules
-        # question does not wait on it. Failure is not fatal: the agent
-        # rebuilds lazily, it just pays the cost on that first question.
+        # Parsed off the event loop, and before the first rules question so it does
+        # not wait on it. Every run parses the files again, which is how a refresh
+        # picks up an edited rule. It takes about 20 ms. Failure is not fatal: the
+        # agent keeps the index it has, or builds one on the first question.
         try:
-            await load_rulebooks()
+            await load_rulebooks(force=True)
         except OSError as exc:
             log.error(f"Could not load rulebooks: {exc}", exc_info=exc)
             failures["rulebooks"] = exc
@@ -255,7 +283,7 @@ class RSC(
                     exc_info=result,
                     guild=guild,
                 )
-                result = GuildRefresh(guild.name, {}, {"setup": result})
+                result = GuildRefresh(guild, {}, {"setup": result})
             prepared.append(result)
         return CacheRefresh(failures, tuple(prepared))
 
@@ -331,7 +359,7 @@ class RSC(
             elif result is not None:
                 counts[step] = len(result)
         unset = None if has_league else "a league" if has_api else "an API url and key"
-        return GuildRefresh(guild.name, counts, failures, unset)
+        return GuildRefresh(guild, counts, failures, unset)
 
     # Listeners
 

@@ -14,7 +14,7 @@ No settings. It uses the guild's league ID (see [../configuration.md](../configu
 
 ## Background work
 
-- **Season ID cache.** At startup, for each guild with a league configured, `rsc/core.py` calls `load_season_cache()`, which builds a `season number -> season ID` map for the guild's league. If that read fails, startup logs a `Setup Error` and the map stays as it was. A lookup that misses refetches once through `prepare_season_cache()`, which covers a season created while the bot is running. If that refetch fails it logs a warning and the next lookup tries again.
+- **Season ID cache.** At startup, for each guild with a league configured, `rsc/core.py` calls `load_season_cache()`, which builds a `season number -> season ID` map for the guild's league. If that read fails, startup logs a `Setup Error` and the map stays as it was. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) reads the map again on a running bot. A lookup that misses refetches once through `prepare_season_cache()`, which covers a season created while the bot is running. If that refetch fails it logs a warning and the next lookup tries again.
 
 ## How it works
 

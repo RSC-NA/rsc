@@ -85,6 +85,8 @@ class Wire:
     sent: list[Sent] = field(default_factory=list)
     # The commands Discord lists for the bot. A sync replaces them, and a fetch reads them.
     commands: list[Any] = field(default_factory=list)
+    # The application emojis Discord holds for the bot. An upload adds one, and a fetch reads them.
+    emojis: list[Any] = field(default_factory=list)
 
     _arrived: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -126,6 +128,11 @@ def connect_wire(bot: RSCBot, monkeypatch: pytest.MonkeyPatch) -> Wire:
                 wire.commands = [_listed(n, command) for n, command in enumerate(body or [], 1)]
             # Discord answers a bulk command update with the commands it now holds, as it answers a fetch.
             return wire.commands
+        if route.url.endswith("/emojis"):
+            if route.method == "POST":
+                wire.emojis.append({"id": str(900 + len(wire.emojis)), "name": kwargs["json"]["name"], "animated": True})
+                return wire.emojis[-1]
+            return {"items": wire.emojis}
         return MESSAGE
 
     async def interaction_request(self: AsyncWebhookAdapter, route: Any, **kwargs: Any) -> Any:

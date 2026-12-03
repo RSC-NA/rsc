@@ -213,7 +213,7 @@ class TestSetupGuild:
 
         result = await cog._setup_guild(mock_guild)
 
-        assert result == GuildRefresh(mock_guild.name, {"tiers": 2, "franchises": 1, "teams": 3, "seasons": 1}, {})
+        assert result == GuildRefresh(mock_guild, {"tiers": 2, "franchises": 1, "teams": 3, "seasons": 1}, {})
 
     async def test_a_read_that_fails_is_reported_and_the_caches_beside_it_still_load(self, mock_guild):
         down = RuntimeError("the teams read failed")
@@ -230,7 +230,7 @@ class TestSetupGuild:
 
         result = await cog._setup_guild(mock_guild)
 
-        assert result == GuildRefresh(mock_guild.name, {"tiers": 1, "franchises": 1, "seasons": 1}, {"teams": down})
+        assert result == GuildRefresh(mock_guild, {"tiers": 1, "franchises": 1, "seasons": 1}, {"teams": down})
 
     @pytest.mark.parametrize(("league", "url", "unset"), [(None, "https://api.example.test", "a league"), (1, None, "an API url and key")])
     async def test_a_guild_that_is_not_configured_reports_what_it_has_not_set(self, mock_guild, league, url, unset):
@@ -242,7 +242,7 @@ class TestSetupGuild:
 
         result = await cog._setup_guild(mock_guild)
 
-        assert result == GuildRefresh(mock_guild.name, {}, {}, unset)
+        assert result == GuildRefresh(mock_guild, {}, {}, unset)
 
 
 class TestSetupIsolation:

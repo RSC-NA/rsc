@@ -28,7 +28,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, TypeVar
 
-from pydantic import ValidationError
+from pydantic import SecretStr, ValidationError
 from sqlalchemy import select, update as sa_update
 from sqlalchemy.dialects.postgresql import JSONB, insert as pg_insert
 
@@ -83,6 +83,11 @@ class SettingsStore:
         if default is None:
             default = self._defaults[kind.kind] = kind()
         return _narrow(kind, default)
+
+    def secrets(self) -> frozenset[str]:
+        """Every secret value in the cached documents, for taking them out of text that is about to be shown."""
+        values = (value for entry in self._cache.values() for value in dict(entry.value).values())
+        return frozenset(value.get_secret_value() for value in values if isinstance(value, SecretStr))
 
     async def update(self, kind: type[S], guild_id: int, change: Callable[[S], S]) -> S:
         """Apply a pure function to the document under a row lock and commit it.

@@ -45,7 +45,7 @@ To capture the payloads on the production host:
 | Is the cog loaded? | Run `/whatami`. If the cog failed to load, the log has `The RSC cog failed to load` and only `/dev` answers |
 | Is a guild configured? | `/rsc settings` in that guild: API key, URL, league, ModMail bot, time zone |
 | Did startup finish? | Log line `Finished preparing caches.` after each load or reconnect |
-| Did a guild fail setup? | Log lines `Setup Error`, `Unhandled error preparing guild`, or `has no league configured`, prefixed with the guild name |
+| Did a guild fail setup? | Log lines `Setup Error`, `Unhandled error preparing guild`, or `has no league configured`, prefixed with the guild name. `/dev refreshcache` runs the same setup again and shows the result for each server |
 | Did a role sync run, and what did it do? | Log line `Sync summary.` from `rsc.transactions.writer`, one for each nightly run and each `/admin sync` member command. The [admin](modules/admin.md) page explains its fields |
 | Is the bot connected, and can it reach its database? | `curl -s -w ' %{http_code}\n' localhost:8008/healthz` on the host prints `{"status": "ok", "failed": []} 200`. A `503` names the failed check, `gateway` or `database`. Use `WEB_HOST` and `WEB_PORT` if they are set |
 | Is the webhook server up? | An answer of any kind from `/healthz` means the listener is up. No answer means the port could not be bound or the cog did not load |
@@ -75,7 +75,7 @@ A member who runs a command Discord still lists but the bot no longer has is tol
 
 ### Every command in one server says the API isn't configured
 
-That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately; the league caches fill on the next restart or reconnect.
+That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately. Then run `/dev refreshcache` to fill the league caches. A restart or a reconnect fills them too.
 
 ### Startup logs `401` / `403` from the RSC API
 
@@ -83,7 +83,7 @@ The guild's API key is wrong, expired or lacks permission for that league. Get a
 
 ### Startup logs `502` / `504` / timeouts
 
-The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, restart the bot to rebuild them. API calls themselves retry server errors a few times before failing.
+The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, run `/dev refreshcache` to rebuild them. See [Refreshing the caches](#refreshing-the-caches-with-dev-refreshcache). API calls themselves retry server errors a few times before failing.
 
 ### A transaction says "Missing Roles"
 
@@ -112,6 +112,56 @@ Persistent buttons (Intent to Play, activity check, PermFA poll, player card) ke
 ### A restart lost a DM batch
 
 Expected. Shutdown discards the queue rather than draining it, so stopping the bot doesn't stall for minutes. Avoid restarting during a large DM batch, or re-run the command that sent it.
+
+## Refreshing the caches with `/dev refreshcache`
+
+`/dev refreshcache` reads again what the bot keeps in memory, for every server, while the bot keeps running. Only a bot owner can run it. It takes no options. It does what a restart did for the caches and leaves everything else as it is.
+
+### When to use it
+
+- A server's API URL, key or league was just set, and its commands offer no tiers, franchises or teams.
+- The RSC API was down or slow while the bot started, so a server's caches are empty.
+- Autocomplete still offers a tier, franchise or team that was renamed or removed on the website.
+- A staff position was changed on the website, and a permission check still gives the old answer.
+- A Ballchasing group was deleted on ballchasing.com, and match reports still go to it.
+- The `/match` card shows `/reportmatch` as plain text after a `/dev sync` added the command.
+- A rule file was edited on the host by hand.
+
+### What it reads again
+
+| What | What a refresh does |
+|---|---|
+| Settings | Reads every server's settings from PostgreSQL at once. The bot notices a change on its own within 5 seconds, so this only saves the wait |
+| Tier, franchise and team names, which autocomplete offers | Reads each list from the RSC API for every server that has a league. A list is replaced whole, once its read has succeeded |
+| Season numbers and their IDs | Reads them from the RSC API |
+| Rulebooks | Parses the files in `rsc/resources/rules/` again |
+| Ballchasing client | Opens one for a server that has a token and no client, as when Ballchasing was down at startup. A client whose token has not changed is kept |
+| Activity check buttons and PermFA poll timers | Attaches the buttons to the stored message again, and arms a timer for a poll that has none. A timer that is running is left alone |
+| LIVE emoji | Looks it up only when startup could not find it |
+| Staff positions for permission checks, LLM tool answers, Ballchasing group IDs, and the `/reportmatch` link on the `/match` card | Empties them for each server that refreshed. The next use reads them again |
+
+### What it leaves alone
+
+- **Live state.** The DM queue, open and queued lobbies, a role sync that is running, the events feed's position, LLM cooldowns, the record of replays already uploaded and the errors `/logs traceback` shows. None of these is a copy of something else, so a refresh never touches them.
+- **RSC API clients.** They read the URL and key from the settings on every call. Building them again would cut off requests in flight.
+- **Persistent buttons.** They are part of the code and change only with an update.
+- **Playoff graphics.** Each is kept with a digest of the standings it was drawn from, so it is drawn again when the standings change.
+- **Discord's own data.** Servers, members and roles arrive over the gateway and stay current without help.
+- **The command list on Discord.** Use `/dev sync`.
+- **The code.** Use `/dev update`.
+
+### Reading the reply
+
+The reply is one card, visible to the channel. It has a block for each server with what was loaded, such as `6 tiers · 28 franchises · 112 teams · 14 seasons`. A server with no API URL and key, or no league, says so and loads nothing.
+
+- **Green, "Caches refreshed".** Every read succeeded.
+- **Red, "Cache refresh failed".** At least one read failed. The servers that failed come first. Each names what was not refreshed and gives the error, with API keys, tokens and the database password removed. Whatever was not refreshed keeps the value it had, and the other caches of that server still load. A server that failed also keeps its staff positions, LLM tool answers, Ballchasing group IDs and `/reportmatch` link. Fix the cause and run the command again.
+- **Red, "Already refreshing".** A refresh is running. Only you see this card. Wait for the first one's card.
+- **Red, "Nothing to refresh".** The RSC cog is not loaded, so the bot holds no caches. Fix the cog and restart the bot.
+
+Commands keep answering during a refresh. Each one sees the old names until the new list is in, and never a list that is part filled. A reconnect that arrives during a refresh waits for it to end.
+
+The log has two lines for each refresh, from `rsc.dev`. `Cache refresh started by user <id>.` marks the start. `Cache refresh for user <id> finished.` or `finished with failures.` marks the end and names what each server loaded or which reads failed. The error itself is in a `Setup Error` line above it, with the server's name.
 
 ## Updating with `/dev update`
 
@@ -200,6 +250,7 @@ Do one kind of update by hand. `/dev update` refuses commits that change `.pytho
 | Task | How |
 |---|---|
 | Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). The steps for an update by hand are in [Deployment](deployment.md#update) |
+| Read the caches again without a restart | Run `/dev refreshcache`. See [Refreshing the caches](#refreshing-the-caches-with-dev-refreshcache) |
 | Start, stop or restart the bot | `sudo systemctl start rsc-bot.service`, and the same with `stop` or `restart`. See [Deployment](deployment.md#start-stop-and-read-the-logs) |
 | Back up and restore | [scripts/db_backup.sh](../scripts/db_backup.sh) runs from cron. See [Deployment](deployment.md#back-up-and-restore) |
 | Check before a match night | The table in [Deployment](deployment.md#check-before-a-match-night) |

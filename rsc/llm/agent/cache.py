@@ -59,6 +59,11 @@ class ToolCache:
             self._locks.pop(key, None)
         return value
 
+    def forget(self, guild_id: int) -> None:
+        """Drop every result cached for one guild. `cache_key` puts the guild first."""
+        for key in [key for key in self._entries if key[0] == guild_id]:
+            del self._entries[key]
+
     def clear(self) -> None:
         self._entries.clear()
         self._locks.clear()

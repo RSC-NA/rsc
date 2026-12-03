@@ -99,7 +99,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 ## Background work
 
 - **`on_message` listener** (`llm_reply_to_mention`): answers mentions of the bot when the AI is enabled. It skips bots, `@everyone` messages, announcement channels, replies, and blacklisted channels.
-- **Rulebook load at startup**: `setup()` in [core.py](../../rsc/core.py) calls `load_rulebooks()` once, in a worker thread. If that fails, the first question builds the index instead.
+- **Rulebook load at startup**: `setup()` in [core.py](../../rsc/core.py) parses the rule files with `load_rulebooks(force=True)`, in a worker thread, on load and on every ready. If that fails, the index stays as it was, and with no index the first question builds one. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) parses them again on a running bot.
 - There are no task loops, persistent views or DMs.
 
 ## How it works
@@ -140,7 +140,7 @@ The OpenAI client is the `openai` Python SDK with its default endpoint. The code
 
 ### Tools
 
-Nineteen tools, registered with `@tool(name, description, properties, required, cacheable=...)`. Tools marked "cached" are served from a per-cog `ToolCache` (5 minutes, keyed by guild, tool and arguments, single-flight so two people asking at once do not both fetch).
+Nineteen tools, registered with `@tool(name, description, properties, required, cacheable=...)`. Tools marked "cached" are served from a per-cog `ToolCache` (5 minutes, keyed by guild, tool and arguments, single-flight so two people asking at once do not both fetch). [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) drops a server's cached answers.
 
 | File | Tools | Backing calls |
 |---|---|---|
@@ -196,7 +196,7 @@ Rule files live in [rsc/resources/rules/](../../rsc/resources/rules/). Three are
 2. Review the Markdown in `./converted/`, then replace the matching file in `rsc/resources/rules/`, keeping the existing filename. Check OCR mistakes, leftover table-of-contents debris, and the numbered headings.
 3. Keep section rules as Markdown headings with the number in the heading text (`## 1.1 ...`, `### 2.3.1 ...`) so they show up in the table of contents. Keep the `General Glossary` heading and the `"Term" - definition` entry format, or the glossary will come out empty.
 4. Run `uv run pytest tests/test_llm_rulebook.py`. It checks that all three books parse, that some known rules exist (for example `5.7.1` to `5.7.3`, the substitution rules under `5.6.3`, and `3.1` existing in more than one book), and that the Elevated table of contents lists `3.1 Active Committees`.
-5. Restart the bot. The index is built once and kept in memory, and no command rebuilds it.
+5. Run [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache), or restart the bot. Each parses the rule files again. The index is otherwise kept in memory as it was built.
 
 ### Safety
 

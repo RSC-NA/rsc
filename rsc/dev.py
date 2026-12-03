@@ -2,19 +2,28 @@
 
 import asyncio
 import logging
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 
 import discord
 from discord import app_commands
 from discord.ext import commands
 
-from rsc.bot import RSCBot, SyncRefusedError, SyncResult
-from rsc.update import Change, Outcome, Report, Restarting, Status, describe, report_pending_update, status_of
+from rsc.bot import CacheRefresh, GuildRefresh, RSCBot, SyncRefusedError, SyncResult
+from rsc.update import Change, Outcome, Report, Restarting, Status, describe, report_pending_update, scrub, secrets_of, status_of
 
 log = logging.getLogger("rsc.dev")
 
 # How long `/dev sync` waits for Discord before it says it is waiting.
 SLOW_SYNC_SECONDS = 3
+# The most text a refresh card gives to its blocks. Discord takes 4000 characters in one message.
+REFRESH_BLOCKS_LIMIT = 3000
+# The most of one error a refresh card shows. The log has the rest.
+REASON_LIMIT = 200
+REFRESHED_FOOTNOTE = (
+    "-# Also read again: settings and rulebooks. Dropped until next use: permission checks, LLM tool answers, "
+    "Ballchasing groups, the `/reportmatch` link."
+)
 
 
 class _OwnerCheck:
@@ -74,6 +83,79 @@ def _update_card(text: str, status: Status) -> discord.ui.LayoutView:
     return _card("Bot update", text, colour=STRIPES[status])
 
 
+def _count(number: int, plural: str) -> str:
+    return f"{number} {plural if number != 1 else plural.removesuffix('s')}"
+
+
+def _reason(error: BaseException, secrets: Sequence[str]) -> str:
+    """Why a step failed, fit to show. Secrets go first, so cutting the text cannot leave half of one behind."""
+    text = scrub(f"{type(error).__name__}: {error}".removesuffix(": "), secrets)
+    return discord.utils.escape_markdown(" ".join(text.split())[:REASON_LIMIT])
+
+
+def _refresh_block(
+    name: str, counts: Mapping[str, int], failures: Mapping[str, BaseException], unset: str | None, secrets: Sequence[str]
+) -> str:
+    """One block of a refresh card, for a server or for what every server shares: what loaded, and what could not be read."""
+    lines = [f"**{name}** failed" if failures else f"**{name}**"]
+    if counts:
+        lines.append(" · ".join(_count(number, cache) for cache, number in counts.items()))
+    elif unset:
+        lines.append(f"Nothing to load. This server has not set {unset}.")
+    # One API outage fails every read of a server the same way, so steps that share a reason share a line.
+    steps_by_reason: dict[str, list[str]] = {}
+    for step, error in failures.items():
+        steps_by_reason.setdefault(_reason(error, secrets), []).append(step)
+    lines += [f"Not refreshed: {', '.join(steps)}\n> {reason}" for reason, steps in steps_by_reason.items()]
+    return "\n".join(lines)
+
+
+def _refresh_card(result: CacheRefresh, secrets: Sequence[str]) -> discord.ui.LayoutView:
+    """The reply to a refresh. Red when anything could not be read, with the failures first."""
+    blocks = [_refresh_block("Shared by every server", {}, result.failures, None, secrets)] if result.failures else []
+    # False sorts first, so a card that has to leave servers out never leaves out one that failed.
+    for server in sorted(result.guilds, key=lambda server: not server.failures):
+        name = discord.utils.escape_markdown(server.guild.name)
+        blocks.append(_refresh_block(name, server.counts, server.failures, server.unset, secrets))
+    shown: list[str] = []
+    for block in blocks:
+        if sum(map(len, shown)) + len(block) > REFRESH_BLOCKS_LIMIT:
+            break
+        shown.append(block)
+    if len(shown) < len(blocks):
+        shown.append(f"-# And {len(blocks) - len(shown)} more. The log names every server.")
+    listing = "\n\n".join(shown) or "The bot is in no servers."
+    if not _refreshed(result):
+        return _card(
+            "Cache refresh failed",
+            "Not everything could be read again. Whatever was not refreshed keeps the value it had.",
+            discord.ui.Separator(),
+            listing,
+            "-# The log has each error in full.",
+            colour=discord.Colour.red(),
+        )
+    return _card(
+        "Caches refreshed",
+        f"The bot read its caches again for **{_count(len(result.guilds), 'servers')}**.",
+        discord.ui.Separator(),
+        listing,
+        REFRESHED_FOOTNOTE,
+        colour=discord.Colour.green(),
+    )
+
+
+def _refreshed(result: CacheRefresh) -> bool:
+    return not result.failures and not any(server.failures for server in result.guilds)
+
+
+def _refresh_log(server: GuildRefresh) -> str:
+    """One server's result for the log. Step names only, because the cog has already logged each error."""
+    if server.failures:
+        return f"{server.guild.name} failed ({', '.join(server.failures)})"
+    loaded = ", ".join(_count(number, cache) for cache, number in server.counts.items())
+    return f"{server.guild.name} loaded {loaded or 'nothing'}"
+
+
 class Dev(commands.Cog):
     # Default permissions only hide the group from non-admins. The owner check on each command is the gate.
     dev = app_commands.Group(
@@ -87,6 +169,7 @@ class Dev(commands.Cog):
         self.bot = bot
         self._syncing = asyncio.Lock()
         self._updating = asyncio.Lock()
+        self._refreshing = asyncio.Lock()
         self._reported = False
 
     @dev.command(name="sync", description="Register the bot's slash commands with Discord")
@@ -151,6 +234,36 @@ class Dev(commands.Cog):
                 log.info(f"Update to {plan.new} applied by user {interaction.user.id}. Closing the bot, {after}.")
                 # The process then exits with code 0. What starts it again is the service manager, not the bot.
                 await self.bot.close()
+
+    # No parameters, on purpose. A refresh is cheap enough to run for every server, and one server's failure leaves the rest alone.
+    @dev.command(name="refreshcache", description="Read every cache again without restarting the bot")
+    @app_commands.check(_is_owner)
+    async def refreshcache(self, interaction: discord.Interaction) -> None:
+        if self._refreshing.locked():
+            busy = _card("Already refreshing", "A cache refresh is running. Its own message shows the result.", colour=discord.Colour.red())
+            await interaction.response.send_message(view=busy, ephemeral=True)
+            return
+        async with self._refreshing:
+            await interaction.response.defer()
+            log.info(f"Cache refresh started by user {interaction.user.id}.")
+            result = await self.bot.refresh_caches()
+            if result is None:
+                log.info(f"Cache refresh for user {interaction.user.id} did nothing. The RSC cog is not loaded.")
+                card = _card(
+                    "Nothing to refresh",
+                    "The RSC cog is not loaded, so the bot holds no caches. Only the `/dev` commands are running.",
+                    "Fix the cog and restart the bot. The log from the last start says why it did not load.",
+                    colour=discord.Colour.red(),
+                )
+            else:
+                shared = f" Not read for any server: {', '.join(result.failures)}." if result.failures else ""
+                servers = "; ".join(map(_refresh_log, result.guilds)) or "no servers"
+                verdict = "finished" if _refreshed(result) else "finished with failures"
+                log.info(f"Cache refresh for user {interaction.user.id} {verdict}.{shared} Servers: {servers}.")
+                secrets = {*secrets_of(self.bot.settings), *self.bot.store.settings.secrets()} - {""}
+                card = _refresh_card(result, sorted(secrets, key=len, reverse=True))
+            # An error from the API or a server's name could hold a mention.
+            await interaction.followup.send(view=card, allowed_mentions=discord.AllowedMentions.none())
 
     async def _say(self, interaction: discord.Interaction, channel_id: int, outcome: Outcome) -> None:
         """Send a step's result. An update can outlast the 15 minutes an interaction stays valid, so fall back to the channel."""
