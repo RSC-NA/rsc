@@ -75,3 +75,5 @@ Members and staff must see what production shows today. The full lists are in ma
 - A banned member is refused by `/signup`, `/permfa` and `/intent declare` with the date or "permanently", and never sees the staff note. The check lets the member through when the API fails.
 - Private league events are always read. `/rsc events private` only decides whether they are posted.
 - `/numbers` replies "You do not have permission to run this command." to a member outside the committee.
+
+One departure, by the operator's ruling on 2026-12-03: a dry run no longer posts the paged list "What a live run would change" under its card. Each change is a DEBUG log line instead.

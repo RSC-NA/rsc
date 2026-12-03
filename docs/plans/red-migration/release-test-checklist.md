@@ -269,7 +269,7 @@ Role sync as a job:
 - [ ] `rsc.log` has one line `Sync summary. kind=players` for that run, from the logger `rsc.transactions.writer`, not `red.rsc.transactions.writer`.
 - [ ] Run `/admin sync players` twice in a row. The second run's line has `changed=0` and `requests={}`.
 - [ ] Start a second `/admin sync` command while one runs. It is refused with a reply that names who started the first one and when.
-- [ ] `/admin sync players dryrun:True` changes no member. Its card has a blue stripe, and a paged list of the members it would change follows it.
+- [ ] `/admin sync players dryrun:True` changes no member. Its card has a blue stripe and a "Would change" count, and no second message follows it. With the bot at DEBUG, `rsc.log` has one `Dry run. Member <id>.` line for each member it would change. Production on Red posts a paged list instead, which the operator dropped on 2026-12-03.
 - [ ] Restart the bot while a sync runs. After the restart a new sync starts at once and is not refused, and it finishes what the first left.
 
 The nightly sync:

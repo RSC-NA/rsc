@@ -69,6 +69,10 @@ More operator rulings, 2026-12-01:
 - The handoff goes in this page, not in a separate file: "There is an existing document we have already, use that please". A `.handoff/migrate-off-red.md` file was written first and deleted.
 - "We are about to run out of session limit, document everything please" (the reason this section was rewritten mid-step).
 
+Operator ruling during the live test, 2026-12-03:
+
+- A dry run posts no list of changes. "I don't think I need the second card \"What a live run would change\" that should just happen in the debug logs on the terminal/shell/file log if debug is enabled." The card keeps its "Would change" count, and each change is one DEBUG line from `rsc.admin.sync_job`. This is the one place where the new bot shows staff less than production on Red, by the operator's choice.
+
 Operator rulings at the second pickup, late on 2026-12-01:
 
 - The production backup for step 8: "I'll take one now". The operator copied it to `/mnt/d/rsc/bot_backups` the same evening, and step 8 ran on it.

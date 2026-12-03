@@ -307,7 +307,9 @@ class AdminSyncMixIn(AdminMixIn):
 
         # The last use of the interaction. Its token expires after 15 minutes and a run can take longer.
         if job.dry_run:
-            started = BlueEmbed(title="Dry Run Started", description="What a live run would change is posted in this channel.")
+            started = BlueEmbed(
+                title="Dry Run Started", description="Nobody is changed. Progress and the summary card are posted in this channel."
+            )
         else:
             started = BlueEmbed(
                 title=f"{TITLES[job.kind]} Started", description="Progress and the summary card are posted in this channel."

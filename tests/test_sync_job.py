@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import logging
 import discord
 import pytest
 
@@ -168,30 +169,32 @@ class TestDryRun:
         assert role_names(member) == {const.DRAFT_ELIGIBLE, *planned.added} - set(planned.removed)
         assert member.display_name == planned.nick
 
-    async def test_posts_the_card_then_the_changes_a_page_at_a_time(self):
+    async def test_posts_only_the_card_and_logs_each_change_at_debug(self, caplog):
         guild, targets = free_agents(12)
         clock = Clock()
         progress, channel = await posted_progress(guild, len(targets), clock, dry_run=True)
 
-        report = await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=True, clock=clock), progress)
-        await progress.finish(report)
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            report = await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=True, clock=clock), progress)
+            await progress.finish(report)
 
-        card, changes = channel.posted
+        (card,) = channel.posted
         assert "Nothing was changed. Checked 12 of 12 members." in view_text(card.views[-1])
         assert "**Would change** 12" in view_text(card.views[-1])
-        first_page = view_text(changes.views[-1])
-        assert f"<@{MEMBER_ID}>\nAdds " in first_page
-        assert "Removes Draft Eligible\nNickname DE \\| player0 → FA \\| player0" in first_page
-        assert f"<@{MEMBER_ID + 10}>" not in first_page
-        assert "Page 1 of 2" in first_page
-
-        pages = changes.views[-1]
-        press = staff_press()
-        await pages.turn(press, 1)
-        second_page = view_text(press.response.edit_message.await_args.kwargs["view"])
-        assert f"<@{MEMBER_ID + 10}>" in second_page
-        assert "Page 2 of 2" in second_page
+        logged = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG and "Dry run." in record.getMessage()]
+        assert len(logged) == 12
+        assert f"Dry run. Member {MEMBER_ID}. Adds " in logged[0]
+        assert logged[0].endswith("Removes Draft Eligible. Nickname 'DE | player0' to 'FA | player0'.")
+        assert f"Member {MEMBER_ID + 11}." in logged[-1]
         assert sum(discord_requests(m) for m, _ in targets) == 0
+
+    async def test_a_live_run_logs_no_dry_run_line(self, caplog):
+        guild, targets = free_agents(2)
+
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent))
+
+        assert [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()] == []
 
 
 class TestCancel:

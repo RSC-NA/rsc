@@ -1,4 +1,5 @@
 import ast
+import logging
 import re
 from datetime import UTC, datetime
 from typing import ClassVar
@@ -319,18 +320,19 @@ class TestNonPlayingCandidates:
         assert "...and 5 more" in field.value
         assert len(field.value) <= 1024
 
-    async def test_a_dry_run_lists_a_member_with_league_roles_and_no_api_record(self, guild):
+    async def test_a_dry_run_counts_and_logs_a_member_with_league_roles_and_no_api_record(self, guild, caplog):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | someone")
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
 
         assert discord_requests(member) == 0
         confirm.assert_not_called()
         assert _preview(interaction, confirm).footer.text == "Dry run. Nothing was changed."
-        card, changes = interaction.channel.posted
+        (card,) = interaction.channel.posted
         assert "**Would change** 1" in view_text(card.views[-1])
-        listed = f"{member.mention}\nAdds {const.FORMER_PLAYER_ROLE}\nRemoves {const.LEAGUE_ROLE}, {DESERT_ROLE}"
-        assert listed in view_text(changes.views[-1])
+        (logged,) = [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()]
+        assert f"Member {member.id}. Adds {const.FORMER_PLAYER_ROLE}. Removes {const.LEAGUE_ROLE}, {DESERT_ROLE}." in logged
 
     async def test_declining_changes_nobody(self, guild):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE], nick="OCE | someone")
