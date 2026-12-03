@@ -7,7 +7,7 @@ from tests.utils import api_exception
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.franchise_list import FranchiseList
-from rscapi.models.rebrand_a_franchise import RebrandAFranchise
+from rscapi.models.franchise_rebrand import FranchiseRebrand
 
 from rsc.const import API_TIMEOUT
 from rsc.db import GuildSettings
@@ -517,7 +517,7 @@ class TestDeleteFranchiseApi:
 class TestRebrandFranchiseApi:
     async def test_rebrands_franchise(self, mock_guild):
         f = MagicMock(spec=Franchise)
-        rebrand = RebrandAFranchise(name="New Name", prefix="NN", teams=[])
+        rebrand = FranchiseRebrand(name="New Name", prefix="NN", teams=[])
         mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
         with patch("rsc.api.ApiClient") as mock_client:
@@ -532,7 +532,7 @@ class TestRebrandFranchiseApi:
         mock_api.franchises_rebrand_update.assert_awaited_once_with(1, rebrand)
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        rebrand = RebrandAFranchise(name="New Name", prefix="NN", teams=[])
+        rebrand = FranchiseRebrand(name="New Name", prefix="NN", teams=[])
         mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
         with patch("rsc.api.ApiClient") as mock_client:

@@ -5,11 +5,10 @@ from zoneinfo import ZoneInfo
 
 import discord
 import pytest
-from rscapi.models.player import Player
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.player_transaction_updates import PlayerTransactionUpdates
 from rscapi.models.transaction_response import TransactionResponse
-from rscapi.models.franchise_identifier import FranchiseIdentifier
+from rscapi.models.transaction_franchise import TransactionFranchise
 from rscapi.models.franchise_futures_validation import FranchiseFuturesValidation
 from rscapi.models.franchise_futures_validation_response import FranchiseFuturesValidationResponse
 from rscapi.models.trade_franchise import TradeFranchise
@@ -17,6 +16,7 @@ from rscapi.models.trade_item import TradeItem
 from rscapi.models.trade_object import TradeObject
 from rscapi.models.trade_player import TradePlayer
 from rscapi.models.league_player import LeaguePlayer
+from rscapi.models.league_player_member import LeaguePlayerMember
 
 from rsc.db import TransactionSettings
 from rsc.enums import Status, TransactionType
@@ -73,7 +73,7 @@ def _roles(*names):
 
 
 def _make_player(discord_id, name="TestPlayer"):
-    p = MagicMock(spec=Player)
+    p = MagicMock(spec=LeaguePlayerMember)
     p.discord_id = discord_id
     p.name = name
     return p
@@ -115,7 +115,7 @@ def _make_transaction_response(
 
 
 def _make_franchise_identifier(name="TestFranchise", gm_discord_id=999, fid=1):
-    f = MagicMock(spec=FranchiseIdentifier)
+    f = MagicMock(spec=TransactionFranchise)
     f.id = fid
     f.name = name
     f.gm = MagicMock()
