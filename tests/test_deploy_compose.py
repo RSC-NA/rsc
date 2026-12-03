@@ -70,6 +70,9 @@ class TestServices:
 
         assert published == {"db": [("127.0.0.1", "15432", 5432)], "bot": [("127.0.0.1", "18008", 8008)]}
 
+    def test_a_stop_gives_postgresql_a_minute_to_finish_its_shutdown_checkpoint(self, tmp_path):
+        assert _config(tmp_path)["services"]["db"]["stop_grace_period"] == "1m0s"
+
     def test_the_project_name_is_fixed_in_the_file_so_the_volume_does_not_follow_the_folder_name(self):
         # Compose takes the name from the folder unless the file gives one. `config` cannot show
         # that here, because every run above names its project.
