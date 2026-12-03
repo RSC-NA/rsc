@@ -44,7 +44,7 @@ This module stores no settings.
 
 ## Background work
 
-None of its own. On startup `_setup_guild` in [core.py](../../rsc/core.py) calls `teams(guild)` for each guild with an API and league configured, which fills the team-name autocomplete cache.
+None of its own. On startup `_setup_guild` in [core.py](../../rsc/core.py) calls `teams(guild)` for each guild with an API and league configured, which fills the team-name autocomplete cache. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) runs the same fill again on a running bot.
 
 ## How it works
 

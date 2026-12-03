@@ -24,7 +24,7 @@ This module stores no settings. The league it reads tiers for is the guild's con
 
 ## Background work
 
-None of its own. When the bot starts, `_setup_guild` in [core.py](../../rsc/core.py) calls `tiers(guild)` once for each guild that has an API and league configured, which fills the autocomplete cache.
+None of its own. When the bot starts, `_setup_guild` in [core.py](../../rsc/core.py) calls `tiers(guild)` once for each guild that has an API and league configured, which fills the autocomplete cache. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) runs the same fill again on a running bot.
 
 ## How it works
 
@@ -56,5 +56,5 @@ RSC API calls (`TiersApi`):
 
 - A tier with no matching Discord role shows its name in bold instead of a mention.
 - The footer's start time is today's date in the server timezone combined with the API's `match_start_time`, so it follows daylight saving.
-- If the API was unreachable when the bot started, the tier cache is empty. Tier autocomplete then offers nothing, and `/freeagents` rejects every tier as invalid until something calls `tiers()` again.
+- If the API was unreachable when the bot started, the tier cache is empty. Tier autocomplete then offers nothing, and `/freeagents` rejects every tier as invalid until something calls `tiers()` again. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) does that for every server.
 - Some commands that take a tier run `str.capitalize()` on it first (`/freeagents`, `/freeagent availability`, `/captains tier`). That lowercases everything after the first letter, so it only works for tier names with a single leading capital.

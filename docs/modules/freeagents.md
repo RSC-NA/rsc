@@ -63,5 +63,5 @@ This module sends no DMs.
 
 - A check-in is not cleared at the end of the match day. It is cleared at the next 17:00 UTC loop run on a later date, so a player who checks in in the evening stays listed until the following day's run.
 - `/freeagent checkin` fails with an exception if the current season has no match nights configured (`is_match_day` raises `AttributeError`).
-- The tier argument goes through `str.capitalize()`, and `/freeagents` checks it against the tier autocomplete cache. If that cache is empty (API down at startup), every tier is rejected as invalid.
+- The tier argument goes through `str.capitalize()`, and `/freeagents` checks it against the tier autocomplete cache. If that cache is empty (API down at startup), every tier is rejected as invalid. Run [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) once the API is back.
 - The "already checked in" check runs before the confirmation prompt, not right before the save. Two prompts confirmed in parallel both show the success message, but the table's primary key stores one check-in (AUDIT H-17).

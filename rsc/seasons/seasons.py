@@ -31,14 +31,19 @@ class SeasonsMixIn(RSCMixIn):
     # year, so the map is built once at startup and refetched once on a miss, which
     # covers a season created while the bot is running.
 
+    async def load_season_cache(self, guild: discord.Guild) -> dict[int, int]:
+        """Build the guild's season number -> ID map from the API. A read that fails raises, and the old map stays."""
+        seasons = await self.seasons(guild)
+        cache = {s.number: s.id for s in seasons if s.number is not None and s.id is not None}
+        self._season_cache[guild.id] = cache
+        return cache
+
     async def prepare_season_cache(self, guild: discord.Guild) -> None:
-        """Build the guild's season number -> ID map. Never raises: a stale map only costs a refetch."""
+        """Build the map again after a lookup missed. Never raises: a stale map only costs a refetch."""
         try:
-            seasons = await self.seasons(guild)
+            await self.load_season_cache(guild)
         except RscException as exc:
             log.warning(f"[{guild.name}] Unable to cache seasons: {exc.message or exc}")
-            return
-        self._season_cache[guild.id] = {s.number: s.id for s in seasons if s.number is not None and s.id is not None}
 
     async def season_id_for_number(self, guild: discord.Guild, number: int) -> int | None:
         """The ID of season `number` in the guild's league, or None if it doesn't exist."""

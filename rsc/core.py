@@ -2,6 +2,7 @@ import asyncio
 import itertools
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 import aiofiles
@@ -9,13 +10,11 @@ from aiohttp import web
 import discord
 import pytz
 import validators
-from pydantic import ValidationError
 from discord import app_commands
 from discord.ext import commands
-from rsc.bot import RSCBot
+from rsc.bot import CacheRefresh, GuildRefresh, RSCBot
 
 from rsc.abc import CompositeMetaClass
-from rsc.exceptions import ApiError
 from rsc.admin.agm import AdminAGMMixIn
 from rsc.admin.audit import AdminAuditMixIn
 from rsc.admin.franchise import AdminFranchiseMixIn
@@ -68,6 +67,9 @@ from rsc.utils.dm import DMHelper
 from rsc.utils.trophy import TrophyMixIn
 from rsc.views import LeagueSelectView, RSCSetupModal
 from rsc.welcome import WelcomeMixIn
+
+if TYPE_CHECKING:
+    from collections.abc import Awaitable, Sized
 
 logger = logging.getLogger("rsc.core")
 log = GuildLogAdapter(logger)
@@ -200,7 +202,7 @@ class RSC(
             self._web_site = None
 
     async def setup(self):
-        """Prepare the bot API and caches. Requires API configuration"""
+        """Start the web listener, register the persistent buttons and fill the caches. Requires API configuration"""
         async with self._setup_lock:
             log.info("Preparing API connector and local caches")
 
@@ -215,36 +217,75 @@ class RSC(
             # regex, so buttons keep dispatching after a restart instead of dying.
             self.bot.add_dynamic_items(*DYNAMIC_ITEMS)
 
-            await self.prepare_application_emojis()
-
-            # Per guild setup.
-            #
-            # Guilds share no state, so prepare them concurrently instead of
-            # paying the sum of their round trips. return_exceptions keeps one
-            # guild's failure from aborting the others -- previously an error
-            # type outside the except* handlers below unwound the whole loop and
-            # every remaining guild was silently left with empty caches.
-            # Parse the rulebooks once, off the event loop, so the first rules
-            # question does not wait on it. Failure is not fatal: the agent
-            # rebuilds lazily, it just pays the cost on that first question.
-            try:
-                await load_rulebooks()
-            except OSError as exc:
-                log.error(f"Could not load rulebooks: {exc}", exc_info=exc)
-
-            guilds = list(self.bot.guilds)
-            results = await asyncio.gather(
-                *(self._setup_guild(guild) for guild in guilds),
-                return_exceptions=True,
-            )
-            for guild, result in zip(guilds, results, strict=True):
-                if isinstance(result, BaseException):
-                    log.error(
-                        f"Unhandled error preparing guild: {result!r}",
-                        exc_info=result,
-                        guild=guild,
-                    )
+            await self._prepare_caches()
             log.info("Finished preparing caches.")
+
+    async def refresh_caches(self) -> CacheRefresh:
+        """Read every cache again while the bot runs. `/dev refreshcache` reaches this through `RSCBot.refresh_caches()`.
+
+        A setup that is running finishes first, and a ready that arrives meanwhile
+        waits, so two fills never run at once.
+        """
+        async with self._setup_lock:
+            failures: dict[str, BaseException] = {}
+            try:
+                # The store's own sweep would see a change within seconds. Reading now lets the fill below use it.
+                await self.store.settings.refresh()
+            except Exception as exc:
+                log.error(f"Could not read the settings again: {exc!r}", exc_info=exc)
+                failures["settings"] = exc
+            filled = await self._prepare_caches()
+            for server in filled.guilds:
+                if not server.failures:
+                    self._forget_lazy_caches(server.guild)
+            return CacheRefresh({**failures, **filled.failures}, filled.guilds)
+
+    def _forget_lazy_caches(self, guild: discord.Guild) -> None:
+        """Empty the caches that fill on first use, so the next use reads its source again."""
+        self.invalidate_elevated_role_cache(guild)
+        self._reportmatch_mentions.pop(guild.id, None)
+        self._bc_group_cache.pop(guild.id, None)
+        self._llm_tool_cache.forget(guild.id)
+
+    async def _prepare_caches(self) -> CacheRefresh:
+        """Fill every cache from its source, and say what loaded and what failed.
+
+        It runs on load and again on every ready, so each step must be safe on a bot
+        that is answering commands: it builds the new value and then replaces the old
+        one, and a step that fails leaves the old value where it was.
+        """
+        failures: dict[str, BaseException] = {}
+        await self.prepare_application_emojis()
+
+        # Parsed off the event loop, and before the first rules question so it does
+        # not wait on it. Every run parses the files again, which is how a refresh
+        # picks up an edited rule. It takes about 20 ms. Failure is not fatal: the
+        # agent keeps the index it has, or builds one on the first question.
+        try:
+            await load_rulebooks(force=True)
+        except OSError as exc:
+            log.error(f"Could not load rulebooks: {exc}", exc_info=exc)
+            failures["rulebooks"] = exc
+
+        # Guilds share no state, so prepare them concurrently instead of
+        # paying the sum of their round trips. return_exceptions keeps one
+        # guild's failure from aborting the others.
+        guilds = list(self.bot.guilds)
+        results = await asyncio.gather(
+            *(self._setup_guild(guild) for guild in guilds),
+            return_exceptions=True,
+        )
+        prepared: list[GuildRefresh] = []
+        for guild, result in zip(guilds, results, strict=True):
+            if isinstance(result, BaseException):
+                log.error(
+                    f"Unhandled error preparing guild: {result!r}",
+                    exc_info=result,
+                    guild=guild,
+                )
+                result = GuildRefresh(guild, {}, {"setup": result})
+            prepared.append(result)
+        return CacheRefresh(failures, tuple(prepared))
 
     async def prepare_application_emojis(self):
         """Resolve the bot's application emojis, uploading the LIVE dot if it's missing.
@@ -277,7 +318,7 @@ class RSC(
         """The animated LIVE dot as message markup, or "" when it isn't available."""
         return str(self._live_emoji) if self._live_emoji else ""
 
-    async def _setup_guild(self, guild: discord.Guild):
+    async def _setup_guild(self, guild: discord.Guild) -> GuildRefresh:
         """Prepare the API configuration and caches for a single guild."""
         log.debug("Preparing RSC API configuration", guild=guild)
         has_api = self.bot.api.has_api(guild.id)
@@ -293,28 +334,32 @@ class RSC(
             log.warning("Guild has no league configured. Skipping league caches.", guild=guild)
 
         log.debug("Preparing caches", guild=guild)
-        try:
-            async with asyncio.TaskGroup() as tg:
-                # Reads the store only, so it runs for every guild regardless of
-                # API configuration. Closes polls that expired while we were down.
-                tg.create_task(self.setup_permfa_poll_timers(guild))
-                if has_api:
-                    tg.create_task(self.prepare_ballchasing(guild))
-                if has_league:
-                    tg.create_task(self.tiers(guild))
-                    tg.create_task(self.franchises(guild))
-                    tg.create_task(self.teams(guild))
-                    tg.create_task(self.prepare_season_cache(guild))
-                    tg.create_task(self.setup_persistent_activity_check(guild))
-        except* ApiError as eg:
-            for err in eg.exceptions:
-                log.exception(f"Setup Error: {err}", exc_info=err, guild=guild)
-        except* ValidationError as eg:
-            for verr in eg.exceptions:
-                log.exception(f"*ValidationError: {verr!r}", exc_info=verr, guild=guild)
-        except* Exception as eg:
-            for exc in eg.exceptions:
-                log.exception(f"Setup Error: {exc!r}", exc_info=exc, guild=guild)
+        # Reads the store only, so it runs for every guild regardless of
+        # API configuration. Closes polls that expired while we were down.
+        steps: dict[str, Awaitable[Sized | None]] = {"PermFA poll timers": self.setup_permfa_poll_timers(guild)}
+        if has_api:
+            steps["Ballchasing client"] = self.prepare_ballchasing(guild)
+        if has_league:
+            steps |= {
+                "tiers": self.tiers(guild),
+                "franchises": self.franchises(guild),
+                "teams": self.teams(guild),
+                "seasons": self.load_season_cache(guild),
+                "activity check": self.setup_persistent_activity_check(guild),
+            }
+        # Every step runs to its end, so one read that fails does not stop the caches beside it from loading.
+        results = await asyncio.gather(*steps.values(), return_exceptions=True)
+
+        counts: dict[str, int] = {}
+        failures: dict[str, BaseException] = {}
+        for step, result in zip(steps, results, strict=True):
+            if isinstance(result, BaseException):
+                log.error(f"Setup Error: {step}: {result!r}", exc_info=result, guild=guild)
+                failures[step] = result
+            elif result is not None:
+                counts[step] = len(result)
+        unset = None if has_league else "a league" if has_api else "an API url and key"
+        return GuildRefresh(guild, counts, failures, unset)
 
     # Listeners
 

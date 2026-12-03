@@ -65,7 +65,7 @@ This module stores no settings. It needs the guild's API settings and league ID 
 
 - **`on_member_join` listener.** When someone joins a guild with API settings configured, the bot looks them up in the RSC API by Discord ID. If no member exists, it creates one. If one exists, it sets their server nickname to their RSC name. Failures are logged and ignored. This runs alongside the [welcome](./welcome.md) module's own join listener.
 - **Dynamic buttons on the `/playerinfo` card.** `PlayerInfoButton` (Team and Franchise) and `PlayerTrackersButton` (Trackers) are `DynamicItem`s registered once in `rsc/core.py` with `bot.add_dynamic_items()`. The team name, franchise name or Discord ID is stored in the button's `custom_id`, so the buttons keep working after a restart. A click that arrives before the cog has finished setup gets "The bot is still starting up".
-- **Elevated role cache.** Staff positions looked up from the API are cached per guild and member for 300 seconds. Granting or deleting a role through this module clears that member's entry.
+- **Elevated role cache.** Staff positions looked up from the API are cached per guild and member for 300 seconds. Granting or deleting a role through this module clears that member's entry. [`/dev refreshcache`](../operations.md#refreshing-the-caches-with-dev-refreshcache) clears every entry of each server it refreshes, which is the way to apply a position changed on the website at once.
 
 The module sends no DMs.
 
