@@ -118,6 +118,8 @@ The unit does not pass `-O` to Python, which the Red unit did. The flag only rem
 | Read the log files | `less /var/log/rsc-bot/rsc.log`, as the bot's user |
 | Start or stop PostgreSQL | `docker compose up -d db` and `docker compose stop db`, from the checkout |
 
+The [Makefile](../Makefile) has a target for each row, such as `make start`, `make logs` and `make db-down`. [Commands with `make`](operations.md#commands-with-make) lists them.
+
 A stop sends SIGTERM. The bot closes its task loops, the web listener and the database pool, and exits with code 0.
 
 With PostgreSQL stopped, the bot keeps running and settings still read from memory. Lobbies, polls and check-ins fail until the database is back. The bot reconnects by itself.
@@ -137,6 +139,8 @@ uv sync --locked --no-dev
 env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
 sudo systemctl start rsc-bot.service
 ```
+
+`make update-by-hand` runs these lines with the refusals of `/dev update`. Run it again to finish after a step fails. See [`make update` and `make update-by-hand`](operations.md#make-update-and-make-update-by-hand).
 
 If you skip the `alembic` line and the new code has a migration, the bot refuses to start. It prints one line that says to run `alembic upgrade head` and exits with code 2, so the unit stays stopped until you run it.
 

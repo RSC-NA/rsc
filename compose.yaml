@@ -18,6 +18,9 @@ services:
   db:
     image: postgres:17
     restart: unless-stopped
+    # PostgreSQL writes a checkpoint as it shuts down, which took 20 s on a dev box. Compose kills
+    # the container after 10 s unless told otherwise.
+    stop_grace_period: 60s
     environment:
       POSTGRES_USER: rsc
       POSTGRES_DB: rsc
