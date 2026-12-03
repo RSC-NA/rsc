@@ -2,7 +2,7 @@
 
 ## Handoff state
 
-Updated 2026-12-03 by the orchestrator, after the branch was pushed and pull request #66 opened. Branch `migrate-off-red` is at the commit that last changed this page, and `origin/migrate-off-red` matches it. `git log --oneline -1` names it. The working tree is clean.
+Updated 2026-12-03 by the orchestrator, after the checklist run and with two background agents still working. Branch `migrate-off-red` is at the commit that last changed this page, and `origin/migrate-off-red` matches it. `git log --oneline -1` names it. The working tree is clean.
 
 This section is the short state, written by `/handoff`. Everything below it is the long cold-start note, which the catch-up agent brought up to date in `9bac657`. Where the two disagree about the review or step 7, this section is newer. Steps 7 and 8 in [The catch-up with master](#the-catch-up-with-master-2026-12-01) below are done.
 
@@ -33,17 +33,27 @@ The port's 30 mutations are the merge agent's evidence. The orchestrator did not
 
 **Pushed, 2026-12-03.** The operator said "Push and open the PR" after the live test. The branch is on GitHub and the pull request is https://github.com/RSC-NA/rsc/pull/66, against `master`. Before the push a fresh clone at `9c70379` passed every gate (4027 tests, nine hooks, preflight, red gate) and `e2e_dev_update.py`, and the branch's diff against `master` was scanned for tokens and IDs: none but the two IDs `master` already holds. CI's first run passed `image`, `runtime` and `typing` and failed two jobs for reasons the dev box hides. `lint`: `scripts/red_remaining.py` had a shebang and was not executable, and ruff does not check that under WSL. `test`: two tests in `tests/test_bot.py` assumed one listener socket, and `localhost` is also `::1` on the CI runner, so there were two. Both are fixed in `d648222`, and the rerun on that commit passed all five jobs (`image`, `lint`, `runtime`, `test`, `typing`).
 
+**After the push, 2026-12-03.** `/rsc loglevel` now logs every change with the old level, the new level and the user's ID, and `httpcore` is held at INFO under a DEBUG root, because it logged every response header of each OpenAI request (`9d97c4d`). The release checklist was rewritten so each of its 199 items has what is checked, `Do`, `Expect` and, where needed, `Needs` (`f0b2735`). The operator has no second Discord account, so no item needs one. Issue https://github.com/RSC-NA/rsc/issues/67 records that the PermFA poll gives no clear sign that an answer was recorded. It is the same on `master` and is not fixed here.
+
+**The operator's checklist copy.** The operator ticks `/home/xentrick/dev/rsc-live-test/docs/plans/red-migration/release-test-checklist.md`, which is uncommitted and holds their ticks, their notes in parentheses, replies to those notes and lines that start "Run by Claude". Never overwrite it. Carry a change of the branch checklist into it by matching items by position or by the start of their first line. The modified file and an untracked `.env.bak` in that clone block `git pull` and `/dev update` there, so set the checklist aside and put it back around an update. The branch checklist carries no ticks.
+
+**The orchestrator's checklist run, 2026-12-03, on `f0b2735`.** The operator had ticked 58 items and asked for whatever a shell could settle. 17 more were ticked and 5 annotated as partly run, each with a note of what was run. Passed: `e2e_dev_update.py` (26 checks), `systemd-analyze verify`, the image build with `check_image.sh`, CI's five jobs, `/healthz` and the loopback bind on the dev bot, the command reference, the lowered-limit refusal of `--check` (`/admin` is 7517 of 8000 characters), log rollover and the `httpcore` check in a scratch process, and the four import items of section 12 on a throwaway compose project with the 2026-12-01 export (567 keys, 505 rows, second apply refused, reset and apply again). On the same throwaway database `db_backup.sh` wrote its dump and stopped at the missing `gcloud`, the dump restored, and a stopped database left the old dump unchanged. The dev box runs systemd under WSL, which the checklist used to deny. Nobody has started the unit there.
+
 ### In progress
 
-Nothing. CI on pull request #66 is green at `d648222`. No agent and no background command is running. Background agent `a044eaae2c955496b` finished and left nothing uncommitted.
+Two background agents, each in its own clone under the session's scratch folder, which does not last. Neither has been reviewed or merged. Check `git log --oneline f0b2735..HEAD` in each clone before deciding whether to resume one.
 
-The scratch clones used for the proof run were under `/tmp` and do not last. Nothing in them is needed.
+- `/dev refreshcache`, a command that refreshes every cached object. Clone `scratchpad/refreshcache`, branch `dev-refreshcache`, based on `1af46c6`. Asked for by the operator on 2026-12-03.
+- `/admin sync transactionchannels`. Clone `scratchpad/txn-channels`, branch `txn-channel-sort`, based on `f0b2735`. The operator reported on 2026-12-03 that the command leaves the category unsorted, and asked that channels of franchises that no longer exist be kept, marked in their name and reported. The command never reordered the category. The brief's defaults, which the operator has not confirmed: the prefix `invalid-`, a marked channel is renamed back when its franchise returns, active channels sort first and marked ones after, and `delete_stale` stays an opt-in.
+
+For each agent: read the diff, rerun the gates on a fresh clone, bring the commits into the worktree, add checklist items to the branch checklist and to the operator's live copy, log the decisions, push. Both change the command list, so the dev bot needs `/dev sync` afterwards.
 
 ### Next steps
 
-1. Nothing waits on the orchestrator. After any new commit, push it and run `gh pr checks -R RSC-NA/rsc 66`. All five jobs must pass.
-2. Operator's steps: review pull request #66, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host. The guide pins Red's copy of the cog before the pull request is merged. Do not merge it ahead of the guide. Still untried on the dev bot: `/admin members bans` and `/numbers peaks` (checklist section 14).
-3. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
+1. Review and merge the two agents' work as above. After any new commit, push it and run `gh pr checks -R RSC-NA/rsc 66`. All five jobs must pass.
+2. Operator's steps: review pull request #66, finish `release-test-checklist.md`, follow `docs/migration-from-red.md` on the host. The guide pins Red's copy of the cog before the pull request is merged. Do not merge it ahead of the guide.
+3. Rerun `e2e_dev_update.py` and `mutate_deploy.py --image` on the final release commit. Both last passed on `f0b2735`.
+4. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
 ### Decisions
 
@@ -122,7 +132,7 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - The dev bot runs in a terminal or under the VS Code debugger, with no service manager. After `/dev update` closes the bot, the operator starts it again by hand, and the report arrives then. Since 2026-12-03 both cards say so there. The bot decides by systemd's `INVOCATION_ID` in its environment.
 - The update's commit count leaves out merge commits. `3f2fd81..f1b66e3` is 119 on the card and 154 with `git log --oneline | wc -l`.
 - The dev box's Docker is Docker Desktop. When it is not running, `docker` is not found inside WSL, and the test database on port 5433 is down. `docker compose -p rsc-migrate-off-red up -d db` from the live-test clone starts it.
-- Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `23e671a` after the live updates, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
+- Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `79eb211`, follows the local branch, holds the operator's uncommitted checklist) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
 
 ### Files
 

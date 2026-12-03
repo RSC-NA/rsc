@@ -542,7 +542,7 @@ The command and its replies:
 
 - [ ] `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <an empty folder outside the repo>` passes every check on the release commit.
   - Do: In `~/dev/rsc-migrate-off-red` with the release commit checked out, run `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work ~/rsc-e2e-work`. It copies the committed HEAD only, so commit first. It starts its own PostgreSQL on a Unix socket and its bot uses no port, so it is safe beside the running dev bot. Afterwards run `\rm -rf ~/rsc-e2e-work`.
-  - Expect: Every check line starts with `ok`, and the last line is `Every check passed.` A line that starts with `FAIL` stops the run.
+  - Expect: Every check line is indented and reads `ok` and then the check, and the last line is `Every check passed.` A line with `FAIL` stops the run.
   - Needs: PostgreSQL's `initdb` and `pg_ctl`, on `PATH` or under `/usr/lib/postgresql`.
 - [ ] An administrator who is not a bot owner is told "You are not permitted to use this command.", and the checkout is not fetched.
   - Do: 1. Push commit A. 2. Note `git -C ~/dev/rsc-live-test rev-parse --short origin/release-test`. 3. The second account runs `/dev update`. 4. Run the `rev-parse` command again.
@@ -644,7 +644,7 @@ Builds that do not start. The old build posts a red card that mentions the owner
 
 ## 11. Deployment files
 
-The automated tests cover the unit file as text, the compose file as Docker resolves it, the backup script with stand-ins for `docker` and `gcloud`, `/healthz` and the schema check. None of them starts a real systemd unit, uploads to the bucket or logs in to Discord. The checks below are the first that do. Run the unit checks on a machine with systemd where you have `sudo`. A staging host or a virtual machine is enough. The dev box has no systemd. [docs/deployment.md](../../deployment.md) has every command, and each item names the part of it that it exercises.
+The automated tests cover the unit file as text, the compose file as Docker resolves it, the backup script with stand-ins for `docker` and `gcloud`, `/healthz` and the schema check. None of them starts a real systemd unit, uploads to the bucket or logs in to Discord. The checks below are the first that do. Run the unit checks on a machine with systemd where you have `sudo`. A staging host or a virtual machine is enough. The dev box runs systemd under WSL (`ps -p 1 -o comm=` prints `systemd`), so it can run them too, with the dev bot stopped first. [docs/deployment.md](../../deployment.md) has every command, and each item names the part of it that it exercises.
 
 If the machine's bot uses the same token as the dev bot, stop the dev bot first, and keep it stopped while this section runs. Two bots on one token answer every command twice. For the items that need new commits, set up a scratch repository for the machine's checkout as section 10's Before you start does, with `~/repos/rsc` in place of `~/dev/rsc-live-test` and the branch the checkout follows in place of `migrate-off-red`. Push test commits there, never to GitHub.
 
@@ -827,7 +827,7 @@ The bot in a container. Run these on staging with the unit stopped, never beside
 
 ## 12. Cutover rehearsal
 
-Run [Move the production bot off Red-DiscordBot](../../migration-from-red.md) once from top to bottom, then its rollback, on a staging host. Never on the production host, because the rehearsal's database would make the real import refuse to write. The four import items can run on the dev box, because they start no bot. The rest need systemd and `sudo`, Docker, and a Red instance that runs `master` from before the merge under a unit of its own. The dev box has no systemd.
+Run [Move the production bot off Red-DiscordBot](../../migration-from-red.md) once from top to bottom, then its rollback, on a staging host. Never on the production host, because the rehearsal's database would make the real import refuse to write. The four import items can run on the dev box, because they start no bot. The rest need systemd and `sudo`, Docker, and a Red instance that runs `master` from before the merge under a unit of its own.
 
 Use the staging or dev token. Stop the dev bot whenever the rehearsal starts a bot on the same token, because two bots on one token answer every command twice. Replace `rscbot2`, its data path, its unit `red2@rscbot2.service` and the `!` prefix with the rehearsal instance's own. Below they are written `<instance>`, `<red unit>` and `<prefix>`. The dev instance is `rsc` and its prefix is `?`. The guide's commands write the production owner ID into `.env`. Put your own in its place. The guide clones `master`. Until the branch is merged, run `git switch migrate-off-red` in each new clone before `uv sync`. Each item names the part of the guide it rehearses.
 
@@ -842,7 +842,7 @@ The import, with production's data. The guild IDs in production's export are not
   - Expect: `ss` lists no listener. `rsc-rehearsal-db-1` is `Up` and, after about 10 seconds, `(healthy)`. `pg_isready` ends with `accepting connections`. `upgrade head` prints nothing, and `current` prints `0001 (head)`.
 - [ ] "The cutover" step 5. `--apply` prints `applied. rows changed:` with the sum of the rows to write. A second `--apply` is refused and names the tables.
   - Do: In the import checkout, run `env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-rehearsal/settings.json --apply`, then the same command again with `; echo "exit $?"` after it.
-  - Expect: The first prints the report, then `applied. rows changed: <n>`, where `<n>` is the sum of the rows under `rows to write`. The second ends `The database already holds rows in <tables>. Nothing was written.` and `exit 1`.
+  - Expect: The first prints the report, then `applied. rows changed: <n>`, where `<n>` is the sum of the rows under `rows to write`. The second prints `The database already holds rows in <tables>. Nothing was written.`, then one line about `--force`, then `exit 1`. With the output sent to a file, the `applied` line lands above the end of the report.
 - [ ] "The importer refuses to write". The `dropdb`, `createdb`, `alembic` and `--apply` lines leave a database that imports cleanly.
   - Do: Run the four lines of [The importer refuses to write](../../migration-from-red.md#the-importer-refuses-to-write) in the import checkout, with `-p rsc-rehearsal` after `docker compose` and `~/rsc-rehearsal/settings.json` as the file.
   - Expect: `dropdb` and `createdb` print nothing, `alembic` prints nothing, and `--apply` prints `applied. rows changed: <n>` with the same `<n>` as the item above.
