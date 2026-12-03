@@ -4,6 +4,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from types import TracebackType
 
 import discord
 from discord.ext import commands
@@ -92,6 +93,7 @@ class RSCBot(commands.AutoShardedBot):
         self._sync_on_start = sync_on_start
         # The sync a `--sync` start runs in the background. None on a normal start.
         self.startup_sync: asyncio.Task[None] | None = None
+        self._closing: asyncio.Task[None] | None = None
         self._last_sync: datetime | None = None
 
     async def setup_hook(self) -> None:
@@ -198,7 +200,26 @@ class RSCBot(commands.AutoShardedBot):
         would treat a mention followed by text as a command and log an error when none matched.
         """
 
+    async def __aexit__(
+        self, exc_type: type[BaseException] | None, exc_value: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        # discord.py waits here only for its own part of a close that someone else started, which ends
+        # before the API clients and the pool are closed. Wait for all of it.
+        await self.close()
+
     async def close(self) -> None:
+        """Close the bot once, however many callers ask, and return to each only when it is closed.
+
+        `/dev update` closes the bot from the command's task. The gateway connection ends part way
+        through that, and the entry point then leaves `async with bot`. It must wait there for the
+        whole close and not exit under it, or the command's task is cancelled while the pool is closing.
+        """
+        if self._closing is None:
+            self._closing = asyncio.create_task(self._close())
+        # Shielded, so a caller that is cancelled does not cancel the close for the others.
+        await asyncio.shield(self._closing)
+
+    async def _close(self) -> None:
         if self.startup_sync is not None:
             self.startup_sync.cancel()
             await asyncio.wait({self.startup_sync})

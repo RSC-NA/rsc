@@ -21,6 +21,7 @@ from rsc.config import BotSettings
 from rsc.const import RSC_COG_NAME
 from rsc.core import RSC
 from rsc.db import GuildSettings
+from rsc.launch import run_until_stopped
 from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, configure_logging
 from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
 from rsc.update import SyncRecord
@@ -613,6 +614,39 @@ class TestStartup:
         assert await _bot_connections(migrated_url) == 0
         with pytest.raises(OSError):
             await asyncio.open_connection(host, port)
+
+    async def test_the_bot_does_not_stop_until_a_close_that_a_command_started_has_finished(self, migrated_url, monkeypatch, caplog):
+        """`/dev update` closes the bot from the command's own task, and the gateway connection ends part way through that close."""
+        bot = RSCBot(_settings(_dsn(migrated_url)))
+        commands_running: list[asyncio.Task[None]] = []
+        discord_closed = asyncio.Event()
+        close_http = bot.http.close
+
+        async def recorded_close_http() -> None:
+            await close_http()
+            discord_closed.set()
+
+        # The last step of discord.py's own close. The API clients and the pool are still open then.
+        monkeypatch.setattr(bot.http, "close", recorded_close_http)
+
+        async def connect() -> None:
+            await bot.setup_hook()
+            assert await _bot_connections(migrated_url) > 0
+            commands_running.append(asyncio.create_task(bot.close()))
+            # Stands in for the gateway connection, which ends once discord.py has closed it.
+            await discord_closed.wait()
+
+        with caplog.at_level(logging.ERROR):
+            await asyncio.wait_for(run_until_stopped(bot, connect), timeout=20)
+            (command,) = commands_running
+            finished = command.done()
+            # What asyncio.run() does to a task that is still running when the entry point returns.
+            command.cancel()
+            await asyncio.wait({command})
+
+        assert finished
+        assert await _bot_connections(migrated_url) == 0
+        assert [record.getMessage() for record in caplog.records] == []
 
     async def test_the_api_service_reads_the_settings_the_bot_stores(self, started):
         bot = started

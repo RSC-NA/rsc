@@ -2,7 +2,7 @@
 
 ## Handoff state
 
-Updated 2026-12-01, late in the day, by the orchestrator after catch-up step 8. Branch `migrate-off-red` is at the commit that last changed this page, one after `9bac657`. `git log --oneline -1` names it. The working tree is clean.
+Updated 2026-12-03 by the orchestrator, during the operator's live test of `/dev update`. Branch `migrate-off-red` is at the commit that last changed this page, one after `9bac657`. `git log --oneline -1` names it. The working tree is clean.
 
 This section is the short state, written by `/handoff`. Everything below it is the long cold-start note, which the catch-up agent brought up to date in `9bac657`. Where the two disagree about the review or step 7, this section is newer. Steps 7 and 8 in [The catch-up with master](#the-catch-up-with-master-2026-12-01) below are done.
 
@@ -29,6 +29,8 @@ Fresh clone at `9bac657`, run by the orchestrator on 2026-12-01: ruff and format
 
 The port's 30 mutations are the merge agent's evidence. The orchestrator did not rerun them.
 
+**The live test of `/dev update`, 2026-12-03, by the operator on the dev bot.** The clone `/home/xentrick/dev/rsc-live-test` updated from `3f2fd81` to `f1b66e3` from Discord. The plan card listed 119 commits and said dependencies change. The second card said every step passed. After the operator started the bot again by hand, the report card arrived in the channel with the mention, "Dependencies changed and were installed. No migration ran." and "The command list differs from the last sync. Run `/dev sync`." `/dev sync` then answered "Commands synced" with 62 commands. The test found one defect: the bot logged `Exception closing connection` with a `CancelledError` as it stopped. discord.py's `async with bot` waits only for its own part of a close that someone else started, so the process ended while the command's task was still closing the pool. `RSCBot.close()` now runs once for every caller, and leaving `async with bot` waits for all of it. A test in `tests/test_bot.py` reproduced the traceback before the fix. The fix is in the commit that last changed this page. The operator has not yet rerun the update on the fixed build.
+
 ### In progress
 
 Nothing. No agent and no background command is running. Background agent `a044eaae2c955496b` finished and left nothing uncommitted.
@@ -37,7 +39,7 @@ The scratch clones used for the proof run were under `/tmp` and do not last. Not
 
 ### Next steps
 
-1. Wait for the operator's live test of `/dev update`, and fix what it shows. Do not push before it. `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
+1. The operator runs `/dev update` once more on the dev bot, to pick up the close fix, and confirms the bot stops with no `ERROR` line. Then steps 6 and 7 of the live test: a second `/dev update` says "Already up to date.", and a spot check of `/admin sync players dryrun:True`, `/admin members bans` and `/numbers peaks`. Do not push before the operator says the live test is done. `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
 2. Operator's steps, unchanged: push and open the PR, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host.
 3. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
@@ -106,7 +108,10 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - The dev box has 15 GB of memory. Run one `pytest -n 32` at a time.
 - No `redbot` or `python -m rsc` process was running on the dev box at the start of this session on 2026-12-01 (checked with `pgrep`). Check again before any live test.
 - `git stash list` in the repo shows one stash, "On master: superseded: concurrent lobby creation". It is not this work. Leave it.
-- Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `3f2fd81`, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
+- The dev bot runs in a terminal or under the VS Code debugger, with no service manager. After `/dev update` closes the bot, the operator starts it again by hand, and the report arrives then. The second card still says "Restarting", which is not true there (open question below).
+- The update's commit count leaves out merge commits. `3f2fd81..f1b66e3` is 119 on the card and 154 with `git log --oneline | wc -l`.
+- The dev box's Docker is Docker Desktop. When it is not running, `docker` is not found inside WSL, and the test database on port 5433 is down. `docker compose -p rsc-migrate-off-red up -d db` from the live-test clone starts it.
+- Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `f1b66e3` after the live update, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
 
 ### Files
 
@@ -135,7 +140,7 @@ Run from a fresh clone of the branch, after `unset VIRTUAL_ENV` and `uv sync --l
 |---|---|
 | `uv run ruff check . && uv run ruff format --check .` | Clean at `9bac657` (orchestrator, fresh clone, 2026-12-01) |
 | `uvx pre-commit run --all-files` | All nine hooks passed at `9bac657` with ty 1.0.0, `uv-lock` and `uv-audit` included (orchestrator, fresh clone) |
-| `uv run pytest -n 32 -q` | 4014 passed in 36 s at `9bac657` (orchestrator, fresh clone) |
+| `uv run pytest -n 32 -q` | 4015 passed with the close fix (orchestrator, in the worktree, 2026-12-03). 4014 at `9bac657` on a fresh clone |
 | `uv run python scripts/red_remaining.py --gate` | Exit 0 at `9bac657` (orchestrator, fresh clone) |
 | `uv run python -m rsc --check` | "Preflight passed. Every command loaded and the command lists match." at `9bac657` (orchestrator, fresh clone) |
 | `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <empty folder>` | "Every check passed.", exit 0, at `9bac657` (orchestrator, fresh clone) |
@@ -151,6 +156,7 @@ Never verified by anyone: `/dev update` from Discord, the systemd unit under a r
 
 ### Open questions
 
+- Whether the bot should start itself again after `/dev update` when no service manager runs it (the dev box), or whether the second card should say to start it by hand there. Today it exits and waits, and the card says "Restarting". The operator raised this on 2026-12-03.
 - Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no. The same goes for turning it off: in debug mode it stays on until the restart.
 - Whether `docs/configuration.md` should name settings by their stored field names (as it does since `4c7b4b4`) or keep the Red key names staff knew. A no means reverting that page's part of the commit.
 - Whether the six unpublished commands should keep limit tests.
