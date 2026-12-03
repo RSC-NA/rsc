@@ -13,7 +13,7 @@ Anyone can run these commands, and the answers are posted publicly in the channe
 - **Standings**: `/standings franchise` for overall franchise records, or `/standings tier tier:<tier>` for one tier. Both default to the current season, and `season:` picks an older one.
 - **Playoff race**: `/playoffs` shows the race for your own tier, worked out from your player record. Pass `tier:` for another tier, `season:` for another season, and `text:True` for the text board instead of the image. The message ends with a "Full standings" button that links to the league website's playoff standings for that tier. Until the regular season is under way it says "No playoff hunt yet".
 - **Player stats**: `/playerstats` shows your own stats. Pass `player:@member` for someone else, `season:` for an older season, and `postseason:True` for playoff stats.
-- **Team stats**: `/teamstats team:<team>`. Team and tier names autocomplete.
+- **Team stats**: `/teamstats team:<team>`. Team and tier names autocomplete. Pass `season:` for an older season and `postseason:True` for playoff stats.
 
 How to read the playoff race:
 
@@ -69,7 +69,7 @@ The commands go through helpers in other mixins:
 | `tier_standings(tier_id, season)` | tiers | `TiersApi.tiers_standings_list` |
 | `tier_playoff_hunt(tier_id, season)` | tiers | `TiersApi.tiers_playoffs_retrieve` |
 | `player_stats(member, season, postseason)` | members | `MembersApi.members_stats_retrieve` |
-| `team_stats(team_id, season)` | teams | `TeamsApi.teams_stats_retrieve` |
+| `team_stats(team_id, season, postseason)` | teams | `TeamsApi.teams_stats_retrieve`, or `TeamsApi.teams_postseason_stats_retrieve` with `postseason` |
 | `current_season`, `seasons`, `tiers`, `teams`, `players`, `tier_id_by_name`, `season_id_for_number` | various | lookups |
 
 The "Full standings" link is built by `standings_page_url()` in `rsc/utils/website.py`: the website base (the guild's API URL with `/api/...` removed) plus `/standings/?league=..&season=..&tier=..&mode=playoffs`.
@@ -83,7 +83,6 @@ The "Full standings" link is built by `standings_page_url()` in `rsc/utils/websi
 
 ## Gotchas
 
-- The `postseason` option on `/teamstats` changes nothing: `team_stats()` is called without it, and the team embed always says "Displaying team stats for current season", even when `season:` is given.
 - `/playoffs` without `tier:` uses your player record's tier. Staff and anyone without a player record have to pass `tier:`.
 - `/playerstats` takes a Discord member, so it cannot look up players who have left the server.
 - The playoff image cache lives in process memory and is cleared on restart. An API change to the hunt or a tier colour change also invalidates an entry.

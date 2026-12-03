@@ -1905,7 +1905,7 @@ Display RSC stats for an RSC team
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `team` | Text | Yes | Team name. Suggestions as you type |
-| `postseason` | True/False | No | Title the card as post season. The stats shown are the same either way. Default: False |
+| `postseason` | True/False | No | Show post season stats instead of regular season stats. Default: False |
 | `season` | Whole number | No | Season number (Default: current season) |
 
 ## /thread
