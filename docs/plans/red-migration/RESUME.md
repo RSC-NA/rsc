@@ -2,7 +2,7 @@
 
 ## Handoff state
 
-Updated 2026-12-03 by the orchestrator, during the operator's live test of `/dev update`. Branch `migrate-off-red` is at the commit that last changed this page, one after `9bac657`. `git log --oneline -1` names it. The working tree is clean.
+Updated 2026-12-03 by the orchestrator, after the branch was pushed and pull request #66 opened. Branch `migrate-off-red` is at the commit that last changed this page, and `origin/migrate-off-red` matches it. `git log --oneline -1` names it. The working tree is clean.
 
 This section is the short state, written by `/handoff`. Everything below it is the long cold-start note, which the catch-up agent brought up to date in `9bac657`. Where the two disagree about the review or step 7, this section is newer. Steps 7 and 8 in [The catch-up with master](#the-catch-up-with-master-2026-12-01) below are done.
 
@@ -31,16 +31,18 @@ The port's 30 mutations are the merge agent's evidence. The orchestrator did not
 
 **The live test of `/dev update`, 2026-12-03, by the operator on the dev bot.** The clone `/home/xentrick/dev/rsc-live-test` updated from `3f2fd81` to `f1b66e3` from Discord. The plan card listed 119 commits and said dependencies change. The second card said every step passed. After the operator started the bot again by hand, the report card arrived in the channel with the mention, "Dependencies changed and were installed. No migration ran." and "The command list differs from the last sync. Run `/dev sync`." `/dev sync` then answered "Commands synced" with 62 commands. The test found one defect: the bot logged `Exception closing connection` with a `CancelledError` as it stopped. discord.py's `async with bot` waits only for its own part of a close that someone else started, so the process ended while the command's task was still closing the pool. `RSCBot.close()` now runs once for every caller, and leaving `async with bot` waits for all of it. A test in `tests/test_bot.py` reproduced the traceback before the fix. The fix is `28606a9`. The operator then ran three more updates the same day. `f1b66e3` to `28606a9` still logged the traceback once, because the old build did the stop. `28606a9` to `23e671a` was stopped by the fixed build, and `logs/rsc.log` in the clone has no `ERROR` and no traceback after it (checked by the orchestrator). A fourth `/dev update` answered "Already up to date. `migrate-off-red` is at `23e671a`." Both reports said "The command list matches the last sync." `23e671a` drops the line `aiohttp_retry` logs for the first attempt of every API request, which the operator saw as noise at startup. The clone's log has 32 such lines before that build started and none after.
 
+**Pushed, 2026-12-03.** The operator said "Push and open the PR" after the live test. The branch is on GitHub and the pull request is https://github.com/RSC-NA/rsc/pull/66, against `master`. Before the push a fresh clone at `9c70379` passed every gate (4027 tests, nine hooks, preflight, red gate) and `e2e_dev_update.py`, and the branch's diff against `master` was scanned for tokens and IDs: none but the two IDs `master` already holds. CI's first run passed `image`, `runtime` and `typing` and failed two jobs for reasons the dev box hides. `lint`: `scripts/red_remaining.py` had a shebang and was not executable, and ruff does not check that under WSL. `test`: two tests in `tests/test_bot.py` assumed one listener socket, and `localhost` is also `::1` on the CI runner, so there were two. Both are fixed in the commit that last changed this page. See In progress for the rerun.
+
 ### In progress
 
-Nothing. No agent and no background command is running. Background agent `a044eaae2c955496b` finished and left nothing uncommitted.
+CI on pull request #66 is rerunning after the two fixes. Check it with `gh pr checks -R RSC-NA/rsc 66`. No agent is running. Background agent `a044eaae2c955496b` finished and left nothing uncommitted.
 
 The scratch clones used for the proof run were under `/tmp` and do not last. Nothing in them is needed.
 
 ### Next steps
 
-1. Ask the operator whether to push the branch and open the pull request now. The live test of `/dev update` is done and passed. Still untried on the dev bot: `/admin sync players dryrun:True`, `/admin members bans` and `/numbers peaks` (checklist section 14). `/home/xentrick/dev/rsc-live-test` is at `3f2fd81`, 100 or more commits behind the branch, and follows the local branch. Leave it behind: starting the dev bot there and running `/dev update` is then a real update across the whole catch-up, including the `rscapi` 2.6.0 install. It adds no migration. Check `pgrep -af 'redbot|python -m rsc'` first, because only one process may hold the token.
-2. Operator's steps, unchanged: push and open the PR, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host.
+1. Run `gh pr checks -R RSC-NA/rsc 66` and fix any job that fails. All five jobs (`image`, `lint`, `runtime`, `test`, `typing`) must pass.
+2. Operator's steps: review pull request #66, run `release-test-checklist.md` (14 sections, all unticked), follow `docs/migration-from-red.md` on the host. The guide pins Red's copy of the cog before the pull request is merged. Do not merge it ahead of the guide. Still untried on the dev bot: `/admin members bans` and `/numbers peaks` (checklist section 14).
 3. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
 ### Decisions
@@ -106,7 +108,9 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - Type checking is `ty` only, never mypy, never `typing.cast`. After `06af5d3` the hook pins ty 1.0.0, and the gate is `uvx pre-commit run --all-files`. The `ty` on `PATH` on the dev box is 0.0.115, which is what `uv run ty check` runs. Both pass on the branch.
 - No attribution lines in commit messages or PR descriptions.
 - Docs and replies use no long dashes and no colon as a mid-sentence connector.
-- The branch has no upstream and is not pushed. At `e769f71` it was 110 commits ahead of `origin/master` (`fa87610`) and 0 behind.
+- The branch is pushed since 2026-12-03 and tracks `origin/migrate-off-red`. Push each new commit, and CI runs on the pull request. `master` is still at `fa87610`.
+- Ruff's rule for a shebang on a file that is not executable (EXE001) does not run under WSL, so the dev box passes what CI fails. A new script with a shebang needs `git update-index --chmod=+x`.
+- `localhost` resolves to `127.0.0.1` alone on the dev box and to `127.0.0.1` and `::1` on the CI runner. A test that binds a listener must name an address.
 - A bot started without debug mode no longer writes `llm-debug.log`. Parts that an earlier start left in a log folder stay until someone deletes them.
 - The role matrix needs master's own environment, because master imports Red. Clone the repo to a scratch folder, `git checkout --detach fa87610`, `uv sync --locked --all-groups` there, and run `uv run python scripts/role_matrix.py --random 205 --json <out>` in it (and again with `--agm`). Run the same two in a fresh clone of the branch, then `--compare <master json> <branch json>`. Send the table output to `/dev/null`. It is large.
 - Never `pkill -f` on a pattern that is also in your own command line. It killed the orchestrator's shell on 2026-12-01 (exit 144).
@@ -137,7 +141,7 @@ Committed since the pickup (`7112608..HEAD`):
 
 - The commit after `9bac657`: this section, `decisions.tsv` (the rows of 2026-12-01, with the review and step 7), step 7 marked done in `master-catchup.md` and `plan.md`, and `tools/mutate_deploy.py` (one stale backup mutation repaired, two added for the dated copies).
 
-Uncommitted: nothing. Nothing is pushed.
+Uncommitted: nothing. The branch is pushed.
 
 ### Verify
 
@@ -175,7 +179,7 @@ Verified live on the dev bot on 2026-12-03: `/dev update` and `/dev sync` from D
 - Release checklist: `/home/xentrick/dev/rsc-migrate-off-red/docs/plans/red-migration/release-test-checklist.md`
 - Cutover guide: `/home/xentrick/dev/rsc-migrate-off-red/docs/migration-from-red.md`
 - Master's sync records: `docs/plans/sync-rework.md`, `docs/plans/sync-rework-test-checklist.md` in the same worktree
-- Issues: https://github.com/RSC-NA/rsc/issues/10 (open), https://github.com/RSC-NA/rsc/issues/30 (open). No pull request exists for the branch.
+- Pull request: https://github.com/RSC-NA/rsc/pull/66 (open, against `master`). Issues: https://github.com/RSC-NA/rsc/issues/10 (open), https://github.com/RSC-NA/rsc/issues/30 (open).
 - Production backups used: `/mnt/d/rsc/bot_backups/redv3_rscbot2_2026-11-04T20-54-01.tar.gz` and `redv3_rscbot2_2026-12-01T22-58-34.tar.gz` in the same folder (both hold the token and API keys)
 - Memory: `/home/xentrick/.claude/projects/-home-xentrick-dev-rsc/memory/red-migration-resume.md`
 
@@ -185,7 +189,7 @@ Phase 2b finished on 2026-11-10. Its last commit deletes Red `Config`, and `git 
 
 Move the bot off Red-DiscordBot. After the migration the bot runs on plain discord.py, keeps all settings and state in PostgreSQL, updates itself from Discord with `/dev update` (git pull, `uv sync`, migrate, restart, and a report in the channel), and writes rotating log files on disk as well as stdout. Production keeps running from the uv venv under systemd at cutover. A Dockerfile and a compose service for the bot ship on the branch for a later move. The deliverable ends with an in-depth cutover guide that the operator runs on the host.
 
-All work is on the branch `migrate-off-red` in the worktree `/home/xentrick/dev/rsc-migrate-off-red`. Its merge base with `origin/master` is `fa87610` since the merge on 2026-12-01 (`23665ad`). Before that merge it was `92ecf48`, the last time the branch took `master` during the migration. `967c01b` is the commit production ran when the work started on 2026-11-04, and production has moved on since. Nothing is pushed. Nothing has touched production.
+All work is on the branch `migrate-off-red` in the worktree `/home/xentrick/dev/rsc-migrate-off-red`. Its merge base with `origin/master` is `fa87610` since the merge on 2026-12-01 (`23665ad`). Before that merge it was `92ecf48`, the last time the branch took `master` during the migration. `967c01b` is the commit production ran when the work started on 2026-11-04, and production has moved on since. The branch was pushed on 2026-12-03 as pull request #66. Nothing has touched production.
 
 ## Decisions already made
 

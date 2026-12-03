@@ -50,6 +50,8 @@ def _settings(database_url: str = "postgresql://offline.invalid/offline") -> Bot
         discord_token=SecretStr("not-a-real-token"),
         database_url=SecretStr(database_url),
         owner_ids=frozenset({OWNER_ID}),
+        # An address, not the default `localhost`. That name is also `::1` on some machines, and the listener then has two sockets.
+        web_host="127.0.0.1",
         web_port=0,
         _env_file=None,
     )
