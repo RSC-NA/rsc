@@ -36,6 +36,20 @@ def test_the_page_ends_by_naming_the_unpublished_commands_and_their_issue():
     assert "https://github.com/RSC-NA/rsc/issues/30" in closing
 
 
+def test_every_bot_owner_command_is_hidden_from_members_without_administrator():
+    """Discord shows a command only to members with its top-level default_permissions, and the owner check refuses
+    everyone else, so an owner-only command needs both gates. Administrator is the strongest gate Discord has."""
+    roots = {root.name: root for root in published_commands()}
+    exposed = [
+        command.qualified_name
+        for top in collect(list(roots.values()))
+        for command in top.commands
+        if command.access.owner_only and not (roots[top.name].default_permissions or discord.Permissions.none()).administrator
+    ]
+
+    assert exposed == []
+
+
 def test_the_dev_commands_are_shown_as_bot_owner_only():
     for heading in ("### /dev sync", "### /dev update"):
         assert "**Who can run it:** Bot owner only" in _section(page(), heading)
