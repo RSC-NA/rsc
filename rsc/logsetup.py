@@ -33,6 +33,10 @@ LLM_BACKUPS = 5
 # `rsc.llm` is the bot's LLM feature. `openai` is the client library, whose DEBUG records are the request payloads.
 LLM_PAYLOAD_LOGGERS = ("rsc.llm", "openai")
 
+# Libraries whose DEBUG lines are transport detail. `discord` logs the raw gateway traffic. `httpcore` logs every
+# step of each HTTPS request the OpenAI client makes, with the response headers, which hold account identifiers and a cookie.
+QUIET_LIBRARIES = ("discord", "httpcore")
+
 LOG_FORMAT = "[{asctime}] [{levelname}] {name}: {message}"
 LOG_DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -130,8 +134,9 @@ def configure_logging(log_dir: Path, level: str) -> LogFiles:
 
     root = logging.getLogger()
     root.setLevel(level)
-    # Discord's DEBUG is the raw gateway traffic, which a DEBUG root would otherwise turn on.
-    logging.getLogger("discord").setLevel(logging.INFO)
+    # A DEBUG root would otherwise turn these on.
+    for name in QUIET_LIBRARIES:
+        logging.getLogger(name).setLevel(logging.INFO)
     logging.getLogger("aiohttp_retry").addFilter(_FIRST_ATTEMPT_FILTER)
 
     main = PrivateRotatingFileHandler(log_dir / MAIN_LOG_NAME, maxBytes=MAIN_MAX_BYTES, backupCount=MAIN_BACKUPS, encoding="utf-8")

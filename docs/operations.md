@@ -20,7 +20,7 @@ When stdout is a terminal, [rich](https://rich.readthedocs.io/) draws the consol
 
 Every line from the bot comes from a logger named `rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep rsc.transactions` narrows things quickly. Under Red these loggers were named `red.rsc.<module>`, so saved searches need the prefix dropped.
 
-`LOG_LEVEL` sets the level at startup (default `INFO`). `python -m rsc --debug` starts the bot at DEBUG whatever `LOG_LEVEL` says, and can be combined with `--sync`. Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors.
+`LOG_LEVEL` sets the level at startup (default `INFO`). `python -m rsc --debug` starts the bot at DEBUG whatever `LOG_LEVEL` says, and can be combined with `--sync`. Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors. Each change writes one line to the log, `Log level changed from <old> to <new> by user <id>.`, whichever way the level moves. At DEBUG the `discord` and `httpcore` libraries stay at INFO, because their DEBUG lines are raw gateway traffic and the steps and response headers of each HTTPS request.
 
 ### Debug mode and the LLM payloads
 

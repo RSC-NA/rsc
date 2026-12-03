@@ -22,7 +22,7 @@ from rsc.const import RSC_COG_NAME
 from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.launch import run_until_stopped
-from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, configure_logging
+from rsc.logsetup import LLM_PAYLOAD_LOGGERS, MAIN_LOG_NAME, QUIET_LIBRARIES, configure_logging
 from rsc.tree import SYNCED_COMMANDS, UNPUBLISHED_COMMANDS
 from rsc.update import SyncRecord
 
@@ -740,7 +740,7 @@ class TestLogCommands:
     @pytest.fixture(params=["INFO"])
     async def logged_bot(self, request, migrated_url, tmp_path, monkeypatch):
         """A bot whose logging started at INFO. A test that asks for "DEBUG" gets one started in debug mode."""
-        touched = ("", "rsc", "ballchasing", "discord", *LLM_PAYLOAD_LOGGERS)
+        touched = ("", "rsc", "ballchasing", *QUIET_LIBRARIES, *LLM_PAYLOAD_LOGGERS)
         saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
         monkeypatch.setattr(sys, "stdout", io.StringIO())
         bot = RSCBot(_settings(_dsn(migrated_url)), log_files=configure_logging(tmp_path, request.param))
@@ -779,6 +779,34 @@ class TestLogCommands:
         text = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8")
         assert "debug after the command" in text
         assert "debug before the command" not in text
+
+    @pytest.mark.parametrize(
+        ("levels", "written"),
+        [
+            (["DEBUG"], ["[INFO] rsc.core: Log level changed from INFO to DEBUG by user {owner}."]),
+            (["WARNING"], ["[INFO] rsc.core: Log level changed from INFO to WARNING by user {owner}."]),
+            (
+                ["ERROR", "WARNING"],
+                [
+                    "[INFO] rsc.core: Log level changed from INFO to ERROR by user {owner}.",
+                    "[WARNING] rsc.core: Log level changed from ERROR to WARNING by user {owner}.",
+                ],
+            ),
+            (["INFO"], ["[INFO] rsc.core: Log level changed from INFO to INFO by user {owner}."]),
+        ],
+    )
+    async def test_every_rsc_loglevel_change_is_written_to_the_log_whichever_way_it_goes(
+        self, logged_bot, monkeypatch, tmp_path, levels, written
+    ):
+        connect_wire(logged_bot, monkeypatch)
+
+        for level in levels:
+            await deliver_interaction(logged_bot, slash_command("rsc", "loglevel", user_id=OWNER_ID, options={"level": level}))
+
+        lines = (tmp_path / MAIN_LOG_NAME).read_text(encoding="utf-8").splitlines()
+        assert [line.partition("] ")[2] for line in lines if "Log level changed" in line] == [
+            line.format(owner=OWNER_ID) for line in written
+        ]
 
     async def test_rsc_loglevel_at_debug_does_not_start_llm_payload_logging(self, logged_bot, monkeypatch, tmp_path):
         connect_wire(logged_bot, monkeypatch)

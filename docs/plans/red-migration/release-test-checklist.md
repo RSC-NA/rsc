@@ -39,7 +39,8 @@ Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 
 - [ ] Started with `--debug`, a question to the LLM writes the full payload to `llm-debug.log` (mode 0600), and no payload appears in the console or in `rsc.log`.
 - [ ] Started with `LOG_LEVEL=DEBUG` and no flag, the same happens.
 - [ ] In debug mode, `/rsc loglevel INFO` does not stop the payloads. Only a restart without debug mode does.
-- [ ] `/rsc loglevel` changes the level at runtime.
+- [ ] `/rsc loglevel` changes the level at runtime, and `rsc.log` gets one line for it: `rsc.core: Log level changed from <old> to <new> by user <id>.` The line is there whichever way the level moves, also from INFO to WARNING.
+- [ ] In debug mode, an LLM question adds no `httpcore` line to `rsc.log`. Before 2026-12-03 each request added about 14, one of them with every response header.
 - [ ] `/logs tail` shows the end of `rsc.log`.
 - [ ] `/logs traceback` shows the last error after a command is made to fail.
 - [ ] With `SENTRY_DSN` set, a failed command arrives in Sentry as an event.

@@ -580,8 +580,20 @@ class RSC(
     @bot_owner_required()
     @app_commands.describe(level="Log level to set")
     async def _rsc_dev_loglevel(self, interaction: discord.Interaction, level: LogLevel):
-        logging.getLogger("rsc").setLevel(level)
+        rsc_logger = logging.getLogger("rsc")
+        old, new = rsc_logger.getEffectiveLevel(), logging.getLevelNamesMapping()[level]
+
+        def record() -> None:
+            text = f"Log level changed from {logging.getLevelName(old)} to {level} by user {interaction.user.id}."
+            log.log(max(logging.INFO, min(old, new)), text)
+
+        # Written while the more talkative of the two levels is in force, at a level it lets through, so the change is always on record.
+        if old <= new:
+            record()
+        rsc_logger.setLevel(level)
         logging.getLogger("ballchasing").setLevel(level)
+        if old > new:
+            record()
         await interaction.response.send_message(f"Logging level is now **{level}**", ephemeral=True)
 
     # Non-Group Commands

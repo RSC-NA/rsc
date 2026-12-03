@@ -7,6 +7,7 @@ import stat
 import subprocess
 import sys
 
+import httpx
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
@@ -354,6 +355,24 @@ async def test_the_api_clients_first_attempt_is_not_logged_and_a_real_retry_is(d
     assert "Attempt 1 out of 3" not in debug_logs(STDOUT)
     # The request that needed no retry added no line from the library.
     assert debug_logs(MAIN_LOG_NAME).count("aiohttp_retry") == before_second_request.count("aiohttp_retry")
+
+
+async def test_in_debug_mode_an_https_clients_transport_steps_and_response_headers_are_not_logged(debug_logs):
+    """`httpcore` logs each step of a request at DEBUG, with every response header. The OpenAI client's carry account identifiers."""
+
+    async def answer(_: web.Request) -> web.Response:
+        return web.Response(text="ok", headers={"openai-organization": "org-must-not-be-logged"})
+
+    app = web.Application()
+    app.router.add_get("/", answer)
+    async with TestServer(app) as server, httpx.AsyncClient() as client:
+        response = await client.get(str(server.make_url("/")))
+
+    assert response.headers["openai-organization"] == "org-must-not-be-logged"
+    for output in (debug_logs(MAIN_LOG_NAME), debug_logs(STDOUT)):
+        assert "httpcore" not in output
+        assert "org-must-not-be-logged" not in output
+        assert "httpx: HTTP Request: GET" in output
 
 
 def test_the_returned_handlers_are_the_installed_ones(tmp_path, clean_logging):

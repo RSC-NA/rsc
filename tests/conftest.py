@@ -21,7 +21,7 @@ from rsc.api import ApiService
 from rsc.core import RSC
 from rsc.db import GuildSettings
 from rsc.exceptions import ServerError
-from rsc.logsetup import LLM_PAYLOAD_LOGGERS
+from rsc.logsetup import LLM_PAYLOAD_LOGGERS, QUIET_LIBRARIES
 from rsc.seasons.seasons import SeasonsMixIn
 
 from rscapi import Configuration
@@ -98,7 +98,7 @@ def keep_the_updater_off_the_project(monkeypatch, tmp_path_factory):
 @pytest.fixture
 def clean_logging():
     """Put back every logger `configure_logging()` changes, and close the handlers it opened."""
-    touched = ("", "rsc", "discord", *LLM_PAYLOAD_LOGGERS)
+    touched = ("", "rsc", *QUIET_LIBRARIES, *LLM_PAYLOAD_LOGGERS)
     saved = {name: (logging.getLogger(name).level, list(logging.getLogger(name).handlers)) for name in touched}
     retry_logger = logging.getLogger("aiohttp_retry")
     retry_filters = list(retry_logger.filters)
