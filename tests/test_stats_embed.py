@@ -4,6 +4,7 @@ from typing import Any
 from unittest.mock import MagicMock
 
 from rscapi.models.player_season_stats import PlayerSeasonStats
+from rscapi.models.team_season_stats import TeamSeasonStats
 
 from rsc.stats.stats import StatsMixIn
 
@@ -56,3 +57,37 @@ async def test_player_embed_omits_goal_fields_when_missing():
     assert "Team Goals" not in fields
     assert "Goals Against" not in fields
     assert "Goal Differential" not in fields
+
+
+def _team_stats() -> TeamSeasonStats:
+    return TeamSeasonStats.model_construct(
+        team="Eagles",
+        type="Team",
+        games_played=10,
+        games_won=6,
+        games_lost=4,
+        goals=30,
+        points=9000,
+        shooting_percentage=25.0,
+        win_percentage=60.0,
+        goal_differential=8,
+        opponent_shooting_percentage=20.0,
+    )
+
+
+async def test_team_embed_names_regular_season_and_season_number():
+    embed = await StatsMixIn.create_stats_embed(MagicMock(), _team_stats(), season=25)
+
+    assert embed.description == "Displaying regular season stats for RSC S25"
+
+
+async def test_team_embed_names_post_season():
+    embed = await StatsMixIn.create_stats_embed(MagicMock(), _team_stats(), postseason=True, season=25)
+
+    assert embed.description == "Displaying post season stats for RSC S25"
+
+
+async def test_team_embed_without_season_says_current_season():
+    embed = await StatsMixIn.create_stats_embed(MagicMock(), _team_stats(), postseason=True)
+
+    assert embed.description == "Displaying post season stats for the current season"

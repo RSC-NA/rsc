@@ -613,6 +613,32 @@ class TestSeasonMatchesApi:
         assert result[1].day == 3
 
 
+class TestTeamStatsApi:
+    async def _call(self, mock_guild, **kwargs):
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
+        with patch("rsc.api.ApiClient") as mock_client:
+            mock_api = AsyncMock()
+            mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
+            mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
+            with patch("rsc.teams.teams.TeamsApi", return_value=mock_api):
+                result = await mixin.team_stats(mock_guild, team_id=7, season=25, **kwargs)
+        return mock_api, result
+
+    async def test_regular_season_by_default(self, mock_guild):
+        mock_api, result = await self._call(mock_guild)
+
+        mock_api.teams_stats_retrieve.assert_awaited_once_with(7, season_number=25)
+        mock_api.teams_postseason_stats_retrieve.assert_not_awaited()
+        assert result is mock_api.teams_stats_retrieve.return_value
+
+    async def test_postseason_asks_for_postseason_stats(self, mock_guild):
+        mock_api, result = await self._call(mock_guild, postseason=True)
+
+        mock_api.teams_postseason_stats_retrieve.assert_awaited_once_with(7, season_number=25)
+        mock_api.teams_stats_retrieve.assert_not_awaited()
+        assert result is mock_api.teams_postseason_stats_retrieve.return_value
+
+
 class TestCreateTeamApi:
     async def test_creates_team(self, mock_guild):
         created = MagicMock()

@@ -679,11 +679,13 @@ class TeamMixIn(RSCMixIn):
         guild: discord.Guild,
         team_id: int,
         season: int | None = None,
+        postseason: bool = False,
     ) -> TeamSeasonStats:
         async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
-            stats = await api.teams_stats_retrieve(team_id, season_number=season)
-            return stats
+            if postseason:
+                return await api.teams_postseason_stats_retrieve(team_id, season_number=season)
+            return await api.teams_stats_retrieve(team_id, season_number=season)
 
     async def create_team(
         self,

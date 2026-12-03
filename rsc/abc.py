@@ -780,6 +780,7 @@ class RSCMixIn(ABC):
         guild: discord.Guild,
         team_id: int,
         season: int | None = None,
+        postseason: bool = False,
     ) -> TeamSeasonStats: ...
 
     @abstractmethod

@@ -68,7 +68,7 @@ RSC API calls (`TeamsApi`):
 | `team_players()` | `teams_players_list` | `/transactions captain`, LLM agent tools |
 | `next_match()` | `teams_next_match_retrieve` (returns `None` on 404) | [matches](./matches.md), LLM agent tools |
 | `season_matches()` | `teams_season_matches_list` (sorted by match day) | [matches](./matches.md) |
-| `team_stats()` | `teams_stats_retrieve` | [stats](./stats.md), LLM agent tools |
+| `team_stats()` | `teams_stats_retrieve`, or `teams_postseason_stats_retrieve` when `postseason=True` | [stats](./stats.md), LLM agent tools |
 | `create_team()` / `delete_team()` | `teams_create` / `teams_destroy` | `/admin franchise addteam` / `delteam` |
 
 ## Gotchas

@@ -318,7 +318,7 @@ class StatsMixIn(RSCMixIn):
     @app_commands.guild_only
     @app_commands.describe(
         team="Team name",
-        postseason="Title the card as post season. The stats shown are the same either way",
+        postseason="Show post season stats instead of regular season stats",
         season="Season number (Default: current season)",
     )
     async def _team_stats_cmd(
@@ -349,14 +349,14 @@ class StatsMixIn(RSCMixIn):
         team_id = team_data.id
 
         try:
-            team_stats = await self.team_stats(guild, team_id=team_id, season=season)
+            team_stats = await self.team_stats(guild, team_id=team_id, season=season, postseason=postseason)
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc))
 
         if not team_stats:
             return await interaction.followup.send(embed=ErrorEmbed(description=f"No stats found for team: `{team}`"))
 
-        embed = await self.create_stats_embed(stats=team_stats, postseason=postseason)
+        embed = await self.create_stats_embed(stats=team_stats, postseason=postseason, season=season)
 
         if guild.icon:
             embed.set_thumbnail(url=guild.icon.url)
@@ -367,15 +367,15 @@ class StatsMixIn(RSCMixIn):
         self,
         stats: PlayerSeasonStats | TeamSeasonStats,
         postseason: bool = False,
+        season: int | None = None,
         thumbnail_url: str | None = None,
     ) -> discord.Embed:
-        # Fix this when season is added to team stats serializer
-        if isinstance(stats, TeamSeasonStats):
-            desc = "Displaying team stats for current season"
-        elif postseason:
-            desc = f"Displaying post season stats for RSC S{stats.season}"
-        else:
-            desc = f"Displaying regular season stats for RSC S{stats.season}"
+        # TeamSeasonStats carries no season, so team cards name the one that was asked for.
+        if isinstance(stats, PlayerSeasonStats):
+            season = stats.season
+        season_label = f"RSC S{season}" if season else "the current season"
+        stats_kind = "post season" if postseason else "regular season"
+        desc = f"Displaying {stats_kind} stats for {season_label}"
 
         # Additional stats
         goals = stats.goals or 0
