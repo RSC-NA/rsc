@@ -225,13 +225,22 @@ async def _settle(runner: LobbyRunner) -> None:
     await runner.stop()
 
 
-async def _drain(helper: DMHelper, sent: int) -> None:
-    async def until_sent():
-        # The helper only exposes counters, so poll them
-        while helper.success < sent:  # noqa: ASYNC110
+async def _until_dms_recorded(book: LobbyBook[LobbyCard], per_lobby: int) -> None:
+    """Wait until every lobby's record holds `per_lobby` DMs.
+
+    The helper counts a DM as sent before its callback saves it to the record, so the counter alone races the save.
+    """
+
+    async def recorded() -> bool:
+        saved = [await book.get(GUILD_ID, match_id) for match_id in LOBBY_IDS]
+        return all(record is not None and len(record.dms) == per_lobby for record in saved)
+
+    async def until_recorded():
+        # The record lives in PostgreSQL, which offers nothing to await, so poll it
+        while not await recorded():  # noqa: ASYNC110
             await asyncio.sleep(0.01)
 
-    await asyncio.wait_for(until_sent(), timeout=WAIT)
+    await asyncio.wait_for(until_recorded(), timeout=WAIT)
 
 
 def _colour(view: ui.LayoutView) -> discord.Colour | int | None:
@@ -297,9 +306,8 @@ async def _run_lifecycle(fake: FakeDiscord, book: LobbyBook[LobbyCard], runner: 
     assert await book.open_ids(GUILD_ID) == list(LOBBY_IDS)
 
     # Every player is DMed their copy, and each DM is recorded for teardown
-    await _drain(helper, 6 * len(LOBBY_IDS))
-    saved = [await book.get(GUILD_ID, match_id) for match_id in LOBBY_IDS]
-    assert all(record is not None and len(record.dms) == 6 for record in saved)
+    await _until_dms_recorded(book, 6)
+    assert helper.success == 6 * len(LOBBY_IDS)
 
     # Teardown: the card and every DM turn Final, the VCs go, and the record is forgotten
     for match_id in LOBBY_IDS:
