@@ -35,7 +35,7 @@ Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 
 - [ ] Piped or under systemd, the console lines are plain text.
 - [ ] `logs/rsc.log` exists and is readable only by the bot's user (mode 0600).
 - [ ] Started without `--debug` and without `LOG_LEVEL=DEBUG`, the bot creates no `logs/llm-debug.log`. Delete any part an earlier start left before checking.
-- [ ] Still without debug mode, run `/rsc loglevel DEBUG` and ask the LLM a question. DEBUG lines from `rsc.core` appear in `rsc.log`. The question's text appears in no file and not in the console, and there is still no `llm-debug.log`.
+- [ ] Still without debug mode, run `/rsc loglevel DEBUG`, then `/roster` for a team, then ask the LLM a question. `/roster` writes a DEBUG line from `rsc.teams` ("Total Rostered Players") to `rsc.log`, which shows the level changed. The LLM question adds only INFO lines (`httpx` and `rsc.llm.usage`), and no DEBUG line from `rsc.llm` or `openai`. The question's text appears in no file and not in the console, and there is still no `llm-debug.log`. If an earlier debug start left one, check that no line in it carries this run's time.
 - [ ] Started with `--debug`, a question to the LLM writes the full payload to `llm-debug.log` (mode 0600), and no payload appears in the console or in `rsc.log`.
 - [ ] Started with `LOG_LEVEL=DEBUG` and no flag, the same happens.
 - [ ] In debug mode, `/rsc loglevel INFO` does not stop the payloads. Only a restart without debug mode does.
