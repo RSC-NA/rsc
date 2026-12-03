@@ -29,9 +29,9 @@ Players add their own trackers during `/signup` (see [members](./members.md)).
 | `/trackers link tracker_id player` | Numbers staff | Link an existing tracker to `player`. |
 | `/trackers unlink tracker_id player` | Numbers staff | Unlink a tracker from `player`. |
 | `/trackers delete tracker_id` | Numbers staff | Delete a tracker. Refused if it has any MMR pulls; unlink it instead. |
-| `/trackers recent [status]` | Numbers staff | The 25 most recently updated trackers with the given status (default Pulled). |
-| `/trackers stats` | Numbers staff | Count of trackers in each status. |
-| `/trackers old [status] [days]` | Numbers staff | How many trackers with `status` (default Pulled) have not been updated in `days` (default 90). |
+| `/trackers recent [status]` | Numbers staff | The 25 most recently updated trackers of active members with the given status (default Pulled). |
+| `/trackers stats` | Numbers staff | Count of trackers of active members in each status. |
+| `/trackers old [status] [days]` | Numbers staff | How many trackers of active members with `status` (default Pulled) have not been updated in `days` (default 90). |
 | `/trackers merge source dest` | Numbers staff | Move all MMR pulls from tracker `source` into tracker `dest`. |
 | `/trackers byid tracker_id` | Numbers staff | Player, Discord ID, platform, link, status and last update for one tracker. |
 
@@ -62,7 +62,7 @@ API calls (`TrackerLinksApi`): `tracker_links_list` (single page via `trackers()
 
 The permission gate is `elevated_role_required(ADMIN, NUMBERS, NUMBERS_HEAD)` from `rsc/checks.py`. It checks Manage Server first, then asks `elevated_positions()` (cached for 5 minutes in [members](./members.md)). If the API call fails, access is denied.
 
-`/trackers recent` and `/trackers old` fetch every tracker with the given status before filtering, so they can be slow on large statuses. `/trackers old` uses the guild's configured timezone for the cutoff date.
+`/trackers recent` and `/trackers old` count active members only, as `/trackers stats` does, because the pullers only pull active members. They fetch every such tracker with the given status before filtering, so they can be slow on large statuses. `/trackers old` uses the guild's configured timezone for the cutoff date.
 
 ## Gotchas
 

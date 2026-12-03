@@ -182,7 +182,7 @@ class TrackerMixIn(RSCMixIn):
 
         await interaction.response.defer(ephemeral=False)
         try:
-            trackers = [t async for t in self.paged_trackers(guild, status)]
+            trackers = [t async for t in self.paged_trackers(guild, status, is_active=True)]
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
@@ -268,7 +268,7 @@ class TrackerMixIn(RSCMixIn):
 
         log.debug(f"Getting tracker data older than {date_cutoff.date()}")
         try:
-            trackers = [t async for t in self.paged_trackers(guild, status)]
+            trackers = [t async for t in self.paged_trackers(guild, status, is_active=True)]
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
@@ -420,9 +420,13 @@ class TrackerMixIn(RSCMixIn):
         status: TrackerLinksStatus | None = None,
         player: discord.Member | int | None = None,
         name: str | None = None,
+        is_active: bool | None = None,
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[TrackerLink]:
-        """Every tracker matching the filters. `trackers()` alone returns a single page."""
+        """Every tracker matching the filters. `trackers()` alone returns a single page.
+
+        `is_active` None returns every member's trackers; True or False narrows to active or inactive members.
+        """
         player_id = None
         if isinstance(player, discord.Member):
             player_id = player.id
@@ -437,6 +441,7 @@ class TrackerMixIn(RSCMixIn):
                     status=str(status) if status else None,
                     discord_id=player_id,
                     member_name=name,
+                    is_active=is_active,
                     limit=limit,
                     offset=offset,
                 )
