@@ -4,6 +4,30 @@ This page moves the production bot from the Red instance `rscbot2` to the bot th
 
 The steady state after the move is described in [Deployment](deployment.md) and [Operations](operations.md). This page links to them and does not repeat them.
 
+## What has been run and what has not
+
+Checked on 2026-12-03 against the branch at `0be8b18`. `master` was at `fa87610`, and the branch contains it.
+
+Run for real, off the production host:
+
+- The importer steps, on production's export of 2026-12-01 and a throwaway database. That is the dry run, `--apply`, the refusal of a second `--apply`, and the reset in [The importer refuses to write](#the-importer-refuses-to-write).
+- The database steps. `docker compose up -d db`, `pg_isready`, `alembic upgrade head` and `alembic current`.
+- The `.env` command of [Prepare without downtime](#prepare-without-downtime) step 3, with stand-in files. It wrote the five names with mode 600 and refused to overwrite the file.
+- The two JSON paths that pre-flight step 4 and the `.env` command read, against production's backup of 2026-12-01. Both exist. That backup showed the cog at `fa87610` and not pinned.
+- The unit file. The `sed` of step 7 leaves no `EDIT-ME`, and `systemd-analyze verify` passes on systemd 249.
+- `scripts/db_backup.sh` as far as the upload, a restore of its dump, and its refusal to replace the dump when the database is stopped.
+- `python -m rsc --check`, the list of 62 commands, and every message this page quotes from the bot.
+- A start by hand with `--sync`, `/dev sync` and `/dev update`, on the development bot.
+
+Not run by anyone yet. The cutover is the first time for each:
+
+- A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
+- The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
+- Every pre-flight command that reads Red's units, and the stop and start of Red's unit.
+- [Roll back to Red](#roll-back-to-red) and [After the rollback window](#after-the-rollback-window).
+
+Each of these comes before the downtime starts or has a check right after it, and Red's files are never changed, so the way back stays open until [After the rollback window](#after-the-rollback-window).
+
 ## What changes and what does not
 
 What changes on the host:
@@ -105,7 +129,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    git -C ~/repos/rsc status --short
    ```
 
-   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it. Read it here and do not take it from a plan or an older note. Production was at `967c01b` when the migration started on 2026-11-04, and it has been updated since.
+   The `commit` in the second line starts with the hash in the first, and `pinned` is `True` after step 1 of [Before the day](#before-the-day). `git status` prints nothing. Note the commit. A rollback returns to it. Read it here and do not take it from a plan or an older note. Production was at `967c01b` when the migration started on 2026-11-04, and at `fa87610` in its backup of 2026-12-01.
 
 5. Check the other two Red instances, so you can confirm later that they were not touched.
 
