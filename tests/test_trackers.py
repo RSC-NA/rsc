@@ -1,4 +1,5 @@
 from unittest.mock import AsyncMock, MagicMock, patch
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -225,3 +226,30 @@ class TestAccountsCommand:
         await command_callback(TrackerMixIn._accounts)(mixin, interaction, MagicMock())
 
         interaction.followup.send.assert_awaited_once()
+
+
+class TestMonitoringCommandsActiveOnly:
+    """`/trackers old` and `/trackers recent` report on the pull queue, which only serves active members."""
+
+    @pytest.mark.parametrize("command", [TrackerMixIn._trackers_old, TrackerMixIn._trackers_recent_pull])
+    async def test_requests_active_members_only(self, mock_guild, mock_member, command):
+        resp = MagicMock()
+        resp.results = []
+        resp.next = None
+        mixin = _create_mixin(bot=api_bot(mock_guild.id), timezone=AsyncMock(return_value=ZoneInfo("UTC")))
+        interaction = MagicMock()
+        interaction.guild = mock_guild
+        interaction.user = mock_member
+        mock_member.guild_permissions.manage_guild = True
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+
+        with patch("rsc.api.ApiClient") as mock_client:
+            mock_api = AsyncMock()
+            mock_api.tracker_links_list.return_value = resp
+            mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
+            mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
+            with patch("rsc.trackers.trackers.TrackerLinksApi", return_value=mock_api):
+                await command_callback(command)(mixin, interaction)
+
+        assert mock_api.tracker_links_list.await_args.kwargs["is_active"] is True
