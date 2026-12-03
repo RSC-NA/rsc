@@ -245,13 +245,52 @@ On a development machine with no service manager, a successful `/dev update` sto
 
 Do one kind of update by hand. `/dev update` refuses commits that change `.python-version`, because `uv sync` would rebuild the virtual environment the bot is running from. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot.
 
+## Commands with `make`
+
+The [Makefile](../Makefile) at the root of the checkout has a target for each command on this page and in [Deployment](deployment.md) that an operator runs often. `make` with no target lists them. Run them from the checkout, or from anywhere with `make -C ~/repos/rsc <target>`. `make <Tab>` completes the target names when the `bash-completion` package is installed, which Debian installs by default (`sudo apt install bash-completion` if it is missing, then open a new shell).
+
+Every recipe prints the command it runs. A target that needs `DATABASE_URL` reads it from `.env` in the shell, so the URL and its password never appear in what `make` prints. No target removes the database, its volume, a log file or a backup.
+
+| Target | What it does |
+|---|---|
+| **The bot on the production host** | |
+| `status` | `systemctl status rsc-bot.service` |
+| `start`, `stop`, `restart` | `sudo systemctl start rsc-bot.service`, and the same with `stop` or `restart`. A stopped bot stays stopped until `make start` or the next boot |
+| `logs` | Follows the journal of the unit. Your user needs the `systemd-journal` group, or run `sudo journalctl -u rsc-bot.service -f` |
+| `logfile` | Follows `rsc.log`, in `/var/log/rsc-bot` on the host and in `logs/` elsewhere. `LOG_DIR=<folder>` picks another folder |
+| `health` | Asks `/healthz` whether the bot is connected and reaches its database. `WEB_HOST` and `WEB_PORT` change the address |
+| `match-night` | Runs every check in [Check before a match night](deployment.md#check-before-a-match-night) and prints each result |
+| `update` | Fetches and lists what `/dev update` would bring, with the refusals `/dev update` would give. Changes nothing |
+| `update-by-hand` | The [update by hand](deployment.md#update), for when `/dev update` cannot run it. See below |
+| `preflight` | `python -m rsc --check` |
+| **The database** | |
+| `db-up` | `docker compose up -d --wait db`, which returns once PostgreSQL accepts connections |
+| `db-down` | `docker compose stop db`. The data stays in the volume. The bot keeps running without its database until `make db-up`, as [Start, stop and read the logs](deployment.md#start-stop-and-read-the-logs) describes |
+| `db-status`, `db-logs` | `docker compose ps db`, and the last 50 lines of `docker compose logs db` |
+| `psql` | Opens `psql` as `rsc` on the bot's database, inside the container |
+| `migrate`, `db-current` | `alembic upgrade head` and `alembic current`, with `DATABASE_URL` from `.env` |
+| `backup` | Runs [scripts/db_backup.sh](../scripts/db_backup.sh) now, as the daily cron job does. It replaces the latest dump and today's dated copy with a new dump, and uploads it to the bucket |
+| **Development** | |
+| `dev-sync` | `uv sync --locked --all-groups`. It refuses while `rsc-bot.service` runs, because the host's environment has no dev group |
+| `run` | Starts PostgreSQL with `docker compose up -d --wait db`, runs the bot in the foreground, and stops PostgreSQL with `docker compose stop db` when the bot exits, after Ctrl+C or a crash too. The data stays in the volume. `ARGS=--debug` or `ARGS=--sync` adds the flag. It refuses while another `python -m rsc` runs on the machine, because two bots on one token answer every command twice, and then leaves the database alone. On the host that refusal keeps it from stopping production's database |
+| `test` | `uv run pytest -n auto`. `TEST_ARGS` replaces `-n auto` |
+| `lint`, `typecheck` | `uvx pre-commit run --all-files`, and the `ty` hook alone |
+
+### `make update` and `make update-by-hand`
+
+`/dev update` stays the way to update the bot. It keeps the bot serving until every step has passed, and it rolls back a build that fails or does not start. A shell cannot do either, so `make update` only shows what `/dev update` would do. It refuses as `/dev update` does on a checkout with changes, on a detached HEAD and on a branch that diverged from `origin`. It says when a commit changes `.python-version`, which `/dev update` refuses.
+
+`make update-by-hand` runs the steps in [Update](deployment.md#update) with the same refusals. It also refuses while `pending_update.json` is in the state directory, because then an update from Discord is running or its boot guard has work left. It stops the bot, fast-forwards the branch, runs `uv sync --locked` with `UV_NO_DEV=1`, `python -m rsc --check` and `alembic upgrade head`, and starts the bot. Use it when `/dev update` refuses a new `.python-version` or when the bot cannot start at all.
+
+It has no rollback. A step that fails leaves the bot stopped on the new commit and names the step and the commit it came from. Fix the cause and run `make update-by-hand` again. It finishes the steps that are left and starts the bot. On the newest commit with the bot running, it does nothing.
+
 ## Routine tasks
 
 | Task | How |
 |---|---|
 | Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). The steps for an update by hand are in [Deployment](deployment.md#update) |
 | Read the caches again without a restart | Run `/dev refreshcache`. See [Refreshing the caches](#refreshing-the-caches-with-dev-refreshcache) |
-| Start, stop or restart the bot | `sudo systemctl start rsc-bot.service`, and the same with `stop` or `restart`. See [Deployment](deployment.md#start-stop-and-read-the-logs) |
+| Start, stop or restart the bot | `make start`, `make stop` or `make restart`, which run `sudo systemctl` on `rsc-bot.service`. See [Deployment](deployment.md#start-stop-and-read-the-logs) |
 | Back up and restore | [scripts/db_backup.sh](../scripts/db_backup.sh) runs from cron. See [Deployment](deployment.md#back-up-and-restore) |
 | Check before a match night | The table in [Deployment](deployment.md#check-before-a-match-night) |
 | Update the rulebook the assistant uses | [llm: rulebooks](modules/llm.md) |

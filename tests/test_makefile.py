@@ -97,6 +97,16 @@ class TestHelp:
         assert set(phony[1].replace("\\\n", " ").split()) == set(_rules())
 
 
+def test_the_operations_page_describes_every_target():
+    page = (REPO / "docs" / "operations.md").read_text()
+    section = page.partition("## Commands with `make`")[2].partition("\n## ")[0]
+    first_cells = re.findall(r"^\| ([^|]+) \|", section, re.MULTILINE)
+
+    described = {name for cell in first_cells for name in re.findall(r"`([a-z-]+)`", cell)}
+
+    assert described == set(_rules()) - {"help"}
+
+
 @pytest.mark.skipif(not COMPLETION.exists(), reason="bash-completion is not installed")
 def test_bash_completion_offers_every_target_and_nothing_else():
     script = f"""
