@@ -23,14 +23,15 @@ Run on the production host during the cutover that began on 2026-12-03:
 
 - Pre-flight steps 1 to 5. Every command printed what its step says. Red's unit was active and enabled. It was started with the one owner and no co-owner flag, so `OWNER_IDS` needs no edit. Its drop-in sets a Sentry DSN. The data path was the default one with JSON storage. The checkout and the cog were both at `fa87610`, the cog was pinned, and `git status` was clean. `RSCBot` and `RSC6Mans` were active, and neither had loaded a file from `~/repos/rsc`.
 - Pre-flight step 6. The host had no Docker, which this page had assumed. Step 6 now holds the install. `git` 2.39.5 was in `/usr/bin` and `uv` 0.13.7 in `~/.local/bin`, both on the unit's `PATH`. `uv` knew `UV_NO_DEV`. systemd was 252, one of the versions the unit was verified under.
-- The Docker install of step 6. It gave Docker 29.10.1 with Compose v5.8.1, active and enabled at boot.
+- The Docker install of step 6. It gave Docker 29.10.1 with Compose v5.8.1, active and enabled at boot. After a new login the user was in the `docker` group, and `docker ps` worked without `sudo`.
+- Pre-flight step 7. Nothing listened on 5432. Red listened on `127.0.0.1:8008` and `[::1]:8008`, and the probe printed `501`.
 - Pre-flight step 12. Red's `!slash list` had 62 commands switched on. They are the new bot's 62 with `intenttoplay` in place of `dev`. The six that Red had switched off are the six the new bot does not publish. The output is kept in [production-slash-list-2026-12-03.txt](plans/red-migration/production-slash-list-2026-12-03.txt).
 
 Not run by anyone yet. The cutover is the first time for each:
 
 - A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
 - The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
-- Pre-flight steps 7 to 11, and the stop and start of Red's unit.
+- Pre-flight steps 8, 9 and 11, and the stop and start of Red's unit.
 - The move of Red's checkout to `~/repos/rsc-red` and back. The operator asked on 2026-12-03 for the new bot to live in `~/repos/rsc` and for a full backup before anything is stopped, so the order of this page changed that day. Its commands are the ones that were run. Their order was not rehearsed.
 - [Roll back to Red](#roll-back-to-red) and [After the rollback window](#after-the-rollback-window).
 
@@ -212,7 +213,7 @@ These steps change nothing. Run them on the day, or the day before. Keep the out
    curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update
    ```
 
-   Nothing listens on 5432. If something does, choose a free port and use it for `POSTGRES_PORT` and in `DATABASE_URL` in step 7 of [The cutover](#the-cutover). On 8008 the Red process listens on `127.0.0.1:8008`, and `curl` prints `501`. That route is a placeholder in both versions of the bot, so the probe changes nothing.
+   Nothing listens on 5432. If something does, choose a free port and use it for `POSTGRES_PORT` and in `DATABASE_URL` in step 7 of [The cutover](#the-cutover). On 8008 the Red process listens on `127.0.0.1:8008`, and on `[::1]:8008` where `localhost` also names the IPv6 loopback, as on the production host. The process ID is Red's main PID from step 1. `curl` prints `501`. That route is a placeholder in both versions of the bot, so the probe changes nothing.
 
 8. Check that the host can fetch the repository with no password prompt, and that `gcloud` can write to the backup bucket.
 
