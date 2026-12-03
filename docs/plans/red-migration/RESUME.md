@@ -72,6 +72,7 @@ More operator rulings, 2026-12-01:
 Operator ruling during the live test, 2026-12-03:
 
 - A dry run posts no list of changes. "I don't think I need the second card \"What a live run would change\" that should just happen in the debug logs on the terminal/shell/file log if debug is enabled." The card keeps its "Would change" count, and each change is one DEBUG line from `rsc.admin.sync_job`. This is the one place where the new bot shows staff less than production on Red, by the operator's choice.
+- The players who are not in the server are listed for staff. "I do however, want to see a list of players not in the server, make sure discord ID is included in that list." Asked where, the operator chose "Text file under the card" over a paged card, 20 names on the card, and the log alone. A second message carries `not-in-server.txt`, for dry and live runs. Production on Red shows only the count.
 
 Operator rulings at the second pickup, late on 2026-12-01:
 

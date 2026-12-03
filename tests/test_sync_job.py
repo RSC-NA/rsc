@@ -8,6 +8,7 @@ from rsc import const
 from rsc.admin.sync_job import (
     FAILURES_SHOWN,
     Failure,
+    MissingPlayer,
     SyncAlreadyRunningError,
     SyncHolder,
     SyncJob,
@@ -197,6 +198,46 @@ class TestDryRun:
         assert [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()] == []
 
 
+class TestPlayersNotInTheServer:
+    MISSING = (
+        MissingPlayer(300, "zed", "Free Agent"),
+        MissingPlayer(None, "No Account", "Rostered"),
+        MissingPlayer(138778232802508801, "Abe", "Permanent FA (Waiting)"),
+    )
+
+    async def _finished(self, missing, *, dry_run: bool):
+        guild, targets = free_agents(2)
+        clock = Clock()
+        progress, channel = await posted_progress(guild, len(targets), clock, dry_run=dry_run)
+        job = SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=dry_run, missing=missing, clock=clock)
+        await progress.finish(await run(job, progress))
+        return channel.posted
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    async def test_a_file_under_the_card_lists_each_player_with_their_discord_id(self, dry_run):
+        card, listing = await self._finished(self.MISSING, dry_run=dry_run)
+
+        assert "**Not in this server** 3" in view_text(card.views[-1])
+        assert "Not in this server (3)" in view_text(listing.views[-1])
+        (attached,) = listing.files
+        assert attached.filename == "not-in-server.txt"
+        assert f"attachment://{attached.filename}" in str(listing.views[-1].to_components())
+        assert attached.fp.read().decode("utf-8").splitlines() == [
+            "League players not in this server: 3",
+            "",
+            "Discord ID          Status                  Name",
+            "138778232802508801  Permanent FA (Waiting)  Abe",
+            "none                Rostered                No Account",
+            "300                 Free Agent              zed",
+        ]
+
+    async def test_nothing_follows_the_card_when_every_player_is_in_the_server(self):
+        (card,) = await self._finished((), dry_run=False)
+
+        assert "Not in this server" not in view_text(card.views[-1])
+        assert card.files == []
+
+
 class TestCancel:
     async def test_the_run_stops_before_the_next_member_and_the_card_says_how_far_it_got(self):
         guild, targets = free_agents(3)
@@ -303,7 +344,7 @@ class TestSummaryCard:
             cancelled=False,
             checked=999,
             total=999,
-            skipped=12,
+            missing=tuple(MissingPlayer(10**17 + n, f"gone{n}", "Rostered") for n in range(12)),
             changed=900,
             requests=901,
             failures=tuple(Failure(10**18 + n, "x" * 500) for n in range(FAILURES_SHOWN + 5)),

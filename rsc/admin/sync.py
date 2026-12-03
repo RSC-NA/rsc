@@ -14,6 +14,7 @@ from rsc.admin.models import NonPlayingSyncPlan
 from rsc.admin.sync_job import (
     NO_PINGS,
     TITLES,
+    MissingPlayer,
     SyncAlreadyRunningError,
     SyncHolder,
     SyncJob,
@@ -89,18 +90,21 @@ class LeagueRead:
         return any(is_playing(row) for row in self.rows)
 
 
-def members_in_guild(guild: discord.Guild, rows: list["LeaguePlayer"]) -> tuple[list[tuple[discord.Member, "LeaguePlayer"]], int]:
-    """Each row's member, and how many active rows have no member in the server."""
+def members_in_guild(
+    guild: discord.Guild, rows: list["LeaguePlayer"]
+) -> tuple[list[tuple[discord.Member, "LeaguePlayer"]], list[MissingPlayer]]:
+    """Each row's member, and the active rows that have no member in the server."""
     targets: list[tuple[discord.Member, LeaguePlayer]] = []
-    missing = 0
+    missing: list[MissingPlayer] = []
     for row in rows:
         discord_id = row.player.discord_id if row.player else None
         member = guild.get_member(discord_id) if discord_id else None
         if member:
             targets.append((member, row))
         elif row.status not in (Status.DROPPED, Status.FORMER):
-            missing += 1
-            log.warning("League player %s (%s) is not in the server.", row.player.name if row.player else row.id, discord_id, guild=guild)
+            name = row.player.name if row.player else str(row.id)
+            missing.append(MissingPlayer(discord_id, name, Status(row.status).full_name if row.status else "Unknown"))
+            log.warning("League player %s (%s) is not in the server.", name, discord_id, guild=guild)
     return targets, missing
 
 
@@ -248,7 +252,7 @@ class AdminSyncMixIn(AdminMixIn):
             dev = devleague and await claim_devleague_role(self.store, guild.id, member.id, row)
             await sync_league_row(guild, member, row, tiers=read.tiers, staff=read.staff, devleague=dev)
 
-        return SyncJob(kind, guild, targets, sync_one, dry_run=dry_run, skipped=missing)
+        return SyncJob(kind, guild, targets, sync_one, dry_run=dry_run, missing=missing)
 
     async def _nonplaying_job(
         self, guild: discord.Guild, read: LeagueRead, plan: NonPlayingSyncPlan, *, dry_run: bool = False
@@ -1008,7 +1012,7 @@ class AdminSyncMixIn(AdminMixIn):
                 guild=guild, player=member, league_player=row, tiers=tiers, agm_franchise=agm_map.get(member.id)
             )
 
-        return PreparedSync(SyncJob(SyncKind.FREE_AGENT, guild, targets, sync_one, dry_run=dry_run, skipped=missing))
+        return PreparedSync(SyncJob(SyncKind.FREE_AGENT, guild, targets, sync_one, dry_run=dry_run, missing=missing))
 
     @_sync.command(
         name="drafteligible",
@@ -1044,7 +1048,7 @@ class AdminSyncMixIn(AdminMixIn):
                 guild=guild, player=member, league_player=row, tiers=tiers, agm_franchise=agm_map.get(member.id)
             )
 
-        return PreparedSync(SyncJob(SyncKind.DRAFT_ELIGIBLE, guild, targets, sync_one, dry_run=dry_run, skipped=missing))
+        return PreparedSync(SyncJob(SyncKind.DRAFT_ELIGIBLE, guild, targets, sync_one, dry_run=dry_run, missing=missing))
 
     @_sync.command(
         name="franchiseroles",

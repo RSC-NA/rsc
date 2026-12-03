@@ -1,5 +1,6 @@
 """Run a Discord sync as one job: one per guild at a time, a failure per member, progress in one message."""
 
+import io
 import logging
 import time
 from collections.abc import Awaitable, Callable, Generator, Sequence
@@ -27,6 +28,7 @@ FAILURES_SHOWN = 20
 # Keeps 20 failures and the rest of the card inside Discord's 4,000 characters of text per message.
 FAILURE_REASON_LIMIT = 120
 NO_PINGS = discord.AllowedMentions.none()
+MISSING_FILENAME = "not-in-server.txt"
 
 TITLES: dict[SyncKind, str] = {
     SyncKind.NIGHTLY: "Nightly Sync",
@@ -73,13 +75,22 @@ class Failure:
 
 
 @dataclass(frozen=True)
+class MissingPlayer:
+    """A league player the API lists whose Discord account is not in the server."""
+
+    discord_id: int | None
+    name: str
+    status: str
+
+
+@dataclass(frozen=True)
 class SyncReport:
     kind: SyncKind
     dry_run: bool
     cancelled: bool
     checked: int
     total: int
-    skipped: int
+    missing: tuple[MissingPlayer, ...]
     changed: int
     requests: int
     failures: tuple[Failure, ...]
@@ -118,7 +129,7 @@ class SyncJob(Generic[RowT]):
         sync_member: Callable[[discord.Member, RowT], Awaitable[object]],
         *,
         dry_run: bool = False,
-        skipped: int = 0,
+        missing: Sequence[MissingPlayer] = (),
         clock: Callable[[], float] = time.monotonic,
     ):
         self.kind = kind
@@ -126,7 +137,7 @@ class SyncJob(Generic[RowT]):
         self.targets = targets
         self.sync_member = sync_member
         self.dry_run = dry_run
-        self.skipped = skipped
+        self.missing = tuple(missing)
         self.clock = clock
 
     async def run(self, stats: SyncStats, progress: "SyncProgress | None" = None) -> SyncReport:
@@ -169,7 +180,7 @@ class SyncJob(Generic[RowT]):
             cancelled=cancelled,
             checked=checked,
             total=len(self.targets),
-            skipped=self.skipped,
+            missing=self.missing,
             changed=len(stats.changed),
             requests=sum(stats.requests.values()),
             failures=tuple(failures.values()),
@@ -245,11 +256,13 @@ class SyncProgress(ui.LayoutView):
         await interaction.response.edit_message(view=self, allowed_mentions=NO_PINGS)
 
     async def finish(self, report: SyncReport) -> None:
-        """Turn the progress message into the summary card."""
+        """Turn the progress message into the summary card, then post the players who are not in the server as a file."""
         self.stop()
         card = summary_card(report, self.starter_mention)
         if not await self._edit(card) and self.message is not None:
             await self._send(self.message.channel, card)
+        if report.missing and self.message is not None:
+            await self._send(self.message.channel, missing_card(len(report.missing)), missing_file(report.missing))
 
     async def _edit(self, view: ui.LayoutView) -> bool:
         if self.message is None:
@@ -262,8 +275,10 @@ class SyncProgress(ui.LayoutView):
         return True
 
     @staticmethod
-    async def _send(channel: discord.abc.Messageable, view: ui.LayoutView) -> discord.Message | None:
+    async def _send(channel: discord.abc.Messageable, view: ui.LayoutView, file: discord.File | None = None) -> discord.Message | None:
         try:
+            if file is not None:
+                return await channel.send(view=view, files=[file], allowed_mentions=NO_PINGS)
             return await channel.send(view=view, allowed_mentions=NO_PINGS)
         except discord.HTTPException as exc:
             log.warning("Could not post a sync message: %s", exc)
@@ -294,8 +309,8 @@ def summary_card(report: SyncReport, started_by: str, *, subject: str | None = N
     else:
         counts = [f"**Changed** {report.changed}", f"**Discord requests** {report.requests}"]
     counts.append(f"**Failed** {len(report.failures)}")
-    if report.skipped:
-        counts.append(f"**Not in this server** {report.skipped}")
+    if report.missing:
+        counts.append(f"**Not in this server** {len(report.missing)}")
     counts.append(f"**Took** {_duration(report.elapsed_s)}")
 
     if report.failures or report.cancelled:
@@ -320,6 +335,31 @@ def summary_card(report: SyncReport, started_by: str, *, subject: str | None = N
 
     view = ui.LayoutView(timeout=None)
     view.add_item(container)
+    return view
+
+
+def missing_text(missing: Sequence[MissingPlayer]) -> str:
+    """The file's text. One line a player, by name, with the Discord ID first so a line can be found by it."""
+    rows = [(str(player.discord_id or "none"), player.status, player.name) for player in sorted(missing, key=lambda m: m.name.casefold())]
+    header = ("Discord ID", "Status", "Name")
+    id_width, status_width = (max(len(row[column]) for row in [header, *rows]) for column in (0, 1))
+    lines = [f"{discord_id:<{id_width}}  {status:<{status_width}}  {name}" for discord_id, status, name in [header, *rows]]
+    return "\n".join([f"League players not in this server: {len(rows)}", "", *lines, ""])
+
+
+def missing_file(missing: Sequence[MissingPlayer]) -> discord.File:
+    return discord.File(io.BytesIO(missing_text(missing).encode("utf-8")), filename=MISSING_FILENAME)
+
+
+def missing_card(count: int) -> ui.LayoutView:
+    """The message that carries the file. It is sent with `missing_file()` attached."""
+    view = ui.LayoutView(timeout=None)
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(f"### Not in this server ({count})\nLeague players whose Discord account is not in this server."),
+            ui.File(f"attachment://{MISSING_FILENAME}"),
+        )
+    )
     return view
 
 

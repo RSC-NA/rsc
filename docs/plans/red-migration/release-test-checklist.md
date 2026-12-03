@@ -270,6 +270,7 @@ Role sync as a job:
 - [ ] Run `/admin sync players` twice in a row. The second run's line has `changed=0` and `requests={}`.
 - [ ] Start a second `/admin sync` command while one runs. It is refused with a reply that names who started the first one and when.
 - [ ] `/admin sync players dryrun:True` changes no member. Its card has a blue stripe and a "Would change" count, and no second message follows it. With the bot at DEBUG, `rsc.log` has one `Dry run. Member <id>.` line for each member it would change. Production on Red posts a paged list instead, which the operator dropped on 2026-12-03.
+- [ ] When the card's "Not in this server" count is above zero, a second message follows it with `not-in-server.txt` attached. The file opens in Discord and has one line for each player with the Discord ID, the status and the name, and its first line gives the same count as the card. Production on Red shows only the count.
 - [ ] Restart the bot while a sync runs. After the restart a new sync starts at once and is not refused, and it finishes what the first left.
 
 The nightly sync:

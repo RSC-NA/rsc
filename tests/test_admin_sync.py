@@ -635,6 +635,25 @@ class TestPlayerSyncNicknameTooLong:
         assert card.startswith("## League Player Sync\nFinished. Checked 2 of 2 members.")
         assert f"{members[111].mention} Nickname too long, 42 characters where Discord allows 32." in card
 
+    async def test_a_playing_row_with_no_member_in_the_server_is_listed_in_a_file_with_the_discord_id(self, mixin, interaction):
+        mixin.effective_players = MagicMock(
+            return_value=_rows(
+                _league_player(111, Status.ROSTERED),
+                _league_player(333, Status.FREE_AGENT, "Gone Player"),
+                _league_player(444, Status.DROPPED, "Dropped Player"),
+            )
+        )
+
+        await self._run(mixin, interaction, AsyncMock())
+
+        card, listing = interaction.channel.posted
+        assert "**Not in this server** 1" in view_text(card.views[-1])
+        (attached,) = listing.files
+        assert attached.fp.read().decode("utf-8").splitlines()[2:] == [
+            "Discord ID  Status      Name",
+            "333         Free Agent  Gone Player",
+        ]
+
 
 class TestMemberSyncAcrossSeasons:
     @pytest.fixture

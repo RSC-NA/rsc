@@ -1,4 +1,4 @@
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from unittest.mock import AsyncMock, MagicMock
 
 import discord
@@ -145,15 +145,19 @@ STAFF_ID = 42
 
 
 def sync_channel(guild: MagicMock | None = None) -> MagicMock:
-    """A text channel the bot can post in. `channel.posted` holds each message, and `message.views` each view it showed."""
+    """A text channel the bot can post in.
+
+    `channel.posted` holds each message, `message.views` each view it showed and `message.files` its attachments.
+    """
     channel = MagicMock(spec=discord.TextChannel)
     channel.posted = []
 
-    async def send(*, view: ui.LayoutView, **_kwargs) -> MagicMock:
+    async def send(*, view: ui.LayoutView, files: Sequence[discord.File] = (), **_kwargs) -> MagicMock:
         message = MagicMock(spec=discord.Message)
         message.channel = channel
         message.guild = guild
         message.views = [view]
+        message.files = list(files)
 
         async def edit(*, view: ui.LayoutView, **_kwargs) -> None:
             message.views.append(view)

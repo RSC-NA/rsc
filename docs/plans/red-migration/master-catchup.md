@@ -77,3 +77,5 @@ Members and staff must see what production shows today. The full lists are in ma
 - `/numbers` replies "You do not have permission to run this command." to a member outside the committee.
 
 One departure, by the operator's ruling on 2026-12-03: a dry run no longer posts the paged list "What a live run would change" under its card. Each change is a DEBUG log line instead.
+
+One addition, by the operator's ruling the same day: when a sync's card counts players who are not in the server, a second message lists them in `not-in-server.txt` with their Discord IDs.
