@@ -1,5 +1,7 @@
 # Release test checklist
 
+This copy is the record of the release test. The operator ticked it on the dev bot from 2026-12-01 to 2026-12-03, and the orchestrator ran the items a shell could settle on 2026-12-03, marked "Run by Claude". 78 of 199 items were ticked before production moved off Red on 2026-12-03. The open items were left for production or could not be run on the dev box. Notes in parentheses at the end of an item are the operator's.
+
 Everything to test on the final build before the bot is cut over from Red. This is a running list. Items are added as the migration finds things worth checking, and nothing is ticked until it has passed on the final build, even if it was seen working earlier.
 
 Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 also needs a machine with systemd and `sudo`. Sections 12 and 13 need the production host. Where an item was already seen working during development, the note says when and on what.
@@ -18,127 +20,134 @@ The commands assume the dev setup. Change them to fit another one.
 
 Run each command from the root of a fresh clone of the release commit. A command passes when it exits 0 and prints what the item names.
 
-- [ ] `uv sync --locked --all-groups` succeeds.
-- [ ] `uv run ruff check .` and `uv run ruff format --check .` pass.
-- [ ] `uvx pre-commit run --all-files` passes. Its `ty` hook is the type check gate, at the version `.pre-commit-config.yaml` pins. `uv run ty check` runs whatever `ty` is on `PATH`.
-- [ ] `uv run pytest -n auto` passes. Record the test count.
-- [ ] `uv run python -m rsc --check` prints "Preflight passed".
-- [ ] `uv run python scripts/red_remaining.py --gate` exits 0.
-- [ ] `uvx pre-commit run --all-files` passes, `uv-audit` included.
-- [ ] CI is green on the pull request.
+- [x] `uv sync --locked --all-groups` succeeds.
+- [x] `uv run ruff check .` and `uv run ruff format --check .` pass.
+- [x] `uvx pre-commit run --all-files` passes. Its `ty` hook is the type check gate, at the version `.pre-commit-config.yaml` pins. `uv run ty check` runs whatever `ty` is on `PATH`.
+- [x] `uv run pytest -n auto` passes. Record the test count. (4021 items passed, 0 failures)
+- [x] `uv run python -m rsc --check` prints "Preflight passed".
+- [x] `uv run python scripts/red_remaining.py --gate` exits 0.
+- [x] `uvx pre-commit run --all-files` passes, `uv-audit` included.
+- [x] CI is green on the pull request.
   - Do: `gh pr checks <number>`, or open the pull request's Checks tab.
   - Expect: `image`, `lint`, `runtime`, `test` and `typing` all pass.
 
 ## 2. Startup and shutdown
 
-- [ ] With no `.env` and an empty environment, the bot prints one line naming `DISCORD_TOKEN`, `DATABASE_URL` and `OWNER_IDS`, and exits with code 2.
+- [x] With no `.env` and an empty environment, the bot prints one line naming `DISCORD_TOKEN`, `DATABASE_URL` and `OWNER_IDS`, and exits with code 2.
   - Do: stop the bot. Run `\mv -f .env .env.off`, then `env -u DISCORD_TOKEN -u DATABASE_URL -u OWNER_IDS uv run python -m rsc; echo "exit $?"`, then `\mv -f .env.off .env`.
   - Expect: one line that starts "Cannot start the bot." and says the three variables are not set, then `exit 2`. No traceback. Check afterwards that `.env` is back and that no `.env.off` or other copy is left, because an untracked file in the checkout makes `/dev update` refuse.
-- [ ] With a wrong token, the bot prints one line saying Discord rejected the token, and exits with code 2. No traceback.
+- [x] With a wrong token, the bot prints one line saying Discord rejected the token, and exits with code 2. No traceback.
   - Do: stop the bot. Run `DISCORD_TOKEN=wrong uv run python -m rsc; echo "exit $?"`. The variable in the environment wins over `.env`.
   - Expect: "Cannot start the bot. Discord rejected DISCORD_TOKEN." and the rest of that line, then `exit 2`. No traceback.
-- [ ] With a privileged intent switched off in the developer portal, the bot prints one line naming the three intents, and exits with code 2. Seen as a traceback on 2026-11-10, before the fix.
+- [ ] With a privileged intent switched off in the developer portal, the bot prints one line naming the three intents, and exits with code 2. Seen as a traceback on 2026-11-10, before the fix. (My comment: This is too much work to test)
   - Do: stop the bot. In the Discord developer portal, open the application, then Bot, then Privileged Gateway Intents, and switch one intent off. Run `uv run python -m rsc; echo "exit $?"`. Switch the intent back on afterwards.
   - Expect: "Cannot start the bot. Discord refused the privileged intents. Turn on the Presence, Server Members and Message Content intents" and the rest of that line, then `exit 2`. No traceback.
   - Needs: the developer portal for the bot's application. Do this on the dev or staging application, never on production's.
-- [ ] A normal start connects and logs "Finished preparing caches." within a few seconds. Seen on the dev bot on 2026-11-10.
+  - Reply to your note: Fine to skip. An automated test covers this line with discord.py's real error (`tests/test_entrypoint.py`, `TestFailedStart`). Do it once on the dev application only if you want to see it.
+- [x] A normal start connects and logs "Finished preparing caches." within a few seconds. Seen on the dev bot on 2026-11-10.
   - Do: `uv run python -m rsc`.
   - Expect: `rsc.core: Finished preparing caches.` a few seconds after `logging in using static token`. The line appears twice, once when the cog loads and once when Discord reports ready.
-- [ ] A start with `--sync` connects just as fast, and the sync result is logged when Discord answers. Before the fix, a second `--sync` inside a minute held the bot offline for up to 60 seconds.
+- [x] A start with `--sync` connects just as fast, and the sync result is logged when Discord answers. Before the fix, a second `--sync` inside a minute held the bot offline for up to 60 seconds.
   - Do: `uv run python -m rsc --sync`. Stop it and run the same command again inside a minute.
   - Expect: both starts reach "Finished preparing caches." as fast as a normal start, and commands answer at once. `rsc.bot: Synced <n> commands with Discord.` follows when Discord answers, which on the second start can be up to a minute later.
-- [ ] `--debug` turns on DEBUG logging whatever `LOG_LEVEL` says.
+- [x] `--debug` turns on DEBUG logging whatever `LOG_LEVEL` says.
   - Do: `LOG_LEVEL=WARNING uv run python -m rsc --debug`.
   - Expect: DEBUG lines from the start, such as `rsc.core: In cog_load()`.
-- [ ] No PyNaCl or davey warning is printed at start.
+- [x] No PyNaCl or davey warning is printed at start.
   - Do: read the first lines of any start.
   - Expect: no line that says "PyNaCl is not installed" or "davey is not installed".
-- [ ] Ctrl+C closes the bot cleanly. The log shows the task loops cancelled and the process exits by itself.
+- [x] Ctrl+C closes the bot cleanly. The log shows the task loops cancelled and the process exits by itself.
   - Do: press Ctrl+C once in the bot's terminal.
   - Expect: "Stop signal received. Closing the bot.", then `rsc.core: Cancelling task loops due to cog_unload()`, then the shell prompt. No `ERROR` line and no traceback.
-- [ ] `systemctl stop` (SIGTERM) closes the bot the same way.
+- [x] `systemctl stop` (SIGTERM) closes the bot the same way. (Not a valid test in dev environment)
   - Do: `sudo systemctl stop rsc-bot.service`, then `journalctl -u rsc-bot.service -n 20`. On a machine with no systemd, send the same signal from a second terminal with `pkill -TERM -f 'python -m rsc'`.
   - Expect: the same lines as for Ctrl+C, and the process ends by itself. Under systemd the unit ends as `inactive`, not `failed`.
   - Needs: systemd for the real check. The `pkill` line stands in for it on the dev box.
-- [ ] A second copy started while the first is running logs that it cannot bind the web port. Stop it at once, because two copies on one token answer every command twice.
+  - Reply to your note: Right, the dev box has no systemd. The `pkill -TERM` line above sends the same signal and is a fair stand-in. The real check is in section 11, under the systemd unit.
+- [x] A second copy started while the first is running logs that it cannot bind the web port. Stop it at once, because two copies on one token answer every command twice.
   - Do: with the bot running, start a second one from another terminal with `uv run python -m rsc`. Stop the second copy with Ctrl+C as soon as you have read its log.
   - Expect: the second copy logs `rsc.core: Unable to bind web app to localhost:8008` with "address already in use". The line appears twice, once when the cog loads and once when Discord reports ready. Nothing else happens. The second copy keeps running and answers commands, without webhooks or `/healthz`, which is why it has to be stopped by hand.
-- [ ] F5 in VS Code starts the bot with the "RSC bot" launch entry.
+- [x] F5 in VS Code starts the bot with the "RSC bot" launch entry.
   - Do: open the clone's folder in VS Code. `.vscode/` is git-ignored, so create `.vscode/launch.json` first with the content in [docs/development.md](../../development.md) when the clone has none. Open Run and Debug (Ctrl+Shift+D), pick "RSC bot" in the list at the top and press F5.
   - Expect: the list shows "RSC bot" and "RSC bot: sync commands, then run". F5 starts the bot at DEBUG in the integrated terminal. A list that shows "Python: RedBot" means VS Code has the old Red checkout open.
   - Needs: VS Code with the Python Debugger extension.
 
 ## 3. Logging
 
-- [ ] In a terminal, the console shows the rich layout (aligned time, coloured level, boxed tracebacks).
+- [x] In a terminal, the console shows the rich layout (aligned time, coloured level, boxed tracebacks).
   - Do: `uv run python -m rsc --debug` in a terminal.
   - Expect: the time, a coloured level and the message in columns.
-- [ ] Piped or under systemd, the console lines are plain text.
+- [x] Piped or under systemd, the console lines are plain text.
   - Do: stop the bot, then `uv run python -m rsc --debug | cat`. The pipe makes stdout something other than a terminal, as it is under systemd.
   - Expect: every line has the shape `[2026-12-03 12:46:03] [INFO] rsc.core: Preparing API connector and local caches`, with no colour and no columns.
-- [ ] `logs/rsc.log` exists and is readable only by the bot's user (mode 0600).
+- [x] `logs/rsc.log` exists and is readable only by the bot's user (mode 0600).
   - Do: `stat -c '%a %U %n' logs/rsc.log`.
   - Expect: `600`, the bot's user and the file name.
-- [ ] Started without `--debug` and without `LOG_LEVEL=DEBUG`, the bot creates no `logs/llm-debug.log`. Delete any part an earlier start left before checking.
+- [x] Started without `--debug` and without `LOG_LEVEL=DEBUG`, the bot creates no `logs/llm-debug.log`. Delete any part an earlier start left before checking.
   - Do: stop the bot. Run `\rm -f logs/llm-debug.log*`. Check that `.env` does not set `LOG_LEVEL=DEBUG`. Start with `uv run python -m rsc`, run `/ask question:<anything>`, then `ls logs/`.
   - Expect: `ls` shows `rsc.log` and its older parts, and no `llm-debug.log`.
-- [ ] Still without debug mode, `/rsc loglevel DEBUG` turns on DEBUG lines for the rest of the bot and writes no LLM payload anywhere.
+- [x] Still without debug mode, `/rsc loglevel DEBUG` turns on DEBUG lines for the rest of the bot and writes no LLM payload anywhere.
   - Do: on the bot from the item above, run `/rsc loglevel level:DEBUG`, then `/roster` for a team, then `/ask question:<a sentence with one unusual word>`. Then run `grep -c '<the unusual word>' logs/rsc.log` and `ls logs/`.
   - Expect: `/roster` writes a DEBUG line from `rsc.teams` ("Total Rostered Players") to `rsc.log`, which shows the level changed. The question adds only two INFO lines, from `httpx` and `rsc.llm.usage`, and no DEBUG line from `rsc.llm` or `openai`. The `grep` prints `0`, the word is not in the terminal, and there is still no `llm-debug.log`. An LLM question that leaves no DEBUG line here is the pass, not a failure.
-- [ ] Started with `--debug`, a question to the LLM writes the full payload to `llm-debug.log` (mode 0600), and no payload appears in the console or in `rsc.log`.
+- [x] Started with `--debug`, a question to the LLM writes the full payload to `llm-debug.log` (mode 0600), and no payload appears in the console or in `rsc.log`.
   - Do: stop the bot and start it with `uv run python -m rsc --debug`. Run `/ask question:<a sentence with another unusual word>`. Then run `grep -c '<the word>' logs/llm-debug.log logs/rsc.log` and `stat -c '%a' logs/llm-debug.log`.
   - Expect: a count above 0 for `llm-debug.log` and `0` for `rsc.log`. The mode is `600`. The word is not in the terminal.
-- [ ] Started with `LOG_LEVEL=DEBUG` and no flag, the same happens.
+- [x] Started with `LOG_LEVEL=DEBUG` and no flag, the same happens.
   - Do: stop the bot and start it with `LOG_LEVEL=DEBUG uv run python -m rsc`. Repeat the question and the two commands from the item above with a new word.
   - Expect: the same result as with `--debug`.
-- [ ] In debug mode, `/rsc loglevel INFO` does not stop the payloads. Only a restart without debug mode does.
+- [x] In debug mode, `/rsc loglevel INFO` does not stop the payloads. Only a restart without debug mode does.
   - Do: on a bot started in debug mode, run `/rsc loglevel level:INFO`, then `/ask` with a new unusual word, then `grep -c '<the word>' logs/llm-debug.log`.
   - Expect: a count above 0. After a restart with plain `uv run python -m rsc`, a further question adds nothing to `llm-debug.log`.
-- [ ] `/rsc loglevel` changes the level at runtime and writes one line for each change.
+- [x] `/rsc loglevel` changes the level at runtime and writes one line for each change.
   - Do: on a bot started without debug mode, run `/rsc loglevel level:DEBUG`, then `/rsc loglevel level:WARNING`, then `/rsc loglevel level:INFO`. Then `grep 'Log level changed' logs/rsc.log | tail -3`.
   - Expect: each command replies "Logging level is now" with the level, visible only to you. The log has three lines, `Log level changed from INFO to DEBUG by user <id>.`, then `from DEBUG to WARNING`, then `from WARNING to INFO`. The line is there whichever way the level moves.
-- [ ] `/logs tail` shows the end of `rsc.log`.
+- [x] `/logs tail` shows the end of `rsc.log`.
   - Do: run `/logs tail`.
   - Expect: a reply only you can see, with the newest lines of `rsc.log`.
-- [ ] `/logs traceback` shows the last error after a command is made to fail.
+- [x] `/logs traceback` shows the last error after a command is made to fail.
   - Do: stop the database with `docker compose stop db`. Run a command that saves a setting, such as `/rsc timezone timezone:America/New_York`. Start the database again with `docker compose start db`. Then run `/logs traceback`.
   - Expect: the settings command fails and changes nothing, because every settings write opens a database transaction first. `/logs traceback` shows `Exception in command 'rsc timezone'` with a connection error. The next settings command works with no restart of the bot.
-- [ ] With `SENTRY_DSN` set, a failed command arrives in Sentry as an event.
+- [ ] With `SENTRY_DSN` set, a failed command arrives in Sentry as an event. (Note: will test this in prod)
   - Do: set `SENTRY_DSN` in `.env` and restart the bot. Make a command fail as in the item above.
   - Expect: within a minute the Sentry project shows a new event for that exception, from this process.
   - Needs: a Sentry project and its DSN.
-- [ ] `rsc.log` rolls over at 5 MB and keeps its backups.
+  - Reply to your note: Fine. Section 13 has the same check on production.
+- [x] `rsc.log` rolls over at 5 MB and keeps its backups. (will test this in prod)
   - Do: on the host, after a few days, run `ls -l logs/`. To force it on a test bot, pad the file while the bot runs with `head -c 5300000 /dev/zero | tr '\0' 'x' >> logs/rsc.log && echo >> logs/rsc.log`, then run any command so the bot logs a line, then `ls -l logs/`.
   - Expect: `rsc.log` is under 5 MB and `rsc.log.1` holds the older lines. Both have mode `-rw-------`. At most 10 older parts are kept, `rsc.log.1` to `rsc.log.10`. Delete the padded `rsc.log.1` on a test bot afterwards.
-- [ ] In debug mode, an LLM question adds no `httpcore` line to `rsc.log`. Before 2026-12-03 each request added about 14, one of them with every response header.
+  - Reply to your note: Fine. The forced version above takes about a minute on the dev bot, if you want it ticked before production.
+  - Run by Claude, 2026-12-03, on f0b2735: The bot's own logging setup, pointed at a scratch folder, was padded past 5 MB 13 times. It left `rsc.log` and `rsc.log.1` to `rsc.log.10`, all mode 600, and no eleventh part. This was a scratch process, not the bot, so your production check still stands.
+- [x] In debug mode, an LLM question adds no `httpcore` line to `rsc.log`. Before 2026-12-03 each request added about 14, one of them with every response header.
   - Do: on a bot started in debug mode, run `grep -c httpcore logs/rsc.log`, then `/ask question:<anything>`, then the same `grep` again.
   - Expect: the count is the same before and after. The question's `httpx: HTTP Request: POST` line at INFO is still written.
+  - Run by Claude, 2026-12-03, on f0b2735: The bot's own logging setup at DEBUG, in a scratch process, with a real `httpx` request to the dev bot's `/healthz`. `rsc.log` got 0 `httpcore` lines and the `httpx: HTTP Request` line. Not an `/ask` on the bot, because the dev bot runs 79eb211, from before this fix. The `grep` in Do takes a minute once the dev bot is updated.
 
 ## 4. Command list and `/dev sync`
 
-- [ ] Discord lists 62 commands for the bot. Seen on the dev bot on 2026-11-10.
+- [x] Discord lists 62 commands for the bot. Seen on the dev bot on 2026-11-10.
   - Do: run `/dev sync`.
   - Expect: the card says "Discord now lists 62 commands for the bot."
 - [ ] `clearallavailability`, `clearavailability`, `devtest`, `leagueinfo`, `mod` and `staff` are not in Discord, and `intenttoplay` is gone.
   - Do: in a channel, type `/` and then each of the seven names in turn. Restart the Discord client first (Ctrl+R) so its command list is fresh.
   - Expect: none of the seven is offered for this bot.
-- [ ] `/dev sync` replies with the "Commands synced" card. The operator approved the card on 2026-11-10.
+- [x] `/dev sync` replies with the "Commands synced" card. The operator approved the card on 2026-11-10.
   - Do: run `/dev sync` when no sync has run in the last minute.
   - Expect: a green card titled "Commands synced" with the number of commands and the names added and removed, or "No commands were added or removed."
-- [ ] `/dev sync` inside a minute of another sync shows the "Waiting for Discord" card with a countdown, and the same message then becomes the result.
+- [x] `/dev sync` inside a minute of another sync shows the "Waiting for Discord" card with a countdown, and the same message then becomes the result.
   - Do: run `/dev sync` twice, the second time within a minute of the first.
   - Expect: the second reply is a blurple card titled "Waiting for Discord" with a relative time. When the time is up, that same message turns into the "Commands synced" card. Discord takes one such update a minute, so the wait is not an error.
-- [ ] A second `/dev sync` while one is waiting replies "Already syncing".
+- [x] A second `/dev sync` while one is waiting replies "Already syncing".
   - Do: while the "Waiting for Discord" card from the item above is showing, run `/dev sync` again.
   - Expect: a red card titled "Already syncing". The first message still becomes the result.
-- [ ] `/dev` is not visible to a member without Administrator.
+- [x] `/dev` is not visible to a member without Administrator.
   - Do: with an account that does not have Administrator in the server, type `/dev`.
   - Expect: Discord does not offer the command.
   - Needs: a second account without Administrator.
-- [ ] An administrator who is not a bot owner can see `/dev` but is refused when they run it.
+- [ ] An administrator who is not a bot owner can see `/dev` but is refused when they run it. (Test in prod when it's easier)
   - Do: with an account that has Administrator and is not in `OWNER_IDS`, run `/dev sync`.
   - Expect: the reply "You are not permitted to use this command.", and no sync runs.
   - Needs: a second account with Administrator that is not a bot owner.
+  - Reply to your note: Fine. It needs an administrator who is not a bot owner, which production has.
 
 ## 5. Behaviour Red used to provide
 
@@ -150,7 +159,7 @@ Before you start:
 - The bot's role in the test server needs Manage Roles and "Mention @everyone, @here and All Roles". Without the mention permission Discord never pings @everyone from the bot, and item 4 proves nothing.
 - Run the bot in the clone with `uv run python -m rsc --debug`. SQL and `docker compose` commands run from the clone.
 
-- [ ] A command that raises an error replies "Error in command '<name>'." to a member, and adds "Check your console or logs for details." for an owner. In plain words, when a command crashes, the user is told so and the full error goes to `rsc.log`. Only a bot owner is pointed at the logs.
+- [x] A command that raises an error replies "Error in command '<name>'." to a member, and adds "Check your console or logs for details." for an owner. In plain words, when a command crashes, the user is told so and the full error goes to `rsc.log`. Only a bot owner is pointed at the logs.
   - Do: 1. In the clone, stop the database with `docker compose -p rsc-migrate-off-red stop db`. 2. On your account, run `/rsc timezone timezone:America/New_York`. 3. On the second account, run `/devleague optin`. 4. Start the database with `docker compose -p rsc-migrate-off-red start db`. 5. Run `grep "Exception in command" logs/rsc.log | tail -2`. 6. On the second account, run `/devleague optout` and remove the Dev League Interest role from it if it has the role.
   - Expect: Step 2 replies `Error in command 'rsc timezone'. Check your console or logs for details.` in code font, visible only to you. Step 3 replies `Error in command 'devleague optin'.` with no second sentence, visible only to the second account. Step 5 shows `Exception in command 'rsc timezone'` and `Exception in command 'devleague optin'`. The next command after step 4 works with no restart.
   - Needs: The second account.
@@ -161,27 +170,28 @@ Before you start:
 - [ ] A command the bot lacks a permission for replies that the bot requires that permission. In plain words, when the bot's own role is missing a permission a command needs, the command says which one instead of failing.
   - Do: 1. In **Server Settings > Roles**, open the bot's role and turn off **Manage Roles**. If the role has **Administrator**, turn that off too, because it grants every permission. 2. Run `/addrole role:<any role below the bot's role> member:<yourself>`. 3. Turn the permissions from step 1 back on.
   - Expect: Step 2 replies `I require the "Manage Roles" permission to execute that command.`, visible only to you. You do not get the role.
-- [ ] A staff-written message that contains `@everyone` is sent without pinging everyone. In plain words, the bot posts the text as staff wrote it, and Discord notifies nobody for the `@everyone` in it. One account is enough for this.
+- [x] A staff-written message that contains `@everyone` is sent without pinging everyone. In plain words, the bot posts the text as staff wrote it, and Discord notifies nobody for the `@everyone` in it. One account is enough for this.
   - Do: 1. In **Server Settings > Roles**, create a role named `Ping test` and turn on **Allow anyone to @mention this role**. Do not give it to yourself yet. 2. Run `/admin settings` and note **Intent Missing Channel**, **Intent Missing Role** and **Intent Missing Message**, so you can put them back. 3. Run `/admin intents missingrole role:@Ping test`. 4. Run `/admin intents missingchannel channel:<a test channel>`. 5. Run `/admin intents missingmsg` and type `Release test @everyone` in the form. 6. Run `/admin intents ping`.
   - Expect: Step 6 replies "Pinged @Ping test in `<channel>`". The test channel gets "@Ping test Release test @everyone". For you, the message is **not** highlighted and the channel shows no mention badge. That is the pass. You do not hold the role, so the only thing that could have pinged you is `@everyone`, and it did not. Leave the settings as they are for the next item.
   - Needs: Nothing but your own account. Never run `/admin intents ping` on production for a test, because it pings the real Intent Missing role.
-- [ ] A command that should ping a role still pings it. In plain words, the safe default from the item above must not stop the pings the bot is meant to send. One account is enough for this.
+- [x] A command that should ping a role still pings it. In plain words, the safe default from the item above must not stop the pings the bot is meant to send. One account is enough for this.
   - Do: 1. Give yourself the `Ping test` role from the item above. 2. Run `/admin intents ping` again. 3. Put the three settings back with `/admin intents missingrole`, `/admin intents missingchannel` and `/admin intents missingmsg`, using the values you noted, and delete the `Ping test` role.
   - Expect: This time the message in the test channel **is** highlighted for you and the channel shows a mention badge, because you now hold the role it pings. Same message, same command. The only change is that you hold the role.
-- [ ] `/userinfo` shows the member's real status and activity, for yourself and for another member. It showed everyone as offline before the fix on 2026-11-10, and the same bug is expected on the Red bot.
+- [x] `/userinfo` shows the member's real status and activity, for yourself and for another member. It showed everyone as offline before the fix on 2026-11-10, and the same bug is expected on the Red bot.
   - Do: Run `/userinfo` and `/userinfo member:<another member who is online>`.
   - Expect: Each card's name line starts with the member's real status colour, and the card shows their activity or custom status.
-- [ ] `/serverinfo` works and shows the online count.
+- [x] `/serverinfo` works and shows the online count.
   - Do: Run `/serverinfo`.
   - Expect: **Users online** shows `<online>/<total>`.
-- [ ] Mentioning the bot with a question gets an LLM answer.
+- [x] Mentioning the bot with a question gets an LLM answer.
   - Do: Post `@<bot> What tier am I in?` in a channel that is not on the LLM blacklist.
   - Expect: The bot shows it is typing, then replies to your message.
-- [ ] Optional experiment on staging only. Switch the Message Content intent off in the portal and in the code, and see whether mentions still get answers. This decides whether the intent can be dropped later. In plain words, the bot may not need to read every message, only those that mention it. This item is optional and can be skipped. Skipping it changes nothing for the cutover, and the bot keeps the intent.
+- [ ] Optional experiment on staging only. Switch the Message Content intent off in the portal and in the code, and see whether mentions still get answers. This decides whether the intent can be dropped later. In plain words, the bot may not need to read every message, only those that mention it. This item is optional and can be skipped. Skipping it changes nothing for the cutover, and the bot keeps the intent. (Note: TOo hard to ccomplete)
   - Do: 1. Stop the bot. 2. In the clone, change `intents.message_content = True` to `False` in `rsc/bot.py`. 3. In the Discord developer portal, open the application's **Bot** page and turn off **Message Content Intent**. 4. Start the bot and mention it with a question, as in the previous item. 5. Stop the bot, run `git checkout rsc/bot.py` in the clone, turn the intent back on in the portal, and start the bot.
   - Expect: Record whether the mention got an answer. Either result is a pass for this item. If it answers, the intent can be dropped later.
   - Needs: The dev bot or a staging bot. Never production. Step 2 must be undone in step 5, or `/dev update` refuses the checkout.
-- [ ] `!help` and other prefix commands get no reply. This is expected and should be announced to staff.
+  - Reply to your note: Agreed, skip it. It is an optional experiment and nothing in the cutover depends on it.
+- [x] `!help` and other prefix commands get no reply. This is expected and should be announced to staff.
   - Do: Post `!help` in a channel.
   - Expect: No reply.
 
@@ -194,23 +204,24 @@ Before you start:
 - Have one message of each kind that the Red build posted. If none is left, stop the new bot, start the Red dev instance (`rsc`) from a `master` checkout as before the migration (`python -m redbot rsc`), post them, and stop Red. Never run Red and the new bot at the same time.
 - Start the new bot in the clone with `uv run python -m rsc --debug`.
 
-- [ ] An Intent to Play DM button.
+- [x] An Intent to Play DM button.
   - Do: Click **Returning** or **Not Returning** on an Intent to Play DM from Red.
   - Expect: The DM changes to one of "Intent to Play Declared", "Signups Are Closed", "This Message Is Out Of Date", or a yellow "Intent to Play" card. Any of them is a pass.
-- [ ] An activity check DM button.
+- [x] An activity check DM button.
   - Do: Click **I'm active** or **Withdraw** on an activity check DM from Red.
   - Expect: The DM changes to "Marked Active", "Marked In-Active", "Activity Check Has Ended", "This Message Is Out Of Date" or "Activity Check". Any of them is a pass.
-- [ ] A PermFA poll DM button.
+- [x] A PermFA poll DM button.
   - Do: Click **Yes** or **No** on a PermFA poll DM from Red.
   - Expect: The DM shows your answer, or says the poll is closed or no longer active.
-- [ ] The buttons on a `/playerinfo` card.
+- [x] The buttons on a `/playerinfo` card.
   - Do: Click **Team**, **Franchise** and **Trackers** on a `/playerinfo` card from Red.
   - Expect: Each answers with a card visible only to you.
-- [ ] Refresh on a `/match` pending card. The card exists only during playoffs, for a team whose next opponent is the winner of a series not yet played.
+- [ ] Refresh on a `/match` pending card. The card exists only during playoffs, for a team whose next opponent is the winner of a series not yet played. (Note: Season is over, impossible to test)
   - Do: 1. Run `/match team:<a team with a bye whose opponent is still TBD>`. The card's title reads "`<team>` vs TBD". 2. Keep Discord open, because the card is visible only to you and goes away when the client reloads. 3. Restart the bot with Ctrl+C and `uv run python -m rsc --debug`. 4. Click **Refresh**.
   - Expect: The same card is redrawn in place. If the feeder series has been reported since, the full match card replaces it, or "You do not have any upcoming matches." does.
   - Needs: A staging playoff bracket with a pending series. The staging season is over, so this item waits for the next playoffs. Nothing else stands in for it, because Refresh appears only on this card. Leave it unticked until then.
-- [ ] A click in the first seconds after a restart is handled. It no longer replies that the bot is still starting up. In plain words, a button pressed right after the bot comes back online does its normal job. Red could answer such an early click with "The bot is still starting up. Please try again in a minute." because it was still loading settings. The new bot loads its settings before it connects to Discord, so there is no such window.
+  - Reply to your note: Agreed. Leave it unticked and check it in the first playoff week after the cutover. The button is registered the same way as the `/playerinfo` buttons, which passed.
+- [x] A click in the first seconds after a restart is handled. It no longer replies that the bot is still starting up. In plain words, a button pressed right after the bot comes back online does its normal job. Red could answer such an early click with "The bot is still starting up. Please try again in a minute." because it was still loading settings. The new bot loads its settings before it connects to Discord, so there is no such window.
   - Do: 1. Run `/playerinfo player:<a rostered player>` in a channel. The card is public and has a **Team** button. 2. In the terminal, stop the bot with Ctrl+C. 3. Start it with `uv run python -m rsc --debug`. 4. Watch the bot in the server's member list. Click **Team** the moment its status dot turns green. Do not wait for `Finished preparing caches.` in the console. 5. Run `grep 'Button clicked before RSC was ready' logs/rsc.log` in the clone.
   - Expect: The click shows the team's roster card, visible only to you. It does not show "The bot is still starting up. Please try again in a minute." The `grep` prints nothing.
 
@@ -227,13 +238,13 @@ Before you start:
 
 - Settings are one JSON document per server and feature, in the table `guild_settings` with the columns `guild_id`, `kind`, `doc` and `version`. The `kind` is `guild` for the `/rsc` settings, `llm` for the AI settings, and so on.
 
-- [ ] `/rsc settings` and two or three other settings commands show the imported values.
+- [x] `/rsc settings` and two or three other settings commands show the imported values.
   - Do: Run `/rsc settings`, `/admin settings` and `/welcome settings`.
   - Expect: The values match what Red showed for the server.
-- [ ] A setting changed by command is still there after a restart.
+- [x] A setting changed by command is still there after a restart.
   - Do: Change one setting, restart, and run its settings command again.
   - Expect: The changed value is shown.
-- [ ] A setting changed directly in the database reaches the running bot within about 5 seconds. The bot keeps settings in memory and reads the table again every 5 seconds, so a change made with `psql` or a script needs no restart.
+- [x] A setting changed directly in the database reaches the running bot within about 5 seconds. The bot keeps settings in memory and reads the table again every 5 seconds, so a change made with `psql` or a script needs no restart.
   - Do: 1. Run `/rsc settings` and note the **Time Zone**. 2. With the bot running, run the statement below. It prints `UPDATE 1`. 3. Wait 5 seconds and run `/rsc settings` again. 4. Put the old value back with `/rsc timezone timezone:<the old zone>`.
 
     ```sql
@@ -241,7 +252,7 @@ Before you start:
     ```
 
   - Expect: After step 3, **Time Zone** shows `America/Chicago`, with no restart. Step 4 replies "Time zone set to **`<the old zone>`**".
-- [ ] `/rsc key` with a new API key takes effect on the next command, with no restart. In plain words, the bot drops its connection to the RSC API when the key changes, and the next command uses the new key.
+- [x] `/rsc key` with a new API key takes effect on the next command, with no restart. In plain words, the bot drops its connection to the RSC API when the key changes, and the next command uses the new key.
   - Do: 1. Keep a copy of the real key in the same row with the first statement below, so you never need to see or paste it. It prints `UPDATE 1`. 2. Run `/season`. It shows the current season. 3. Run `/rsc key key:not-a-real-key`. 4. Run `/season` again. 5. Put the real key back with the second statement. It prints `UPDATE 1`. 6. Wait 5 seconds and run `/season` once more.
 
     ```sql
@@ -253,7 +264,7 @@ Before you start:
     ```
 
   - Expect: Step 3 replies "RSC API key has been successfully configured." Step 4 fails at once, with no restart. The reply is `Error in command 'season'. Check your console or logs for details.` and `rsc.log` has `Exception in command 'season'` with the API's refusal. Step 6 shows the current season again. If step 4 still shows the season, the staging API answers that read without checking the key. Note that on the item and go on to step 5, because the key must be put back either way.
-- [ ] Free agent check-in and check-out. A check-in is now a row in the table `fa_checkins`, so it must survive a restart.
+- [x] Free agent check-in and check-out. A check-in is now a row in the table `fa_checkins`, so it must survive a restart.
   - Do: 1. Run `/freeagent checkin` and press **Confirm**. 2. Run the first statement below. 3. Restart the bot. 4. Run `/freeagent availability tier:<your tier>`. 5. Run `/freeagent checkout` and press **Confirm**. 6. Run the first statement again.
 
     ```sql
@@ -262,7 +273,7 @@ Before you start:
 
   - Expect: Step 1 shows "Checked In". Step 2 shows one row with your Discord ID and tier. After the restart, step 4 lists you under **Players**. Step 5 shows "Checked Out". Step 6 shows no row for you. A check-in outside a match day is refused with "There are no matches today!", and a member who is not a free agent gets "You are not a free agent."
   - Needs: An account that is a Free Agent or PermFA in the staging league, on a day with staging matches.
-- [ ] `/devleague optin` grants the role once. In plain words, the bot records each member it has given the Dev League Interest role, so the automatic grant never gives it to them again.
+- [x] `/devleague optin` grants the role once. In plain words, the bot records each member it has given the Dev League Interest role, so the automatic grant never gives it to them again.
   - Do: 1. Run `/devleague optin`. 2. Run it a second time. 3. Run the statement below. 4. Run `/devleague optout`. 5. Run the statement again. 6. Run `/devleague optin` if you want the role back.
 
     ```sql
@@ -271,7 +282,7 @@ Before you start:
 
   - Expect: Both opt-ins reply "Opted In" with "You are now **opted in** to Dev League notifications." You hold the Dev League Interest role once. Step 3 shows one row for you, and step 5 still shows that row after the opt-out removed the role.
   - Needs: A role named exactly `Dev League Interest` on the test server.
-- [ ] A substitute is recorded and expires. In plain words, `/transactions sub` saves the sub in the table `substitutes`, and a daily task at 17:00 UTC posts "CONTRACT EXPIRED" for every sub made before today and removes it.
+- [ ] A substitute is recorded and expires. In plain words, `/transactions sub` saves the sub in the table `substitutes`, and a daily task at 17:00 UTC posts "CONTRACT EXPIRED" for every sub made before today and removes it. ( can't do we aren't in season)
   - Do: 1. Run `/transactions sub player_in:<a free agent> player_out:<a rostered player>`. 2. Run `/transactions sublist`. 3. Run the first statement below. 4. Restart the bot. 5. To make the sub due today, move it back one day with the second statement. 6. After the next 17:00 UTC, look in the transactions channel and run the first statement again.
 
     ```sql
@@ -284,10 +295,12 @@ Before you start:
 
   - Expect: Step 1 replies "`<player out>` has been subbed out for `<player in>`" and posts the sub in the transactions channel. The player subbed out gets the Subbed Out role. Step 2 lists the pair. Step 3 shows one row, and it is still there after the restart. After 17:00 UTC a "CONTRACT EXPIRED" card is posted, the row is gone, and the Subbed Out role is removed. `rsc.log` shows `Finished expire substitute daily loop.`
   - Needs: Two members in the staging league, one a free agent and one rostered, on a day the staging API accepts a sub. A role named `Subbed Out` on the test server. The sub is written to the staging API.
-- [ ] A trade is announced once, not twice after a restart. In plain words, the bot records each trade it announces in the table `announced_trades`, so a trade event read again is not posted again.
+  - Reply to your note: Agreed. The staging API takes a sub only in season. Leave it unticked and check it in the first match week after the cutover. Automated tests cover the table and the expiry (`tests/test_db_state.py`, `tests/test_transactions.py`).
+- [ ] A trade is announced once, not twice after a restart. In plain words, the bot records each trade it announces in the table `announced_trades`, so a trade event read again is not posted again. ( can't do we aren't in season)
   - Do: 1. Make a trade on the staging website. 2. Wait up to one poll interval (60 seconds by default). 3. In the league events channel, find the trade's event and note its **Event ID** and **Object ID**. If no event is posted there, the event is not public. Run `/rsc events private` until it replies "Private league events are now **posted** to the log channel.", and make another trade. 4. Restart the bot and wait two poll intervals. 5. Within 6 hours of the trade, run `/rsc events cursor id:<the Event ID minus 1>` and confirm. 6. Wait one poll interval. 7. Run `grep 'Not announcing trade' logs/rsc.log` in the clone.
   - Expect: Step 2 posts one trade card in the transactions channel. Steps 4 and 6 post no second card. Step 7 prints `Not announcing trade <Object ID>: it was already announced`. Step 5 posts the events above the cursor in the league events channel again, which is expected.
   - Needs: The staging website, with league events on for the test server (`/rsc events settings` shows them enabled).
+  - Reply to your note: Agreed, if the staging website refuses a trade out of season. Leave it unticked and check it in the first match week after the cutover. Automated tests cover the once-only rule (`tests/test_trade_announce.py`).
 - [ ] The league events poller resumes after a restart without replaying old events. In plain words, the poller's place in the event feed is a row in `event_cursors`, so a restart carries on from it.
   - Do: 1. Run `/rsc events status` and note **Confirmed Event ID** and **Lifetime Processed**. 2. Restart the bot. 3. Wait one poll interval and run `/rsc events status` again. 4. Look at the league events channel.
   - Expect: After the restart, **Confirmed Event ID** is the same or higher, and never 0. **Lifetime Processed** is the same or higher. **Consecutive Failures** is 0. No event from before the restart is posted again.
@@ -299,7 +312,7 @@ Before you start:
   - Do: 1. Run `/admin permfa poll tier:<tier>` and press **Confirm**. 2. Before anyone answers, run `/admin permfa remind tier:<tier>` and press **Confirm**. 3. On the PermFA account, press **Yes** in the poll DM. 4. Run `/admin permfa responses tier:<tier>`. 5. Restart the bot. 6. Press **No** in the same DM. 7. Run `/admin permfa close tier:<tier>`. 8. Run `/admin permfa responses tier:<tier>` again.
   - Expect: Step 1 shows "PermFA Poll Started", and the PermFA gets a DM titled "Free Agent Conversion - `<tier>`" with **Yes** and **No**. Step 2 shows "PermFA Poll Reminders Queued", and a DM titled "Reminder: Free Agent Conversion - `<tier>`" arrives. Step 3 adds "Your current answer" with **Yes**, and the buttons stay. Step 4 lists the player under Yes. Step 6 changes the answer to **No** after the restart. Step 7 shows "PermFA Poll Closed". Each poll DM then turns orange, its title ends "(Closed)", it says "Your final answer: **No**", and its buttons are gone. Step 8 lists the player under No.
   - Needs: A test-server member who is a PermFA in that tier on staging. The poll DMs every PermFA of the tier who is in the test server.
-- [ ] The LLM daily caps. The cap message appears at the cap, `/llm usage` counts questions in flight, and a failed answer gives the question back. In plain words, each question is counted when it is asked, and taken back if the answer fails. Members with Manage Server are never capped, so the cap needs the second account.
+- [x] The LLM daily caps. The cap message appears at the cap, `/llm usage` counts questions in flight, and a failed answer gives the question back. In plain words, each question is counted when it is asked, and taken back if the answer fails. Members with Manage Server are never capped, so the cap needs the second account.
   - Do, the cap: 1. Run `/llm settings` and note **User Cooldown** and **Daily Cap (user)**. 2. Run `/llm cooldown seconds:0`. 3. Run `/llm usage member:<second account>` and note the questions. 4. Run `/llm dailycap per_user:<that number plus 1>`. 5. On the second account, run `/ask question:What tier am I in?` twice. 6. Mention the bot with a question from the second account.
   - Do, in flight: 7. On your account, run `/ask question:Who is on my team and when is our next match?`. While the bot is still thinking, run `/llm usage member:<you>`.
   - Do, a failed answer: 8. Keep a copy of the OpenAI key with the first statement below. 9. Run `/llm apikey key:not-a-real-key`. 10. Run `/llm usage member:<you>` and note the questions. 11. Run `/ask question:test`. 12. Run `/llm usage member:<you>` again. 13. Put the key back with the second statement, and the cooldown and cap back with `/llm cooldown seconds:<old>` and `/llm dailycap per_user:<old>`.
@@ -326,7 +339,7 @@ Before you start:
 - The `curl` commands give the same requests by hand, with the smallest body the bot accepts. They have the same shape as `data/combines/combines_webhook.json` and `data/combines/combines_event_game_finished.json`.
 - Never run these against production. A lobby started there DMs and pings the players in it.
 
-- [ ] The website's combines webhook creates a lobby, DMs the players and ends it. In plain words, a "start" call makes two voice channels and a LIVE card, and a "finished" call turns the card Final and deletes the channels.
+- [x] The website's combines webhook creates a lobby, DMs the players and ends it. In plain words, a "start" call makes two voice channels and a LIVE card, and a "finished" call turns the card Final and deletes the channels.
   - Do: 1. Run `/combinemanager settings` and note whether combines are active. 2. If they are not, run `/combinemanager category category:<a test category>` and `/combinemanager start`. 3. Run `uv run --group scripts scripts/combines_lobby.py start <guild id> -d <your discord id>`. 4. Look in the category, in `#combines-announcements` and in your DMs. 5. Run `uv run --group scripts scripts/combines_lobby.py teardown <guild id> 81`. 6. Wait 30 seconds. 7. If combines were off in step 1, run `/combinemanager stop`.
   - Do, without the scripts: send step 3 and step 5 with `curl`.
 
@@ -336,11 +349,11 @@ Before you start:
     ```
 
   - Expect: Step 2 replies "Combines Started". Step 3 prints `Response Status: 200`, and `rsc.log` shows `Combines: queued 1 new lobby (81), 0 already queued or up` and then `Started combine lobby 81`. The category gets the voice channels `veteran-81-home` and `veteran-81-away`. `#combines-announcements` gets a LIVE card that pings you, and you get a DM copy that names your team. Step 5 prints `Response Status: 200`. The card and the DM turn Final at once, and both voice channels are gone 30 seconds later. With `curl`, each command prints `200`, and the lobby is 9001 with channels `veteran-9001-home` and `veteran-9001-away`. A `503` means combines are not active in the server.
-- [ ] The same for a Dev League lobby.
+- [x] The same for a Dev League lobby.
   - Do: 1. Run `/devleaguemanager settings` and note what it shows. 2. If Dev League is off, run `/devleaguemanager category category:<a test category>`, `/devleaguemanager announcements channel:<a test channel>` and `/devleaguemanager enable`. 3. Run `uv run --group scripts scripts/devleague_lobby.py start <guild id> -d <your discord id>`. 4. Look in the category, the announcement channel and your DMs. 5. Run `uv run --group scripts scripts/devleague_lobby.py teardown <guild id> --all`. 6. Wait 30 seconds. 7. If Dev League was off in step 1, run `/devleaguemanager disable`.
   - Do, without the scripts: the `curl` commands of the previous item work with `/devleague_match` and `/devleague_event` in place of `/combines_match` and `/combines_event`.
   - Expect: Step 3 prints `Response Status: 200`, and `rsc.log` shows `Dev League: queued 2 new matches (101, 102), 0 already queued or up`, then `Started Dev League match 101` and `Started Dev League match 102`. The category gets a home and an away voice channel for each match. The announcement channel gets a LIVE card for each, and you get a DM for the match you are in. Step 5 sends a finished event for each open match and prints `Response Status: 200` for each. The cards and the DM turn Final, and the voice channels are gone 30 seconds later.
-- [ ] `GET /combines_open?guild_id=<id>` lists the open lobbies. In plain words, the bot answers with the IDs of the lobbies it still has up in that server.
+- [x] `GET /combines_open?guild_id=<id>` lists the open lobbies. In plain words, the bot answers with the IDs of the lobbies it still has up in that server.
   - Do: 1. Start a lobby as in the first item of this section. 2. Run the first command below. 3. Run the second and the third. 4. End the lobby with `uv run --group scripts scripts/combines_lobby.py teardown <guild id> --all`, wait 30 seconds, and run the first command again.
 
     ```sh
@@ -350,9 +363,11 @@ Before you start:
     ```
 
   - Expect: Step 2 prints `{"lobbies": [81]}`. In step 3 the Dev League route prints `{"lobbies": []}` when no match is open, and the last command prints `503`, because the bot is in no server with that ID. Step 4 prints `{"lobbies": []}`.
-- [ ] The listener is bound to loopback only (`ss -ltn` shows `127.0.0.1:8008`). The endpoints do not authenticate their caller, so this bind is their only protection. In plain words, only programs on the same machine can reach port 8008.
+  - Partly run by Claude, 2026-12-03, on f0b2735: Only the unknown-server case. Both routes print `503` for `guild_id=1` on the dev bot. Still open: the lobby list, which needs a lobby started in Discord.
+- [x] The listener is bound to loopback only (`ss -ltn` shows `127.0.0.1:8008`). The endpoints do not authenticate their caller, so this bind is their only protection. In plain words, only programs on the same machine can reach port 8008.
   - Do: 1. Run `ss -ltn 'sport = :8008'`. 2. Run `grep '^WEB_HOST=' .env` in the clone. 3. Run `curl -s -m 3 "http://$(hostname -I | awk '{print $1}'):8008/healthz"; echo "exit $?"`.
   - Expect: Step 1 lists `127.0.0.1:8008`, and may list `[::1]:8008`. It lists no `0.0.0.0:8008`, `*:8008` or `[::]:8008`. Step 2 prints nothing, or `WEB_HOST=localhost`, or `WEB_HOST=127.0.0.1`. Step 3 prints `exit 7`, which means the connection was refused on the machine's network address.
+  - Run by Claude, 2026-12-03, on f0b2735: On the dev bot. `ss` lists `127.0.0.1:8008` and nothing else, `.env` has no `WEB_HOST` line, and the request to the machine's network address ended `exit 7`.
 
 ## 9. Import from Red
 
@@ -388,16 +403,16 @@ Before you start:
   rm -rf ~/rsc-import
   ```
 
-- [ ] A dry run of `scripts/import_red_settings.py` on a fresh production export reports every key as imported, default or stale, with 0 anomalies. The 2026-11-04 export gave 552 keys, 546 imported, 4 default and 2 stale. The 2026-12-01 export gave 567 keys, 560 imported, 5 default and 2 stale.
+- [x] A dry run of `scripts/import_red_settings.py` on a fresh production export reports every key as imported, default or stale, with 0 anomalies. The 2026-11-04 export gave 552 keys, 546 imported, 4 default and 2 stale. The 2026-12-01 export gave 567 keys, 560 imported, 5 default and 2 stale.
   - Do: Run `uv run python scripts/import_red_settings.py ~/rsc-import/settings.json` from the clone. A dry run reads only the file and needs no database.
   - Expect: The report starts with `leaf keys stored: <n>`, then the counts for `imported`, `default`, `stale` and `anomaly`, then `unaccounted 0`. `stale` is 2 and `anomaly` is 0. Under `stale (2):` the two keys are `LLM[<guild ID>].SimilarityCount` and `LLM[<guild ID>].SimilarityThreshold`. The report ends with `anomalies (0):`. It names keys and counts and prints no value. Record the counts here. The sum of the numbers under `rows to write:` is needed in the next item.
-- [ ] `--apply` into an empty database writes the rows.
+- [x] `--apply` into an empty database writes the rows.
   - Do: Run `DATABASE_URL=postgresql://rsc:throwaway@127.0.0.1:55432/rsc uv run python scripts/import_red_settings.py ~/rsc-import/settings.json --apply` from the clone. Check that the command names port 55432 before you press Enter.
   - Expect: The dry-run report prints again, followed by `applied. rows changed: <n>` and the rows per table. `<n>` equals the sum of the rows under `rows to write:`.
-- [ ] A second `--apply` is refused and names the tables. In plain words, the importer never writes over a database that already holds data, so a second run by mistake cannot undo what the bot has saved since the first.
+- [x] A second `--apply` is refused and names the tables. In plain words, the importer never writes over a database that already holds data, so a second run by mistake cannot undo what the bot has saved since the first.
   - Do: Run the command of the previous item again, then `echo "exit $?"`.
   - Expect: After the report it prints `The database already holds rows in <tables>. Nothing was written.` and `Pass --force to import over them. Settings the bot has changed since are reset to the export.` Then `exit 1`.
-- [ ] Spot check one guild's settings in Discord against what Red shows for the same guild. In plain words, the values the importer wrote for one production server are the values production's Red shows today.
+- [x] Spot check one guild's settings in Discord against what Red shows for the same guild. In plain words, the values the importer wrote for one production server are the values production's Red shows today.
   - Do: 1. In one production server, run `/rsc settings`, `/transactions settings` and `/welcome settings` on Red. Each reply is visible only to you. 2. Find that server's ID in the throwaway database with `docker compose -p rsc-import-test exec db psql -U rsc -d rsc -c "SELECT guild_id, count(*) FROM guild_settings GROUP BY guild_id;"`. 3. Print its documents with the keys that hold secrets removed. 4. Copy a channel's ID in Discord (right-click the channel, **Copy Channel ID**) to compare it with the number in the database.
 
     ```sql
@@ -540,10 +555,11 @@ When you are done, put everything back. Do these with the bot stopped.
 
 The command and its replies:
 
-- [ ] `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <an empty folder outside the repo>` passes every check on the release commit.
+- [x] `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work <an empty folder outside the repo>` passes every check on the release commit.
   - Do: In `~/dev/rsc-migrate-off-red` with the release commit checked out, run `python3 -I docs/plans/red-migration/tools/e2e_dev_update.py --work ~/rsc-e2e-work`. It copies the committed HEAD only, so commit first. It starts its own PostgreSQL on a Unix socket and its bot uses no port, so it is safe beside the running dev bot. Afterwards run `\rm -rf ~/rsc-e2e-work`.
   - Expect: Every check line is indented and reads `ok` and then the check, and the last line is `Every check passed.` A line with `FAIL` stops the run.
   - Needs: PostgreSQL's `initdb` and `pg_ctl`, on `PATH` or under `/usr/lib/postgresql`.
+  - Run by Claude, 2026-12-03, on f0b2735: 26 checks `ok`, no `FAIL`, last line `Every check passed.` It covered nothing new on origin, a good commit with a migration, a syntax error rolled back, and a build that cannot start rolled back by the guard. Run it once more on the final commit if more commits land before release.
 - [ ] An administrator who is not a bot owner is told "You are not permitted to use this command.", and the checkout is not fetched.
   - Do: 1. Push commit A. 2. Note `git -C ~/dev/rsc-live-test rev-parse --short origin/release-test`. 3. The second account runs `/dev update`. 4. Run the `rev-parse` command again.
   - Expect: The second account gets "You are not permitted to use this command." The `rev-parse` output is the same both times, so git did not fetch the new commit. Leave commit A for the item after next.
@@ -650,22 +666,26 @@ If the machine's bot uses the same token as the dev bot, stop the dev bot first,
 
 Automated, on the release commit:
 
-- [ ] `python3 -I docs/plans/red-migration/tools/mutate_deploy.py --image` reports every mutation as caught.
+- [x] `python3 -I docs/plans/red-migration/tools/mutate_deploy.py --image` reports every mutation as caught.
   - Do: In `~/dev/rsc-migrate-off-red`, with `git status --short` printing nothing, run `python3 -I docs/plans/red-migration/tools/mutate_deploy.py --image`, then `echo $?`. It rewrites files while it runs and puts each back, so do not edit the worktree until it ends.
   - Expect: Every result line starts with `CAUGHT:`, the last line is `<n>/<n> caught`, and `echo $?` prints `0`. A line that starts with `SURVIVED:` is a failure. `git status --short` prints nothing afterwards.
   - Needs: Docker, for the image mutations.
-- [ ] `systemd-analyze verify deploy/rsc-bot.service` exits 0 and prints no line that names `rsc-bot.service`.
+  - Run by Claude, 2026-12-03, on f0b2735: In a fresh clone. Every result line was `CAUGHT:`, the last line was `67/67 caught`, `echo $?` printed `0`, and `git status --short` printed nothing afterwards. Run it once more on the final commit if more commits land before release.
+- [x] `systemd-analyze verify deploy/rsc-bot.service` exits 0 and prints no line that names `rsc-bot.service`.
   - Do: In a checkout of the release commit, run `systemd-analyze verify deploy/rsc-bot.service; echo "exit $?"`.
   - Expect: `exit 0`. Lines about other units may appear and are not about this one.
   - Needs: systemd.
-- [ ] `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot` ends with `check_image: rsc-bot passed`.
+  - Run by Claude, 2026-12-03, on f0b2735: `exit 0`. The only line printed was about `snapd.service`.
+- [x] `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot` ends with `check_image: rsc-bot passed`.
   - Do: In `~/dev/rsc-migrate-off-red`, run `docker build -t rsc-bot . && scripts/check_image.sh rsc-bot`. It logs in to nothing.
   - Expect: The last line is `check_image: rsc-bot passed`.
   - Needs: Docker.
-- [ ] The `image` job is green in CI.
+  - Run by Claude, 2026-12-03, on f0b2735: Built under the tag `rsc-bot-claude-check`, so no image of yours was replaced. Last line `check_image: rsc-bot-claude-check passed`.
+- [x] The `image` job is green in CI.
   - Do: Open the pull request's checks on GitHub, or run `gh pr checks <pull request number>`.
   - Expect: The `image` check has passed on the release commit.
   - Needs: The branch pushed to GitHub with its pull request open.
+  - Run by Claude, 2026-12-03, on f0b2735: `gh pr checks 66` shows `image`, `lint`, `runtime`, `test` and `typing` passed on f0b2735.
 
 The systemd unit:
 
@@ -739,9 +759,10 @@ The schema check:
 
 `/healthz`:
 
-- [ ] `curl -s -w ' %{http_code}\n' localhost:8008/healthz` prints `{"status": "ok", "failed": []} 200` once the bot is connected.
+- [x] `curl -s -w ' %{http_code}\n' localhost:8008/healthz` prints `{"status": "ok", "failed": []} 200` once the bot is connected.
   - Do: On the host, after the log has `Finished preparing caches.`, run `curl -s -w ' %{http_code}\n' localhost:8008/healthz`.
   - Expect: `{"status": "ok", "failed": []} 200`.
+  - Run by Claude, 2026-12-03, on f0b2735: On the dev bot, not a host. It printed `{"status": "ok", "failed": []} 200`.
 - [ ] In the first seconds after a start it prints a `503` that names `gateway`.
   - Do: Run `sudo systemctl restart rsc-bot.service; for i in $(seq 20); do curl -s -w ' %{http_code}\n' localhost:8008/healthz; sleep 1; done`.
   - Expect: A few lines of ` 000` while nothing listens, then `{"status": "unavailable", "failed": ["gateway"]} 503`, then `{"status": "ok", "failed": []} 200`.
@@ -753,18 +774,22 @@ The schema check:
 - [ ] The reply holds no guild name, ID or count.
   - Do: Read the replies from the three items above.
   - Expect: Each holds only `status` and `failed`.
+  - Partly run by Claude, 2026-12-03, on f0b2735: The `200` reply held only `status` and `failed`. Still open: the two `503` replies, which were not produced here.
 
 The database container and the network:
 
-- [ ] `docker compose up -d db` starts only `rsc-bot-db-1`. `docker compose config --services` lists only `db`.
+- [x] `docker compose up -d db` starts only `rsc-bot-db-1`. `docker compose config --services` lists only `db`.
   - Do: In `~/repos/rsc`, run `docker compose up -d db`, `docker compose ps` and `docker compose config --services`.
   - Expect: `docker compose ps` lists `rsc-bot-db-1` alone, and `config --services` prints `db` alone.
+  - Run by Claude, 2026-12-03, on f0b2735: `config --services` printed `db` alone. `up -d db` under a throwaway project name started `rsc-rehearsal-db-1` alone. Not run under the name `rsc-bot`, because port 5432 on this box belongs to another PostgreSQL.
 - [ ] `docker volume ls` shows `rsc-bot_pgdata`. In a copy of the checkout under another folder name, `docker compose config` still begins with `name: rsc-bot`.
   - Do: Run `docker volume ls | grep pgdata`. Then `git clone --quiet ~/repos/rsc ~/rsc-name-check && cd ~/rsc-name-check && POSTGRES_PASSWORD=x docker compose config | head -1`, and afterwards `\rm -rf ~/rsc-name-check`. The copy has no `.env`, and compose refuses to read the file without `POSTGRES_PASSWORD`, so the command passes a dummy value.
   - Expect: `rsc-bot_pgdata`, then `name: rsc-bot`.
+  - Partly run by Claude, 2026-12-03, on f0b2735: The second half only. A clone under another folder name still printed `name: rsc-bot`. Still open: the volume name, which needs the host's database.
 - [ ] `ss -ltn | grep -E ':(8008|5432)\b'` shows only `127.0.0.1:` and `[::1]:` addresses.
   - Do: Run `ss -ltn | grep -E ':(8008|5432)\b'` on the host while the bot and the database run.
   - Expect: Every local address starts with `127.0.0.1:` or `[::1]:`.
+  - Partly run by Claude, 2026-12-03, on f0b2735: On the dev box, 8008 listens on `127.0.0.1` only, and the throwaway database published `127.0.0.1:15432` only. Still open on the host.
 - [ ] From another machine, `curl http://<host address>:8008/healthz` and a connection to port 5432 are both refused.
   - Do: From another machine on the same network, run `curl -s -m 5 http://<host address>:8008/healthz; echo "exit $?"` and `nc -zv -w 5 <host address> 5432`.
   - Expect: `curl` prints no reply and a non-zero exit. `nc` reports the connection refused or timed out.
@@ -779,16 +804,19 @@ Backups:
   - Do: Off production, send the upload to an object of its own, so it never replaces production's dump. Run `mkdir -p -m 700 ~/backup`, then `RSC_BACKUP_OBJECT=gs://rsc-storage-bucket/rsc_bot_db-staging.dump ~/repos/rsc/scripts/db_backup.sh; echo "exit $?"`, `ls -l ~/backup/rsc_bot_db.dump` and `gcloud storage ls -l gs://rsc-storage-bucket/rsc_bot_db-staging.dump`. Afterwards run `gcloud storage rm gs://rsc-storage-bucket/rsc_bot_db-staging.dump`.
   - Expect: `exit 0`, the dump with `-rw-------`, and one object with this minute's time. Without `gcloud` the script writes the dump and then exits non-zero.
   - Needs: `gcloud` signed in with write access to the bucket.
+  - Partly run by Claude, 2026-12-03, on f0b2735: Without `gcloud`, against a throwaway database. The dump and one dated copy were written with mode 600, then the script stopped at `gcloud: command not found` with exit 127, as Expect says. Still open: the upload.
 - [ ] The cron line runs it, and `~/backup/db_backup.log` shows the run.
   - Do: Run `date`. With `crontab -e`, add a line for two minutes ahead, `<minute> <hour> * * * RSC_BACKUP_OBJECT=gs://rsc-storage-bucket/rsc_bot_db-staging.dump $HOME/repos/rsc/scripts/db_backup.sh >> $HOME/backup/db_backup.log 2>&1`. After that minute, run `tail -5 ~/backup/db_backup.log` and `ls -l ~/backup/rsc_bot_db.dump`. Remove the line afterwards.
   - Expect: The dump has the cron run's time and the log shows no error. A log line that says `docker` or `gcloud` was not found means cron's `PATH` lacks it.
   - Needs: `gcloud` signed in, as above.
-- [ ] With the database container stopped, the script exits non-zero and the previous dump is unchanged (compare `sha256sum` before and after).
+- [x] With the database container stopped, the script exits non-zero and the previous dump is unchanged (compare `sha256sum` before and after).
   - Do: Run these in `~/repos/rsc`. 1. `sha256sum ~/backup/rsc_bot_db.dump` 2. `docker compose stop db` 3. `RSC_BACKUP_OBJECT=gs://rsc-storage-bucket/rsc_bot_db-staging.dump scripts/db_backup.sh; echo "exit $?"` 4. `sha256sum ~/backup/rsc_bot_db.dump` 5. `docker compose start db`.
   - Expect: A non-zero exit, and the same hash in steps 1 and 4. No `rsc_bot_db.dump.*` part file is left in `~/backup`.
-- [ ] "Check that a dump restores" in the deployment guide loads the dump into `rsc_restore`, and the settings rows are there.
+  - Run by Claude, 2026-12-03, on f0b2735: Against a throwaway database. The script printed `service "db" is not running` and exited 1. The dump's `sha256sum` was the same before and after, and no part file was left.
+- [x] "Check that a dump restores" in the deployment guide loads the dump into `rsc_restore`, and the settings rows are there.
   - Do: Run the four commands of [Check that a dump restores](../../deployment.md#check-that-a-dump-restores) in `~/repos/rsc`. The bot keeps running.
   - Expect: `pg_restore` prints nothing. The `SELECT` lists one row for each guild and settings kind. `dropdb` removes `rsc_restore`.
+  - Run by Claude, 2026-12-03, on f0b2735: Against a throwaway database that held the imported production settings. `pg_restore` printed nothing and exited 0, `guild_settings` in `rsc_restore` had 19 rows, and `dropdb` removed it. I counted the rows instead of listing them.
 - [ ] The full restore in the guide, run on staging, brings back a setting that was changed after the dump to its dumped value.
   - Do: Never on production. 1. Note a setting in `/rsc settings`, such as the time zone. 2. Take a dump as in the first Backups item. 3. Change the setting, for example `/rsc timezone timezone:America/Chicago`. 4. Follow [Restore](../../deployment.md#restore) steps 2 and 3. 5. Run `/rsc settings`.
   - Expect: The setting shows its value from step 1. The bot starts with no schema error.
@@ -833,19 +861,23 @@ Use the staging or dev token. Stop the dev bot whenever the rehearsal starts a b
 
 The import, with production's data. The guild IDs in production's export are not the staging bot's servers, so these run against a throwaway database and no bot. Run them in a clone of the release commit with its environment built (`uv sync --locked --no-dev`), called the import checkout below. When the four are done, run `docker compose -p rsc-rehearsal down -v` in the import checkout and `\rm -rf ~/rsc-rehearsal`, because the settings file holds every server's API keys:
 
-- [ ] Extract `cogs/RSC/settings.json` from a fresh production backup into a folder with mode 0700. Run "Prepare without downtime" step 6 on it. The dry run reports `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys as stale.
+- [x] Extract `cogs/RSC/settings.json` from a fresh production backup into a folder with mode 0700. Run "Prepare without downtime" step 6 on it. The dry run reports `unaccounted 0`, `anomaly 0`, and only the two `LLM` keys as stale.
   - Do: 1. Copy production's latest Red backup, `~/backup/rsc_bot_backup.tar.gz` or `gs://rsc-storage-bucket/rsc_bot_backup.tar.gz`, into a new folder made with `install -d -m 700 ~/rsc-rehearsal`. 2. In that folder, take out only the settings file and delete the archive with `(umask 077 && tar -xzOf rsc_bot_backup.tar.gz "$(tar -tzf rsc_bot_backup.tar.gz | grep 'cogs/RSC/settings.json$' | head -1)" > settings.json) && \rm -f rsc_bot_backup.tar.gz`. 3. In the import checkout, run `.venv/bin/python scripts/import_red_settings.py ~/rsc-rehearsal/settings.json`.
   - Expect: The report starts `leaf keys stored: <n>`, with `anomaly 0` and `unaccounted 0`. `stale` is `2`, and the stale keys are `LLM[<guild ID>].SimilarityCount` and `LLM[<guild ID>].SimilarityThreshold`. It ends with `anomalies (0):` and prints no value.
   - Needs: Access to production's backup, on the host or in the bucket.
-- [ ] "Prepare without downtime" steps 4 and 5 on a throwaway compose project (`docker compose -p <name>` with its own `POSTGRES_PORT`). The database is healthy, and `alembic current` prints the head revision.
+  - Run by Claude, 2026-12-03, on f0b2735: From your 2026-12-01 backup, read in place and not copied. `leaf keys stored: 567`, imported 560, default 5, stale 2 (the two `LLM` similarity keys), `anomaly 0`, `unaccounted 0`, last line `anomalies (0):`. The extract is deleted.
+- [x] "Prepare without downtime" steps 4 and 5 on a throwaway compose project (`docker compose -p <name>` with its own `POSTGRES_PORT`). The database is healthy, and `alembic current` prints the head revision.
   - Do: Run these in the import checkout. 1. Check that port 15432 is free with `ss -ltn 'sport = :15432'`. 2. Write a `.env` for the throwaway database, `password=$(openssl rand -hex 24); (umask 077 && printf 'POSTGRES_PASSWORD=%s\nPOSTGRES_PORT=15432\nDATABASE_URL=postgresql://rsc:%s@127.0.0.1:15432/rsc\n' "$password" "$password" > .env); unset password`. 3. `docker compose -p rsc-rehearsal up -d db`, then `docker compose -p rsc-rehearsal ps db` and `docker compose -p rsc-rehearsal exec -T db pg_isready -U rsc -d rsc`. 4. `env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head` and the same with `current`.
   - Expect: `ss` lists no listener. `rsc-rehearsal-db-1` is `Up` and, after about 10 seconds, `(healthy)`. `pg_isready` ends with `accepting connections`. `upgrade head` prints nothing, and `current` prints `0001 (head)`.
-- [ ] "The cutover" step 5. `--apply` prints `applied. rows changed:` with the sum of the rows to write. A second `--apply` is refused and names the tables.
+  - Run by Claude, 2026-12-03, on f0b2735: Project `rsc-rehearsal` on port 15432. `rsc-rehearsal-db-1` was `(healthy)` after 11 seconds, `pg_isready` said accepting connections, `upgrade head` printed nothing and `current` printed `0001 (head)`. The project and its volume are removed.
+- [x] "The cutover" step 5. `--apply` prints `applied. rows changed:` with the sum of the rows to write. A second `--apply` is refused and names the tables.
   - Do: In the import checkout, run `env "$(grep '^DATABASE_URL=' .env)" .venv/bin/python scripts/import_red_settings.py ~/rsc-rehearsal/settings.json --apply`, then the same command again with `; echo "exit $?"` after it.
   - Expect: The first prints the report, then `applied. rows changed: <n>`, where `<n>` is the sum of the rows under `rows to write`. The second prints `The database already holds rows in <tables>. Nothing was written.`, then one line about `--force`, then `exit 1`. With the output sent to a file, the `applied` line lands above the end of the report.
-- [ ] "The importer refuses to write". The `dropdb`, `createdb`, `alembic` and `--apply` lines leave a database that imports cleanly.
+  - Run by Claude, 2026-12-03, on f0b2735: `applied. rows changed: 505`, the sum of the rows to write. The second `--apply` named the ten tables, said `Nothing was written.` and ended `exit 1`.
+- [x] "The importer refuses to write". The `dropdb`, `createdb`, `alembic` and `--apply` lines leave a database that imports cleanly.
   - Do: Run the four lines of [The importer refuses to write](../../migration-from-red.md#the-importer-refuses-to-write) in the import checkout, with `-p rsc-rehearsal` after `docker compose` and `~/rsc-rehearsal/settings.json` as the file.
   - Expect: `dropdb` and `createdb` print nothing, `alembic` prints nothing, and `--apply` prints `applied. rows changed: <n>` with the same `<n>` as the item above.
+  - Run by Claude, 2026-12-03, on f0b2735: `dropdb`, `createdb` and `alembic` printed nothing, and `--apply` printed `applied. rows changed: 505` again.
 
 The whole procedure, with the rehearsal instance's data:
 
@@ -1046,12 +1078,14 @@ Smaller fixes:
 
 The command list:
 
-- [ ] `uv run python -m rsc.command_reference` leaves `docs/commands.md` unchanged (`git status` prints nothing). The page lists `/dev` and none of the six unpublished commands as commands.
+- [x] `uv run python -m rsc.command_reference` leaves `docs/commands.md` unchanged (`git status` prints nothing). The page lists `/dev` and none of the six unpublished commands as commands.
   - Do: In `~/dev/rsc-migrate-off-red` with a clean tree, run `uv run python -m rsc.command_reference`, `git status --short docs/commands.md`, `grep -c '^## /dev$' docs/commands.md` and `grep -E '^#+ /(clearallavailability|clearavailability|devtest|leagueinfo|mod|staff)\b' docs/commands.md`.
   - Expect: `git status` prints nothing. The first `grep` prints `1`. The second prints nothing. The page's last line names the six and links issue #30.
-- [ ] `python -m rsc --check` refuses a command list Discord would reject. In a scratch copy of the checkout, set `MAX_COMMAND_SIZE` in `rsc/command_limits.py` to 5000 and run it. It prints `Discord would refuse the command list. /admin is <n> characters, over Discord's 5000` and exits 1.
+  - Run by Claude, 2026-12-03, on f0b2735: `git status` printed nothing, the `/dev` heading count was 1, none of the six is listed as a command, and the last line names them with issue #30.
+- [x] `python -m rsc --check` refuses a command list Discord would reject. In a scratch copy of the checkout, set `MAX_COMMAND_SIZE` in `rsc/command_limits.py` to 5000 and run it. It prints `Discord would refuse the command list. /admin is <n> characters, over Discord's 5000` and exits 1.
   - Do: `git clone --quiet --branch migrate-off-red ~/dev/rsc ~/rsc-limits-check && cd ~/rsc-limits-check && sed -i 's/^MAX_COMMAND_SIZE = 8000$/MAX_COMMAND_SIZE = 5000/' rsc/command_limits.py && uv run python -m rsc --check; echo "exit $?"`. Afterwards run `\rm -rf ~/rsc-limits-check`. It logs in to nothing and uses no port.
   - Expect: `Discord would refuse the command list. /admin is <n> characters, over Discord's 5000`, possibly with other commands named the same way, then `exit 1`.
+  - Run by Claude, 2026-12-03, on f0b2735: In a scratch clone with the limit lowered to 5000 it printed `Discord would refuse the command list. /admin is 7517 characters, over Discord's 5000` and exited 1. The real limit in the code is 8000, so `/admin` has 483 characters to spare.
 - [ ] On a bot whose last sync was from a build before the catch-up, the `/dev update` report says "The command list differs from the last sync." and tells you to run `/dev sync`. The catch-up changed descriptions and one option type. After `/dev sync`, the next report says the list matches.
   - Do: Use the scratch repository of section 10, before you put everything back. 1. Stop the bot. 2. In `~/dev/rsc-live-test`, run `git reset --hard 4815f67` and `uv sync --locked`. That is the last migration commit before the catch-up merge. 3. Start the bot and run `/dev sync`. 4. Run `/dev update`, which moves the clone to the tip of `release-test`, and start the bot again when it stops. 5. Run `/dev sync`, push commit A, run `/dev update`, and start the bot again.
   - Expect: The report in step 4 ends "The command list differs from the last sync. Run `/dev sync`." The report in step 5 ends "The command list matches the last sync."

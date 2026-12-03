@@ -50,7 +50,7 @@ On the host: the crontab runs `db_backup.sh` daily at 09:30 and the Red backup w
 1. The morning after the cutover, check that the 09:30 database backup ran from cron (`ls -l ~/backup/rsc_bot_db.dump`, `tail -5 ~/backup/db_backup.log`).
 2. Watch the first match night. Then follow [After the rollback window](../../migration-from-red.md#after-the-rollback-window).
 3. `/dev refreshcache` and the transaction channel sort and mark were built by agents on 2026-12-03 and pass every gate on top of `master`. They reach production only through `/dev update` and `/dev sync`. Preview them on the dev bot first.
-4. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
+4. Done on 2026-12-03. The live-test clone, the worktree and the test Postgres on port 5433 are removed. `~/dev/rsc` is the dev bot now, with its own `rsc-bot` compose database on port 5433 and settings imported from the dev Red instance `rsc`.
 
 ### Decisions
 
