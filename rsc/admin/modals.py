@@ -83,6 +83,24 @@ class AgmMessageModal(discord.ui.Modal, title="AGM Promotion Message"):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
 
+class GmTransferMessageModal(discord.ui.Modal, title="GM Transfer Message"):
+    gm_msg: TextInput = TextInput(
+        label="Message to send",
+        style=discord.TextStyle.paragraph,
+        placeholder="Enter the message posted to the new GM after a franchise transfer...",
+        required=True,
+        max_length=const.GM_TRANSFER_MSG_MAX_LENGTH,
+    )
+
+    def __init__(self, current: str | None, **kwargs):
+        super().__init__(**kwargs)
+        self.gm_msg.default = current
+
+    async def on_submit(self, interaction: discord.Interaction) -> None:
+        embed = SuccessEmbed(description="GM transfer message has been configured.")
+        await interaction.response.send_message(embed=embed, ephemeral=True)
+
+
 class LeagueDatesModal(discord.ui.Modal, title="Import League Dates"):
     date_input: TextInput = TextInput(
         label="Date String",

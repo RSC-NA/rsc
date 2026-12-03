@@ -1,4 +1,4 @@
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
@@ -8,9 +8,12 @@ from rscapi.models.team_rebrand import TeamRebrand
 
 from rsc import const
 from rsc.admin.franchise import AdminFranchiseMixIn, rebrand_length_errors
+from rsc.admin.modals import GmTransferMessageModal
+from rsc.db import AdminSettings
 from rsc.exceptions import RscException
 
-from .utils import command_callback
+from .memory_store import MemoryStore
+from .utils import command_callback, subcommands
 
 
 def _create_mixin(**attrs):
@@ -155,6 +158,173 @@ class TestClearFormerAgms:
 
         assert await mixin._clear_former_agms(guild, [], agm_role=agm_role, tchannel=channel, exclude=set()) == ([], [])
         channel.set_permissions.assert_not_awaited()
+
+
+FRANCHISE = "The Ocean"
+CMD_TRANSFER = command_callback(AdminFranchiseMixIn._franchise_transfer)
+CMD_TRANSFER_MESSAGE = command_callback(AdminFranchiseMixIn._franchise_transfer_message)
+
+
+def _transfer_interaction(guild):
+    interaction = MagicMock(spec=discord.Interaction)
+    interaction.guild = guild
+    interaction.edit_original_response = AsyncMock()
+    interaction.followup = MagicMock()
+    interaction.followup.send = AsyncMock()
+    return interaction
+
+
+def _new_gm():
+    gm = _guild_member(138778232802508801)
+    gm.roles = []
+    gm.add_roles = AsyncMock()
+    gm.edit = AsyncMock()
+    return gm
+
+
+def _transaction_channel():
+    channel = _mock_channel()
+    channel.mention = "<#555>"
+    channel.send = AsyncMock()
+    return channel
+
+
+def _transfer_mixin(guild, channel, settings):
+    before = MagicMock(id=7, agms=[], gm=None)
+    after = MagicMock(prefix="OCE")
+    after.name = FRANCHISE
+    after.gm.rsc_name = "NewGM"
+    return _create_mixin(
+        store=MemoryStore(guild.id, settings),
+        franchises=AsyncMock(return_value=[before]),
+        transfer_franchise=AsyncMock(return_value=after),
+        get_franchise_transaction_channel=AsyncMock(return_value=channel),
+    )
+
+
+@pytest.fixture
+def transfer_discord():
+    """Confirm the transfer prompt and stub the role lookups, so the tests are about the channel post."""
+    with (
+        patch("rsc.admin.franchise.TransferFranchiseView") as view_cls,
+        patch("rsc.admin.franchise.utils") as utils,
+    ):
+        view = view_cls.return_value
+        view.prompt = AsyncMock()
+        view.wait = AsyncMock()
+        view.result = True
+        franchise_role = MagicMock(spec=discord.Role)
+        franchise_role.edit = AsyncMock()
+        utils.franchise_role_from_name = AsyncMock(return_value=franchise_role)
+        for getter in ("get_gm_role", "get_free_agent_role", "get_agm_role", "get_captain_role"):
+            setattr(utils, getter, AsyncMock(return_value=MagicMock(spec=discord.Role)))
+        utils.franchise_role_from_disord_member = AsyncMock(return_value=None)
+        utils.format_discord_prefix = AsyncMock(return_value="OCE | NewGM")
+        yield
+
+
+def _final_embed(interaction):
+    return interaction.edit_original_response.await_args.kwargs["embed"]
+
+
+def _field(embed, name):
+    return next(f.value for f in embed.fields if f.name == name)
+
+
+@pytest.mark.usefixtures("transfer_discord")
+class TestTransferWelcomeMessage:
+    """The transfer pings the new GM in the transaction channel, which staff used to post by hand."""
+
+    async def test_pings_the_new_gm_with_the_configured_message(self, mock_guild):
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(mock_guild, channel, AdminSettings(gm_transfer_message="Your old AGMs were removed."))
+        interaction = _transfer_interaction(mock_guild)
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, gm)
+
+        channel.send.assert_awaited_once()
+        sent = channel.send.await_args.kwargs
+        assert sent["content"] == f"{gm.mention}\n\nYour old AGMs were removed."
+        # Mentions only ping from message content with user mentions allowed
+        assert sent["allowed_mentions"].users is True
+        assert _field(_final_embed(interaction), "Welcome Message") == "Posted in <#555>"
+
+    async def test_gm_can_see_the_channel_before_the_post(self, mock_guild):
+        channel = _transaction_channel()
+        order = MagicMock()
+        order.attach_mock(channel.set_permissions, "set_permissions")
+        order.attach_mock(channel.send, "send")
+        mixin = _transfer_mixin(mock_guild, channel, AdminSettings(gm_transfer_message="Welcome"))
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, _transfer_interaction(mock_guild), FRANCHISE, gm)
+
+        calls = [name for name, args, _ in order.mock_calls if name == "send" or args[:1] == (gm,)]
+        assert calls == ["set_permissions", "send"]
+
+    async def test_unset_message_still_transfers_and_says_how_to_set_it(self, mock_guild):
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(mock_guild, channel, AdminSettings())
+        interaction = _transfer_interaction(mock_guild)
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, _new_gm())
+
+        channel.send.assert_not_awaited()
+        embed = _final_embed(interaction)
+        assert "has been transferred" in (embed.description or "")
+        assert "/admin franchise transfermessage" in _field(embed, "Welcome Message")
+
+    async def test_failed_post_is_reported_without_failing_the_transfer(self, mock_guild):
+        channel = _transaction_channel()
+        response = MagicMock(status=403, reason="Forbidden")
+        channel.send = AsyncMock(side_effect=discord.Forbidden(response, "Missing Permissions"))
+        mixin = _transfer_mixin(mock_guild, channel, AdminSettings(gm_transfer_message="Welcome"))
+        interaction = _transfer_interaction(mock_guild)
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, _new_gm())
+
+        embed = _final_embed(interaction)
+        assert "has been transferred" in (embed.description or "")
+        assert _field(embed, "Welcome Message") == "Could not post in <#555>: Missing Permissions"
+
+
+class TestTransferMessageCommand:
+    def test_registered_under_admin_franchise(self):
+        cmds = subcommands(AdminFranchiseMixIn._franchise)
+        assert cmds["transfermessage"].parameters == []
+
+    async def test_saves_the_submitted_message(self, mock_guild):
+        mixin = _create_mixin(store=MemoryStore(mock_guild.id, AdminSettings(gm_transfer_message="Old")))
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.guild = mock_guild
+        interaction.response.send_modal = AsyncMock()
+
+        with patch("rsc.admin.franchise.GmTransferMessageModal") as modal_cls:
+            modal = modal_cls.return_value
+            modal.wait = AsyncMock(return_value=False)
+            modal.gm_msg.value = "New"
+            await CMD_TRANSFER_MESSAGE(mixin, interaction)
+
+        assert modal_cls.call_args.args == ("Old",)
+        assert mixin.store.settings.get(AdminSettings, mock_guild.id).gm_transfer_message == "New"
+
+    async def test_timed_out_modal_keeps_the_old_message(self, mock_guild):
+        mixin = _create_mixin(store=MemoryStore(mock_guild.id, AdminSettings(gm_transfer_message="Old")))
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.guild = mock_guild
+        interaction.response.send_modal = AsyncMock()
+
+        with patch("rsc.admin.franchise.GmTransferMessageModal") as modal_cls:
+            modal_cls.return_value.wait = AsyncMock(return_value=True)
+            await CMD_TRANSFER_MESSAGE(mixin, interaction)
+
+        assert mixin.store.settings.get(AdminSettings, mock_guild.id).gm_transfer_message == "Old"
+
+    async def test_modal_opens_with_the_current_message(self):
+        """Editing one line should not mean retyping the whole message."""
+        assert GmTransferMessageModal("Old").gm_msg.default == "Old"
+        assert GmTransferMessageModal(None).gm_msg.default is None
 
 
 class TestRebrandLengthErrors:

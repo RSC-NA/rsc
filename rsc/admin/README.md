@@ -39,6 +39,7 @@ This module is designed for RSC admins to perform day to day league management.
 - `/admin franchise delete` - Not implemented in the RSC API yet; says so
 - `/admin franchise create` - Create a franchise
 - `/admin franchise transfer` - Transfer ownership of a franchise to a new General Manager
+- `/admin franchise transfermessage` - Configure the message posted to the new GM after a transfer
 
 ### PermFA Group
 

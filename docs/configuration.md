@@ -114,6 +114,7 @@ Each key below is a field of that module's settings document in PostgreSQL. The 
 |---|---|---|
 | `dates` | none | `/admin dates` (shown by `/dates`, read by the rules assistant) |
 | `agm_message` | none | `/admin agm message` |
+| `gm_transfer_message` | none | `/admin franchise transfermessage` |
 | `intent_channel`, `intent_missing_role`, `intent_missing_msg` | none | `/admin intents missingchannel`, `missingrole`, `missingmsg` |
 | `activity_check_missing_role` | none | `/admin inactivecheck role` |
 | `retire_audit_enabled` | `True` | `/admin retire audit` |

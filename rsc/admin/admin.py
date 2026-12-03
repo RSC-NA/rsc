@@ -85,6 +85,7 @@ class AdminMixIn(RSCMixIn):
         intent_missing_msg = self.store.settings.get(AdminSettings, guild.id).intent_missing_msg
         dates = self.store.settings.get(AdminSettings, guild.id).dates
         agm_msg = self.store.settings.get(AdminSettings, guild.id).agm_message
+        gm_transfer_msg = self.store.settings.get(AdminSettings, guild.id).gm_transfer_message
 
         # Intents
 
@@ -103,15 +104,23 @@ class AdminMixIn(RSCMixIn):
             inline=False,
         )
 
-        # AGM & Dates
+        # AGM, GM transfer & Dates
 
-        agm_msg_embed = BlueEmbed(title="Admin Dates Setting", description=dates)
-        dates_embed = BlueEmbed(title="Admin AGM Message", description=agm_msg)
+        agm_msg_embed = BlueEmbed(title="Admin AGM Message", description=agm_msg)
+        gm_transfer_embed = BlueEmbed(title="Admin GM Transfer Message", description=gm_transfer_msg)
+        dates_embed = BlueEmbed(title="Admin Dates Setting", description=dates)
 
-        await interaction.response.send_message(
-            embeds=[intent_embed, agm_msg_embed, dates_embed],
-            ephemeral=True,
-        )
+        # The 6000 character total spans every embed in a message, and each
+        # configured message can run to thousands of characters.
+        messages: list[list[discord.Embed]] = [[]]
+        for embed in (intent_embed, agm_msg_embed, gm_transfer_embed, dates_embed):
+            if messages[-1] and sum(map(len, messages[-1])) + len(embed) > EmbedLimits.Total:
+                messages.append([])
+            messages[-1].append(embed)
+
+        await interaction.response.send_message(embeds=messages[0], ephemeral=True)
+        for embeds in messages[1:]:
+            await interaction.followup.send(embeds=embeds, ephemeral=True)
 
     @_admin.command(name="dates", description="Configure the dates command output")
     async def _admin_set_dates(self, interaction: discord.Interaction):

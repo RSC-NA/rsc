@@ -14,7 +14,7 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/accolades](#accolades) | Manage player accolades and season rewards | 5 |
 | [/accounts](#accounts) | Display rocket league accounts associated with a player | 1 |
 | [/addrole](#addrole) | Add a role to the specified user | 1 |
-| [/admin](#admin) | Admin Only Commands | 72 |
+| [/admin](#admin) | Admin Only Commands | 73 |
 | [/ask](#ask) | Ask a question about RSC rules, players, teams or schedules | 1 |
 | [/assign](#assign) | Assign the current modmail to a specific group | 1 |
 | [/ballchasing](#ballchasing) | Ballchasing commands and configuration | 8 |
@@ -317,6 +317,12 @@ Transfer ownership of a franchise
 |---|---|---|---|
 | `franchise` | Text | Yes | Franchise name. Suggestions as you type |
 | `gm` | Member | Yes | General Manager |
+
+### /admin franchise transfermessage
+
+Configure the message posted to a new GM after a transfer
+
+**Who can run it:** Administrator
 
 ### /admin inactivecheck dm
 
