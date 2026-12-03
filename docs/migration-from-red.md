@@ -25,13 +25,15 @@ Run on the production host during the cutover that began on 2026-12-03:
 - Pre-flight step 6. The host had no Docker, which this page had assumed. Step 6 now holds the install. `git` 2.39.5 was in `/usr/bin` and `uv` 0.13.7 in `~/.local/bin`, both on the unit's `PATH`. `uv` knew `UV_NO_DEV`. systemd was 252, one of the versions the unit was verified under.
 - The Docker install of step 6. It gave Docker 29.10.1 with Compose v5.8.1, active and enabled at boot. After a new login the user was in the `docker` group, and `docker ps` worked without `sudo`.
 - Pre-flight step 7. Nothing listened on 5432. Red listened on `127.0.0.1:8008` and `[::1]:8008`, and the probe printed `501`.
+- Pre-flight step 8. `git ls-remote` printed `1a2243c` for `master` with no prompt, and `gcloud` listed the bucket with `rsc_bot_backup.tar.gz`. A listing proves read access only. The upload in [Back up everything](#back-up-everything) step 3 is the first proof of write access.
+- Pre-flight step 9. The home folder and `/var/lib/docker` are on one disk, with 29 GB free.
 - Pre-flight step 12. Red's `!slash list` had 62 commands switched on. They are the new bot's 62 with `intenttoplay` in place of `dev`. The six that Red had switched off are the six the new bot does not publish. The output is kept in [production-slash-list-2026-12-03.txt](plans/red-migration/production-slash-list-2026-12-03.txt).
 
 Not run by anyone yet. The cutover is the first time for each:
 
 - A start of `rsc-bot.service` under systemd, and a `/dev update` restarted by it. If `/dev update` replies that `uv` is not on the bot's `PATH`, the bot still runs. [`/dev update` refuses](#dev-update-refuses) has the fix.
 - The upload to the bucket in `scripts/db_backup.sh`, and its run from cron.
-- Pre-flight steps 8, 9 and 11, and the stop and start of Red's unit.
+- Pre-flight step 11, and the stop and start of Red's unit.
 - The move of Red's checkout to `~/repos/rsc-red` and back. The operator asked on 2026-12-03 for the new bot to live in `~/repos/rsc` and for a full backup before anything is stopped, so the order of this page changed that day. Its commands are the ones that were run. Their order was not rehearsed.
 - [Roll back to Red](#roll-back-to-red) and [After the rollback window](#after-the-rollback-window).
 
