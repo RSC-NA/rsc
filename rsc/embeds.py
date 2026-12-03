@@ -2,7 +2,7 @@ import logging
 
 import discord
 
-from rsc.exceptions import ApiError, RscException
+from rsc.exceptions import ApiError, RscException, error_detail_lines
 
 log = logging.getLogger("rsc.embeds")
 
@@ -22,6 +22,18 @@ class EmbedLimits:
 
     class Author:
         Name = 256
+
+
+def fit_lines(head: str, lines: list[str], limit: int) -> str:
+    """`head`, then as many of `lines` as fit within `limit`, then a count of the lines left out."""
+    text = head
+    for shown, line in enumerate(lines):
+        left = len(lines) - shown - 1
+        more = f"\n…and {left} more" if left else ""
+        if len(text) + 1 + len(line) + len(more) > limit:
+            return f"{text}\n…and {len(lines) - shown} more"
+        text += f"\n{line}"
+    return text
 
 
 def chunk_text(value: str, limit: int) -> list[str]:
@@ -276,10 +288,8 @@ class ApiExceptionErrorEmbed(RedEmbed):
         super().__init__(title=title, **kwargs)
         self.description = exc.message or "An unknown error occurred..."
         if isinstance(exc, ApiError):
-            if exc.extra:
-                self.description += "\n\n"
-                for k, v in exc.extra.items():
-                    self.description += f"{k}: {v}\n"
+            if lines := error_detail_lines(exc.extra):
+                self.description = fit_lines(f"{self.description}\n", lines, EmbedLimits.Description)
             self.add_field(name="Status", value=exc.status, inline=True)
         self.add_field(name="Type", value=exc.__class__.__name__, inline=True)
 

@@ -2027,7 +2027,6 @@ List the trackers
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `player` | Member | Yes | RSC Discord Member |
-| `ids` | True/False | No | Show tracker ids. Default: False |
 
 ### /trackers merge
 

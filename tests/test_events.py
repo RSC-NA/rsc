@@ -21,6 +21,10 @@ from rsc.events.models import (
 NOW = 10_000.0
 
 
+def _field(embed: discord.Embed, name: str) -> str | None:
+    return next(f.value for f in embed.fields if f.name == name)
+
+
 def evt(event_id: int, **kwargs) -> LeagueEventData:
     kwargs.setdefault("category", EventCategory.TRANSACTION.value)
     kwargs.setdefault("action", EventAction.PLAYER_SIGNED.value)
@@ -428,6 +432,79 @@ class TestTrackerConflictFormatter:
         # Both sides of the conflict have to be present to action it.
         assert "555" in rendered
         assert "777" in rendered
+
+    def test_spider_entry_reads_as_it_always_has(self):
+        embed = build_event_embed(
+            self.tlc(
+                {
+                    "task": "nightly_mmr_pull",
+                    "stage": "link_spider",
+                    "conflict_count": 1,
+                    "conflicts": [
+                        {
+                            "member_id": 555,
+                            "epic_tracker_id": 111,
+                            "platform": "steam",
+                            "platform_id": "76561198000000000",
+                            "existing_tracker_id": 222,
+                            "existing_member_id": 777,
+                        }
+                    ],
+                }
+            )
+        )
+
+        assert embed.description == "Linked accounts are already held by another member and were not created."
+        assert _field(embed, "Conflict 1") == (
+            "Account: steam / 76561198000000000\nClaimed by member 777 (tracker 222)\nSpidered for member 555 from tracker 111"
+        )
+
+    @staticmethod
+    def signup_conflict(**overrides) -> dict:
+        entry = {
+            "platform": "EPIC",
+            "platform_id": "TSG_KingRaven",
+            "link": "https://rocketleague.tracker.network/rocket-league/profile/epic/TSG_KingRaven/overview",
+            "member_id": 901,
+            "member_discord_id": 600000000000000001,
+            "member_rsc_name": "Lucas_",
+            "existing_tracker_id": 5210,
+            "existing_member_id": 412,
+            "existing_discord_id": 287364591028374528,
+            "existing_rsc_name": "KingRaven",
+        }
+        entry.update(overrides)
+        return entry
+
+    def test_signup_entry_names_both_players_and_the_link(self):
+        embed = build_event_embed(
+            self.tlc(
+                {
+                    "stage": "signup",
+                    "source": "website_signup",
+                    "conflict_count": 1,
+                    "truncated": False,
+                    "conflicts": [self.signup_conflict()],
+                }
+            )
+        )
+
+        assert embed.title == "Tracker Link Conflict"
+        assert embed.description == "Tracker links given at sign-up are already held by another member and were not created."
+        assert _field(embed, "Source") == "website\\_signup"
+        assert _field(embed, "Stage") == "signup"
+        assert _field(embed, "Conflict 1") == (
+            "Account: EPIC / TSG\\_KingRaven\n"
+            "Link: https://rocketleague.tracker.network/rocket-league/profile/epic/TSG_KingRaven/overview\n"
+            "Claimed by KingRaven (287364591028374528) · tracker 5210\n"
+            "Signing up: Lucas\\_ (600000000000000001)"
+        )
+
+    def test_signup_entry_against_an_unowned_tracker(self):
+        conflict = self.signup_conflict(existing_member_id=None, existing_discord_id=None, existing_rsc_name=None)
+        embed = build_event_embed(self.tlc({"stage": "signup", "source": "api_signup", "conflict_count": 1, "conflicts": [conflict]}))
+
+        assert "Claimed by none · tracker 5210" in (_field(embed, "Conflict 1") or "").splitlines()
 
     def test_null_existing_ids_render_as_none(self):
         """A conflicting row can be an unclaimed orphan."""

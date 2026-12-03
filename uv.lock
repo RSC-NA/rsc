@@ -1129,8 +1129,8 @@ scripts = [
 
 [[package]]
 name = "rscapi"
-version = "2.6.0"
-source = { git = "https://github.com/RSC-NA/rsc-api-client.git#aa3f68fc53accb86040ff32795e7223b998d0d3e" }
+version = "2.7.1"
+source = { git = "https://github.com/RSC-NA/rsc-api-client.git#6be1540dafffb6d1ea225e378ce59b3a224a8c8b" }
 dependencies = [
     { name = "aiohttp" },
     { name = "aiohttp-retry" },

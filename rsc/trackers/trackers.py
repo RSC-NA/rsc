@@ -21,10 +21,9 @@ from rsc.embeds import (
     YellowEmbed,
 )
 from rsc.enums import StaffPositions, TrackerLinksStatus
-from rsc.exceptions import RscException
-from rsc.trackers.views import tracker_accounts_card
+from rsc.exceptions import RscException, TrackerLinkConflictError
+from rsc.trackers.views import send_tracker_conflict, tracker_accounts_card, tracker_added_card, tracker_list_card
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
-from rsc.views import LinkButton
 
 log = logging.getLogger("rsc.trackers")
 
@@ -58,25 +57,19 @@ class TrackerMixIn(RSCMixIn):
         await interaction.response.defer(ephemeral=False)
 
         try:
-            await self.add_tracker(guild, player, tracker)
+            added = await self.add_tracker(guild, player, tracker)
+        except TrackerLinkConflictError as exc:
+            return await send_tracker_conflict(interaction, self.bot.api, exc, outcome=f"Not added to <@{player.id}>.")
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
-        tracker_view = discord.ui.View()
-        tracker_view.add_item(LinkButton(label="Tracker Link", url=tracker))
-
-        embed = BlueEmbed(
-            title="Tracker Added",
-            description=f"Added tracker link to {player.mention}",
-        )
-
-        embed.add_field(name="Tracker", value=tracker, inline=False)
-        await interaction.followup.send(embed=embed, view=tracker_view, ephemeral=False)
+        view = await tracker_added_card(player_id=player.id, tracker=added)
+        await interaction.followup.send(view=view, ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
     @_trackers.command(name="list", description="List the trackers")
-    @app_commands.describe(player="RSC Discord Member", ids="Show tracker ids")
+    @app_commands.describe(player="RSC Discord Member")
     @elevated_role_required(*TRACKER_POSITIONS)
-    async def _trackers_list(self, interaction: discord.Interaction, player: discord.Member, ids: bool = False):
+    async def _trackers_list(self, interaction: discord.Interaction, player: discord.Member):
         guild = interaction.guild
         if not guild:
             return
@@ -87,29 +80,8 @@ class TrackerMixIn(RSCMixIn):
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
-        embed = YellowEmbed(title=f"{player.display_name} Trackers")
-        if not trackers:
-            embed.description = "This user has no RSC trackers on record."
-        else:
-            tdata = []
-            for t in trackers:
-                date = t.last_updated.date() if t.last_updated else "None"
-                status = None
-                if t.status:
-                    status = TrackerLinksStatus(t.status).full_name
-                tdata.append((t.name or t.platform_id, status, date, t.id))
-            tdata.sort(key=lambda x: x[1] or "")
-            embed.description = "List of associated RSC trackers. Account is tracker name or platform id."
-            if ids:
-                embed.add_field(name="ID", value="\n".join([str(x[3]) for x in tdata]), inline=True)
-            embed.add_field(name="Account", value="\n".join([str(x[0]) for x in tdata]), inline=True)
-            embed.add_field(name="Status", value="\n".join([str(x[1]) for x in tdata]), inline=True)
-            embed.add_field(
-                name="Last Pull",
-                value="\n".join([str(x[2]) for x in tdata]),
-                inline=True,
-            )
-        await interaction.followup.send(embed=embed, ephemeral=False)
+        view = await tracker_list_card(player_id=player.id, trackers=trackers, avatar_url=player.display_avatar.url)
+        await interaction.followup.send(view=view, ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
     @_trackers.command(name="link", description="Link a tracker to a player")
     @app_commands.describe(tracker_id="Tracker API ID", player="RSC Discord Member")
