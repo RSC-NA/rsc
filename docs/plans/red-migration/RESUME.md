@@ -41,18 +41,15 @@ The port's 30 mutations are the merge agent's evidence. The orchestrator did not
 
 ### In progress
 
-Two background agents, each in its own clone under the session's scratch folder, which does not last. Neither has been reviewed or merged. Check `git log --oneline f0b2735..HEAD` in each clone before deciding whether to resume one.
+**Production runs the new bot since 2026-12-03, about 14:24 local time.** Pull request #66 was merged to `master` as `1a2243c` at the operator's request, and the operator followed `docs/migration-from-red.md` on the host with the orchestrator checking each output. The guide was changed during the cutover on the branch `cutover-record`: Docker was not installed and is now pre-flight step 6, and the operator asked for a full backup first and for the bot to live in `~/repos/rsc`, so Red's checkout was moved to `~/repos/rsc-red` and the new bot was cloned in its place. The section "What has been run and what has not" in the guide records every step's result. Red's unit is stopped and disabled. Its data and checkout are unchanged, so [Roll back to Red](../../migration-from-red.md#roll-back-to-red) stays open until the first match night has passed.
 
-- `/dev refreshcache`, a command that refreshes every cached object. Clone `scratchpad/refreshcache`, branch `dev-refreshcache`, based on `1af46c6`. Asked for by the operator on 2026-12-03.
-- `/admin sync transactionchannels`. Clone `scratchpad/txn-channels`, branch `txn-channel-sort`, based on `f0b2735`. The operator reported on 2026-12-03 that the command leaves the category unsorted, and asked that channels of franchises that no longer exist be kept, marked in their name and reported. The command never reordered the category. The brief's defaults, which the operator has not confirmed: the prefix `invalid-`, a marked channel is renamed back when its franchise returns, active channels sort first and marked ones after, and `delete_stale` stays an opt-in.
-
-For each agent: read the diff, rerun the gates on a fresh clone, bring the commits into the worktree, add checklist items to the branch checklist and to the operator's live copy, log the decisions, push. Both change the command list, so the dev bot needs `/dev sync` afterwards.
+On the host: the crontab runs `db_backup.sh` daily at 09:30 and the Red backup weekly. An edit with `crontab -e` had replaced the Red line, and it was put back. The Red backup is still needed, because `RSCBot` and `RSC6Mans` run on Red and have no other backup. The cutover's copies are in `~/rsc-cutover` and in the bucket as `rsc_bot_backup-before-cutover.tar.gz`.
 
 ### Next steps
 
-1. Review and merge the two agents' work as above. After any new commit, push it and run `gh pr checks -R RSC-NA/rsc 66`. All five jobs must pass.
-2. Operator's steps: review pull request #66, finish `release-test-checklist.md`, follow `docs/migration-from-red.md` on the host. The guide pins Red's copy of the cog before the pull request is merged. Do not merge it ahead of the guide.
-3. Rerun `e2e_dev_update.py` and `mutate_deploy.py --image` on the final release commit. Both last passed on `f0b2735`.
+1. The morning after the cutover, check that the 09:30 database backup ran from cron (`ls -l ~/backup/rsc_bot_db.dump`, `tail -5 ~/backup/db_backup.log`).
+2. Watch the first match night. Then follow [After the rollback window](../../migration-from-red.md#after-the-rollback-window).
+3. `/dev refreshcache` and the transaction channel sort and mark were built by agents on 2026-12-03 and pass every gate on top of `master`. They reach production only through `/dev update` and `/dev sync`. Preview them on the dev bot first.
 4. At the very end, remove the live-test clone and the Postgres on port 5433 (Things to know has the command).
 
 ### Decisions
