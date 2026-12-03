@@ -8,7 +8,7 @@ from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_team import MatchTeam
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.modals import BulkMatchModal
 from rsc.admin.match_fix import (
     Fix,
@@ -56,12 +56,12 @@ class AdminMatchMixIn(AdminMixIn):
 
         super().__init__()
 
-    _matches = app_commands.Group(
+    _matches = AdminGroup(
         name="matches",
         description="Matches",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_matches.command(name="create", description="Create a regular season RSC match")

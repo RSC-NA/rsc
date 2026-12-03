@@ -36,7 +36,6 @@ SYNCED_COMMANDS = frozenset(
         "devleague",
         "devleaguemanager",
         "drafteligible",
-        "feet",
         "franchises",
         "freeagent",
         "freeagents",

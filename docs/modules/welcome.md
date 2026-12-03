@@ -17,15 +17,15 @@ After that it runs on its own for every join.
 
 ## Commands
 
-**`/welcome`** (default permission: **Manage Roles**)
+**`/welcome`** (default permission: **Administrator**)
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/welcome settings` | Manage Roles | Show the enabled flag, channel, roles and message (private). |
-| `/welcome toggle` | Manage Roles | Turn the welcome message on or off. New members get the welcome roles either way. |
-| `/welcome channel channel` | Manage Roles | Set the welcome channel (text channels only). |
-| `/welcome message msg` | Manage Roles | Set the welcome message, 1 to 512 characters. |
-| `/welcome roles role1 [role2] [role3] [role4]` | Manage Roles | Replace the welcome role list with these roles. |
+| `/welcome settings` | Administrator | Show the enabled flag, channel, roles and message (private). |
+| `/welcome toggle` | Administrator | Turn the welcome message on or off. New members get the welcome roles either way. |
+| `/welcome channel channel` | Administrator | Set the welcome channel (text channels only). |
+| `/welcome message msg` | Administrator | Set the welcome message, 1 to 512 characters. |
+| `/welcome roles role1 [role2] [role3] [role4]` | Administrator | Replace the welcome role list with these roles. |
 
 ## Configuration
 

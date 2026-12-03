@@ -34,14 +34,13 @@ The bot does not create or close tickets. It only moves channels that already ex
 | `/thread groups add name category role` | Manage Server | Add a group, or overwrite one with the same name. |
 | `/thread groups rm group` | Manage Server | Remove a group (autocompletes group names). |
 
-**Ticket commands** (top level)
+**Ticket commands** (top level. Each command's default permission matches its check, so members without the permission do not see it.)
 
 | Command | Who can run it | What it does |
 |---|---|---|
 | `/assign group` | Manage Channels | Move the current ticket to a group's category and ping the group role. Works in the primary category or any group category. |
 | `/unassign` | Manage Channels | Move the current ticket back to the primary category and ping the management role. Only works in a group category. |
 | `/resolve` | Manage Messages | Post a public `resolved` message. Only works in a group category. |
-| `/feet` | Manage Server | In-joke command. Posts a fixed message with all mentions disabled, so nobody is pinged. |
 
 **`/mod`** (default permissions: **Kick Members, Ban Members, Manage Roles**). The group is not registered with Discord, so none of it can be run. See [command sync](../architecture.md#slash-command-sync).
 
@@ -74,7 +73,7 @@ None.
 
 ## How it works
 
-- [thread.py](../../rsc/moderator/thread.py): `ThreadMixIn`, all `/thread` commands, `/assign`, `/unassign`, `/resolve`, `/feet`, and the category and role lookups.
+- [thread.py](../../rsc/moderator/thread.py): `ThreadMixIn`, all `/thread` commands, `/assign`, `/unassign`, `/resolve`, and the category and role lookups.
 - [moderator.py](../../rsc/moderator/moderator.py): `ModeratorMixIn` and the stub `/mod` group.
 - [strikes.py](../../rsc/moderator/strikes.py): lists of offences by severity (minor, normal, serious, other). Nothing imports it yet.
 

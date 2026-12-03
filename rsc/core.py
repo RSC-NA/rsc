@@ -36,7 +36,7 @@ from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
 from rsc.db import BallchasingSettings, GuildSettings
-from rsc.const import DEFAULT_MODMAIL_BOT_ID, HIDDEN_COMMANDS, LIVE_EMOJI_NAME, MODAL_TIMEOUT
+from rsc.const import DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
 from rsc.events import EventMixIn
@@ -433,17 +433,13 @@ class RSC(
             return []
 
         if not current:
-            return [
-                app_commands.Choice(name=c.qualified_name, value=c.qualified_name)
-                for c in itertools.islice(cmds, 25)
-                if c not in HIDDEN_COMMANDS
-            ]
+            return [app_commands.Choice(name=c.qualified_name, value=c.qualified_name) for c in itertools.islice(cmds, 25)]
 
         choices = []
         for c in cmds:
             if c.default_permissions and (interaction.user.guild_permissions & c.default_permissions).value == 0:
                 continue
-            elif current.lower() in c.qualified_name.lower() and c.name not in HIDDEN_COMMANDS:
+            elif current.lower() in c.qualified_name.lower():
                 choices.append(app_commands.Choice(name=c.qualified_name, value=c.qualified_name))
             if len(choices) == 25:
                 return choices
@@ -509,6 +505,7 @@ class RSC(
         )
 
     @RSCSettingsMixIn.rsc_settings.command(name="settings", description="Display the current RSC API settings.")
+    @bot_owner_required()
     async def _rsc_settings(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -673,10 +670,6 @@ class RSC(
                     log.debug(f"Insufficient Perms for help: {cmd.name}", guild=guild)
                     continue
 
-                # super secret tech
-                if cmd.name.lower() == "feet":
-                    continue
-
                 # Custom role permission validation
                 if cmd.name.lower() == "ballchasing":
                     stats_role = await self._get_bc_manager_role(guild)
@@ -719,8 +712,6 @@ class RSC(
         else:
             cmd = None
             for c in self.walk_app_commands():
-                if c.name == "feet":
-                    continue
                 if c.qualified_name == command:
                     log.debug(f"Qualified Name: {c.qualified_name}", guild=guild)
                     cmd = c

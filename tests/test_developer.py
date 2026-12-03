@@ -63,9 +63,9 @@ def _create_mixin(**attrs):
     return m
 
 
-def _interaction(*, manage_guild: bool = True):
+def _interaction(*, administrator: bool = True):
     interaction = MagicMock(spec=discord.Interaction)
-    interaction.permissions = discord.Permissions(manage_guild=manage_guild)
+    interaction.permissions = discord.Permissions(manage_guild=True, administrator=administrator)
     interaction.response = MagicMock()
     interaction.response.send_message = AsyncMock()
     return interaction
@@ -285,11 +285,11 @@ class TestTracebackAutocomplete:
 
         assert len(choice.name) <= 100
 
-    async def test_hidden_without_manage_guild(self, recorder, logger):
+    async def test_hidden_without_administrator(self, recorder, logger):
         _log_exception(logger, "a", KeyError("x"))
 
         choices = await DeveloperMixIn._traceback_autocomplete(
-            _create_mixin(_exception_recorder=recorder), _interaction(manage_guild=False), ""
+            _create_mixin(_exception_recorder=recorder), _interaction(administrator=False), ""
         )
 
         assert choices == []

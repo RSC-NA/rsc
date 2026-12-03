@@ -21,6 +21,7 @@ def _mixin(store: Store) -> LLMMixIn:
     finally:
         LLMMixIn.__abstractmethods__ = saved
     mixin.store = store
+    mixin.bot = MagicMock(is_owner=AsyncMock(return_value=True))
     return mixin
 
 

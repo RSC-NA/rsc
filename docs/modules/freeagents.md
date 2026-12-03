@@ -31,8 +31,8 @@ This module helps GMs find free agents. It lists a tier's free agents and perman
 
 | Command | Who can run it | What it does |
 | --- | --- | --- |
-| `/clearavailability <tier>` | Manage Server | Removes every check-in for the tier. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
-| `/clearallavailability` | Manage Server | Removes every check-in for all tiers. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
+| `/clearavailability <tier>` | Manage Server. Hidden from members without it | Removes every check-in for the tier. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
+| `/clearallavailability` | Manage Server. Hidden from members without it | Removes every check-in for all tiers. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 
 ## Configuration
 

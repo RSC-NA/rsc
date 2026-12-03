@@ -3,7 +3,7 @@ import logging
 import discord
 from discord import app_commands
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.modals import AgmMessageModal
 from rsc.const import MODAL_TIMEOUT
 from rsc.db import AdminSettings
@@ -25,12 +25,12 @@ class AdminAGMMixIn(AdminMixIn):
 
         super().__init__()
 
-    _agm = app_commands.Group(
+    _agm = AdminGroup(
         name="agm",
         description="Franchise AGMs",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_agm.command(name="message", description="Configure the AGM promotion message")

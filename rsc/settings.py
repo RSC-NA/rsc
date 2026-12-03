@@ -21,5 +21,5 @@ class RSCSettingsMixIn(RSCMixIn):
         name="rsc",
         description="RSC API Configuration",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )

@@ -253,7 +253,7 @@ class BallchasingMixIn(RSCMixIn):
         name="ballchasing",
         description="Ballchasing commands and configuration",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Sub Commands
@@ -262,7 +262,7 @@ class BallchasingMixIn(RSCMixIn):
         name="settings",
         description="Display settings for ballchasing replay management",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def _bc_settings(self, interaction: discord.Interaction):
         """Show transactions settings"""
         guild = interaction.guild
@@ -309,7 +309,7 @@ class BallchasingMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_ballchasing.command(name="key", description="Configure the Ballchasing API key for the server")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(key="Ballchasing API key")
     async def _bc_key(self, interaction: discord.Interaction, key: str):
         guild = interaction.guild
@@ -348,7 +348,7 @@ class BallchasingMixIn(RSCMixIn):
         )
 
     @_ballchasing.command(name="ping", description="Test the Ballchasing API key connectivity")
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def _bc_ping(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -385,7 +385,7 @@ class BallchasingMixIn(RSCMixIn):
         name="manager",
         description="Configure the ballchasing management role (Ex: @Stats Committee)",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(role="Role that may use override on /reportmatch")
     async def _bc_management_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
@@ -400,7 +400,7 @@ class BallchasingMixIn(RSCMixIn):
         name="log",
         description="Configure the logging channel for Ballchasing commands (Ex: #stats-committee)",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(channel="Text channel for ballchasing logs and report failures")
     async def _bc_log_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if not interaction.guild:
@@ -415,7 +415,7 @@ class BallchasingMixIn(RSCMixIn):
         name="category",
         description="Configure the score reporting category for the server",
     )
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(category="Category that holds the tier score reporting channels")
     async def _bc_score_category(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         if not interaction.guild:
@@ -432,7 +432,7 @@ class BallchasingMixIn(RSCMixIn):
         description="Configure the top level ballchasing group for RSC",
     )
     @app_commands.describe(group='Ballchasing group string (Ex: "rsc-v4rxmuxj6o")')
-    @app_commands.checks.has_permissions(manage_guild=True)
+    @app_commands.checks.has_permissions(administrator=True)
     async def _bc_top_level_group_cmd(self, interaction: discord.Interaction, group: str):
         if not interaction.guild:
             return
@@ -453,6 +453,7 @@ class BallchasingMixIn(RSCMixIn):
         name="scanmissing",
         description="Find missing matches in ballchasing",
     )
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
         matchday="Match day to report (Optional: Defaults to current match day)",
         matchtype="Match type to find. (Default: Regular Season)",

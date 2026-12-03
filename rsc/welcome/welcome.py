@@ -48,7 +48,7 @@ class WelcomeMixIn(RSCMixIn):
         name="welcome",
         description="Welcome settings for new members",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_roles=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_rsc_welcome.command(name="settings", description="Display the current RSC welcome settings.")

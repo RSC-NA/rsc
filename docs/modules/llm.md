@@ -8,7 +8,7 @@ The feature costs money on every question, so spending limits are built in: a pe
 
 ## Using it
 
-**Server admins (Manage Server)** set it up once:
+**The bot owner** sets it up once:
 
 1. `/llm apikey` with the league's OpenAI key. Add `/llm organization` if the key belongs to an organization. Ticket summaries need both.
 2. `/llm toggle` to turn it on. It is off by default.
@@ -28,7 +28,7 @@ The feature costs money on every question, so spending limits are built in: a pe
 - Daily caps: by default 15 questions per user and 400 per server, counted per calendar day in the server's timezone. Reaching the user cap gets a bar-chart reaction. Reaching the server cap gets a no-entry reaction.
 - Members who hold a league staff position (an "elevated" position in the RSC API) skip the per-user cap but still count toward the server cap and still have the cooldown. Members with Manage Server skip every limit.
 
-**Staff with Manage Server** can summarize a ticket: run `/llm summarize` inside a private ticket channel or thread, or pass `channel:`. Only you see the summary. It has fixed sections: Issue, Key Timeline, Actions Taken, Current Status and Recommended Next Step. Images in the ticket are sent to the model too.
+**Staff with Administrator** can summarize a ticket: run `/llm summarize` inside a private ticket channel or thread, or pass `channel:`. Only you see the summary. It has fixed sections: Issue, Key Timeline, Actions Taken, Current Status and Recommended Next Step. Images in the ticket are sent to the model too.
 
 ## Commands
 
@@ -39,26 +39,26 @@ The feature costs money on every question, so spending limits are built in: a pe
 | `/ask question` | Anyone (server only) | Ask the RSC AI a question. Needs the AI to be enabled, `/ask` to be allowed on the server (`public_ask`), and the channel to be off the blacklist. |
 | Mention the bot | Anyone | Same agent as `/ask`, replying in the channel as plain text split into 2000-character messages. |
 
-**`/llm`** (group default permission: Manage Server, server only)
+**`/llm`** (group default permission: Administrator, server only. Every subcommand except `summarize` is bot owner only.)
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/llm settings` | Manage Server | Show enabled state, OpenAI organization, whether a key is set, `/ask` state, cooldown, daily caps and blacklist. |
-| `/llm toggle` | Manage Server | Turn the AI on or off. |
-| `/llm organization name` | Manage Server | Set the OpenAI organization. |
-| `/llm apikey key` | Manage Server | Set the OpenAI API key. |
-| `/llm cooldown seconds` | Manage Server | Seconds between questions per user, 0 to 3600. 0 disables the cooldown. |
-| `/llm dailycap [per_user] [per_guild]` | Manage Server | Daily question caps. 0 disables a cap. Omitted values stay unchanged. |
-| `/llm usage [member]` | Manage Server | Questions and tokens used today, for the server or one member. |
-| `/llm summarize [channel] [message_limit]` | Manage Server, and the caller must be able to view the channel | Summarize a private ticket text channel or thread. `message_limit` is 25 to 200 (default 120). |
+| `/llm settings` | Bot owner | Show enabled state, OpenAI organization, whether a key is set, `/ask` state, cooldown, daily caps and blacklist. |
+| `/llm toggle` | Bot owner | Turn the AI on or off. |
+| `/llm organization name` | Bot owner | Set the OpenAI organization. |
+| `/llm apikey key` | Bot owner | Set the OpenAI API key. |
+| `/llm cooldown seconds` | Bot owner | Seconds between questions per user, 0 to 3600. 0 disables the cooldown. |
+| `/llm dailycap [per_user] [per_guild]` | Bot owner | Daily question caps. 0 disables a cap. Omitted values stay unchanged. |
+| `/llm usage [member]` | Bot owner | Questions and tokens used today, for the server or one member. |
+| `/llm summarize [channel] [message_limit]` | Administrator, and the caller must be able to view the channel | Summarize a private ticket text channel or thread. `message_limit` is 25 to 200 (default 120). |
 
-**`/llm blacklist`** (Manage Server)
+**`/llm blacklist`** (bot owner)
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/llm blacklist show` | Manage Server | List channels where the AI will not answer. |
-| `/llm blacklist add channel` | Manage Server | Add a text channel to the blacklist. |
-| `/llm blacklist rm channel` | Manage Server | Remove a text channel from the blacklist. |
+| `/llm blacklist show` | Bot owner | List channels where the AI will not answer. |
+| `/llm blacklist add channel` | Bot owner | Add a text channel to the blacklist. |
+| `/llm blacklist rm channel` | Bot owner | Remove a text channel from the blacklist. |
 
 ## Configuration
 

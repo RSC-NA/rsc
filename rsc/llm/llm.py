@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 import base64
 import logging
 from datetime import datetime, timedelta
@@ -10,6 +8,7 @@ from discord import app_commands
 from discord.ext import commands
 
 from rsc.abc import RSCMixIn
+from rsc.checks import bot_owner_required
 from rsc.db import LLMSettings
 from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.embeds import BetterEmbed, BlueEmbed, ErrorEmbed, GreenEmbed, SuccessEmbed, YellowEmbed
@@ -236,20 +235,21 @@ class LLMMixIn(RSCMixIn):
         name="llm",
         description="Configure the RSC LLM",
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
     _llm_blacklist_group = app_commands.Group(
         name="blacklist",
         description="Configure channel blacklist for LLM responses",
         parent=_llm_group,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Group commands
 
     # Settings
     @_llm_group.command(name="settings", description="Display LLM settings")
+    @bot_owner_required()
     async def _llm_settings_cmd(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -289,6 +289,7 @@ class LLMMixIn(RSCMixIn):
         await interaction.response.send_message(embed=settings_embed, ephemeral=True)
 
     @_llm_group.command(name="toggle", description="Toggle llm on or off")
+    @bot_owner_required()
     async def _llm_toggle_cmd(self, interaction: discord.Interaction):
         """Toggle LLM on or off"""
         guild = interaction.guild
@@ -311,6 +312,7 @@ class LLMMixIn(RSCMixIn):
         )
 
     @_llm_group.command(name="organization", description="Configure the OpenAI organization")
+    @bot_owner_required()
     @app_commands.describe(name="OpenAI Organization")
     async def _llm_openai_org_cmd(self, interaction: discord.Interaction, name: str):
         """Configure OpenAI Organization"""
@@ -329,6 +331,7 @@ class LLMMixIn(RSCMixIn):
         )
 
     @_llm_group.command(name="apikey", description="Configure the OpenAI API key")
+    @bot_owner_required()
     @app_commands.describe(key="OpenAI API Key")
     async def _llm_openai_key_cmd(self, interaction: discord.Interaction, key: str):
         """Configure OpenAI API Key"""
@@ -347,6 +350,7 @@ class LLMMixIn(RSCMixIn):
         )
 
     @_llm_group.command(name="cooldown", description="Seconds a user must wait between AI questions")
+    @bot_owner_required()
     @app_commands.describe(seconds="Cooldown in seconds (0 disables)")
     async def _llm_cooldown_cmd(self, interaction: discord.Interaction, seconds: app_commands.Range[int, 0, 3600]):
         guild = interaction.guild
@@ -361,6 +365,7 @@ class LLMMixIn(RSCMixIn):
         )
 
     @_llm_group.command(name="dailycap", description="Daily AI question limits")
+    @bot_owner_required()
     @app_commands.describe(
         per_user="Questions per user per day (0 disables)",
         per_guild="Questions across the server per day (0 disables)",
@@ -393,6 +398,7 @@ class LLMMixIn(RSCMixIn):
         )
 
     @_llm_group.command(name="usage", description="AI questions and tokens used today")
+    @bot_owner_required()
     @app_commands.describe(member="Show one member's usage instead of the server total")
     async def _llm_usage_cmd(self, interaction: discord.Interaction, member: discord.Member | None = None):
         guild = interaction.guild
@@ -414,6 +420,7 @@ class LLMMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_llm_group.command(name="summarize", description="Summarize a private ModMail ticket channel or thread")
+    @app_commands.checks.has_permissions(administrator=True)
     @app_commands.describe(
         channel="Ticket text channel or thread to summarize (defaults to current channel)",
         message_limit="Number of recent messages to summarize (max 200)",
@@ -541,6 +548,7 @@ class LLMMixIn(RSCMixIn):
         await interaction.followup.send(embed=embed, ephemeral=True)
 
     @_llm_blacklist_group.command(name="show", description="Display the LLM channel blacklist")
+    @bot_owner_required()
     async def _llm_blacklist_show_cmd(self, interaction: discord.Interaction):
         """Display the LLM channel blacklist"""
         guild = interaction.guild
@@ -566,6 +574,7 @@ class LLMMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_llm_blacklist_group.command(name="add", description="Add a channel to the LLM blacklist")
+    @bot_owner_required()
     @app_commands.describe(channel="Discord text channel to blacklist")
     async def _llm_blacklist_add_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel):
         """Add a channel to the LLM blacklist"""
@@ -585,6 +594,7 @@ class LLMMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_llm_blacklist_group.command(name="rm", description="Remove a channel from the LLM blacklist")
+    @bot_owner_required()
     @app_commands.describe(channel="Discord text channel to remove")
     async def _llm_blacklist_rm_cmd(self, interaction: discord.Interaction, channel: discord.TextChannel):
         """Remove a channel from the LLM blacklist"""

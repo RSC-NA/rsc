@@ -283,6 +283,7 @@ class FreeAgentMixIn(RSCMixIn):
     @app_commands.autocomplete(tier=TierMixIn.tier_autocomplete)
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_guild=True)
     async def _clear_fa_availability(self, interaction: discord.Interaction, tier: str):
         if not interaction.guild:
             return
@@ -297,6 +298,7 @@ class FreeAgentMixIn(RSCMixIn):
     )
     @app_commands.checks.has_permissions(manage_guild=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_guild=True)
     async def _clear_all_fa_availability(self, interaction: discord.Interaction):
         if not interaction.guild:
             return

@@ -16,11 +16,11 @@ Debugging helpers for whoever runs the bot. `/logs tail` shows the end of the bo
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/devtest` | Manage Server | Private "Developer test successful!" reply. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
+| `/devtest` | Bot owner. Hidden from members without Administrator | Private "Developer test successful!" reply. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 | `/dev sync` | Bot owner. Hidden from members without Administrator, and not available in DMs | Registers the commands in `SYNCED_COMMANDS` with Discord, then replies privately with a card that names the commands added and removed. Anyone else is told "You are not permitted to use this command." |
 | `/dev update` | Bot owner. Hidden from members without Administrator, and not available in DMs | Fetches the branch the host has checked out, shows the new commits, then installs, checks and migrates. On success the bot restarts and posts a report in the channel. On failure it rolls back and shows the failed step. Takes no options. The replies and the report are cards titled "Bot update", visible to the channel |
-| `/logs tail` | Manage Server | Private code block with the last 1984 bytes of the bot's `rsc.log`, starting at a whole line. |
-| `/logs traceback [exception]` | Manage Server | Private reply with a recent exception's logger, time, message and traceback. Without `exception`, the newest. |
+| `/logs tail` | Administrator | Private code block with the last 1984 bytes of the bot's `rsc.log`, starting at a whole line. |
+| `/logs traceback [exception]` | Administrator | Private reply with a recent exception's logger, time, message and traceback. Without `exception`, the newest. |
 
 ## Configuration
 
@@ -97,7 +97,7 @@ Each successful sync writes a hash of the command list to `synced_commands.sha25
 - The update report goes to the channel the command was run in. If the bot cannot post there after the restart, the report is logged in `rsc.log` and not retried.
 - A start with `--check` never counts against an update, and never rolls one back.
 
-- Anyone with Manage Server can read the tail of the bot's log and the stored tracebacks, which can include API request and response details.
+- Anyone with Administrator can read the tail of the bot's log and the stored tracebacks, which can include API request and response details.
 - `/logs traceback` only sees exceptions logged while the cog is loaded. Its history starts empty at every restart, and holds the last 25.
 - `/dev sync` replies with the red "Not synced" card and sends Discord nothing while the `RSC` cog is not loaded. A sync replaces the whole list, so it would otherwise remove every other command. Fix the cog and restart first.
 - `/dev` lives in its own extension, outside the `RSC` cog, so it still answers when the cog fails to load. It cannot register itself. On a new bot account, start once with `python -m rsc --sync`.

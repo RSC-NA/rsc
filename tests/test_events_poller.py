@@ -28,7 +28,7 @@ class Poller(EventMixIn):
     def __init__(self, store: Store, events: list[LeagueEventData]):
         self.store = store
         self.dispatch = MagicMock()
-        self.bot = MagicMock(dispatch=self.dispatch, api=api_bot(1, league=1).api)
+        self.bot = MagicMock(dispatch=self.dispatch, api=api_bot(1, league=1).api, is_owner=AsyncMock(return_value=True))
         self._event_state = {}
         self._events = events
         self.sent: list[dict] = []

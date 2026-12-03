@@ -184,6 +184,7 @@ class ThreadMixIn(RSCMixIn):
     @app_commands.autocomplete(group=thread_autocomplete)
     @app_commands.checks.has_permissions(manage_channels=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_channels=True)
     async def _thread_assign(self, interaction: discord.Interaction, group: str):
         channel = interaction.channel
         guild = interaction.guild
@@ -227,6 +228,7 @@ class ThreadMixIn(RSCMixIn):
     @app_commands.command(name="unassign", description="Move thread back to the primary ModMail category")
     @app_commands.checks.has_permissions(manage_channels=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_channels=True)
     async def _thread_unassign(self, interaction: discord.Interaction):
         channel = interaction.channel
         guild = interaction.guild
@@ -269,6 +271,7 @@ class ThreadMixIn(RSCMixIn):
     @app_commands.command(name="resolve", description="Send resolved message to a modmail thread")
     @app_commands.checks.has_permissions(manage_messages=True)
     @app_commands.guild_only
+    @app_commands.default_permissions(manage_messages=True)
     async def _thread_resolve(self, interaction: discord.Interaction):
         guild = interaction.guild
         channel = interaction.channel
@@ -287,15 +290,6 @@ class ThreadMixIn(RSCMixIn):
                 await interaction.response.send_message("```\nresolved\n```")
                 return
         await interaction.response.send_message("Must be used in a modmail thread.", ephemeral=True)
-
-    @app_commands.command(name="feet", description="Moar feet pics!!!")
-    @app_commands.checks.has_permissions(manage_guild=True)
-    async def _this_is_a_secret(self, interaction: discord.Interaction):
-        """This is a secret. Nobody say anything... :shh:"""
-        await interaction.response.send_message(
-            "@everyone send <@!249326300148269058> some feet pics!",
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
 
     # Helpers
 

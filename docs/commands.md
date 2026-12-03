@@ -165,7 +165,7 @@ Admin Only Commands
 
 Add an Assistant GM to a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -176,13 +176,13 @@ Add an Assistant GM to a franchise
 
 Configure the AGM promotion message
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin agm remove
 
 Remove an Assistant GM from a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -193,7 +193,7 @@ Remove an Assistant GM from a franchise
 
 Search server audit log for an action
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -207,19 +207,19 @@ Search server audit log for an action
 
 Bulk retire players by Discord ID
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin dates
 
 Configure the dates command output
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin directmessage
 
 Send a direct message to a user
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -231,19 +231,19 @@ Send a direct message to a user
 
 Abort all pending bot DMs
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin dmstatus
 
 Check the status of the bot DM queue
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin franchise addteam
 
 Add a new team to a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -255,7 +255,7 @@ Add a new team to a franchise
 
 Create a new franchise in the league
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -267,7 +267,7 @@ Create a new franchise in the league
 
 Delete a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -277,7 +277,7 @@ Delete a franchise
 
 Remove a team from a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -289,7 +289,7 @@ Remove a team from a franchise
 
 Upload a logo for the franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -300,7 +300,7 @@ Upload a logo for the franchise
 
 Rebrand a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -311,7 +311,7 @@ Rebrand a franchise
 
 Transfer ownership of a franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -322,13 +322,13 @@ Transfer ownership of a franchise
 
 DM players who have not completed the activity check
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin inactivecheck manual
 
 Manually change a player's activity check status
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -340,19 +340,19 @@ Manually change a player's activity check status
 
 Ping players who have not completed the activity check
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin inactivecheck populate
 
 Give the missing activity check role to players who haven't completed it
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin inactivecheck role
 
 Set the role for players missing their activity check
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -362,7 +362,7 @@ Set the role for players missing their activity check
 
 Create a channel and ping for inactive check. (DE players only)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -372,19 +372,19 @@ Create a channel and ping for inactive check. (DE players only)
 
 End inactivity check and delete channel.
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin inactivecheck testmsg
 
 Preview the activity check DM by sending it to yourself
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin intents dm
 
 DM players who have not declared their Intent to Play
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -395,7 +395,7 @@ DM players who have not declared their Intent to Play
 
 Preview the Intent to Play DM by sending it to yourself
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -405,7 +405,7 @@ Preview the Intent to Play DM by sending it to yourself
 
 Configure the Intent to Play missing channel
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -415,13 +415,13 @@ Configure the Intent to Play missing channel
 
 Configure the Intent to Play missing message on ping
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin intents missingrole
 
 Configure the Intent to Play missing discord role
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -431,19 +431,19 @@ Configure the Intent to Play missing discord role
 
 Send a ping to all players with missing intents
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin intents populate
 
 Apply Intent Missing role to applicable players
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin intents set
 
 Manually set intent for a player
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -455,7 +455,7 @@ Manually set intent for a player
 
 Manually set intent for a discord ID
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -467,13 +467,13 @@ Manually set intent for a discord ID
 
 Create bulk RSC matches
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin matches create
 
 Create a regular season RSC match
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -487,7 +487,7 @@ Create a regular season RSC match
 
 Correct a reported match result
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -500,7 +500,7 @@ Correct a reported match result
 
 Create an RSC playoff match
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -513,7 +513,7 @@ Create an RSC playoff match
 
 Ban a member from signing up to RSC
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -525,7 +525,7 @@ Ban a member from signing up to RSC
 
 Show a member's ban history
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -535,7 +535,7 @@ Show a member's ban history
 
 Change RSC name for a member
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -548,7 +548,7 @@ Change RSC name for a member
 
 Create an RSC member in the API
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -559,7 +559,7 @@ Create an RSC member in the API
 
 Delete an RSC member in the API
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -569,7 +569,7 @@ Delete an RSC member in the API
 
 Display API elevated roles for a member
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -579,7 +579,7 @@ Display API elevated roles for a member
 
 Fetch a list of members based on specified criteria.
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -593,7 +593,7 @@ Fetch a list of members based on specified criteria.
 
 Get an RSC discord member's API name history
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -603,7 +603,7 @@ Get an RSC discord member's API name history
 
 Report this season's league players who left the server
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -613,7 +613,7 @@ Report this season's league players who left the server
 
 Patch a league player in the API
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -630,7 +630,7 @@ Patch a league player in the API
 
 Sign a player up for the latest RSC season
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -645,7 +645,7 @@ Sign a player up for the latest RSC season
 
 Find the signup status for a member
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -656,7 +656,7 @@ Find the signup status for a member
 
 Transfer membership to a new Discord account
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -667,7 +667,7 @@ Transfer membership to a new Discord account
 
 Lift a member's sign-up ban
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -678,7 +678,7 @@ Lift a member's sign-up ban
 
 Close a tier's PermFA conversion poll early
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -688,7 +688,7 @@ Close a tier's PermFA conversion poll early
 
 Send a preview of the PermFA conversion poll DM to a member
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -699,7 +699,7 @@ Send a preview of the PermFA conversion poll DM to a member
 
 DM a tier's PermFAs asking if they want to convert to Free Agents
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -709,7 +709,7 @@ DM a tier's PermFAs asking if they want to convert to Free Agents
 
 Re-DM PermFAs who have not answered the conversion poll
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -719,7 +719,7 @@ Re-DM PermFAs who have not answered the conversion poll
 
 Show PermFA answers for a tier's conversion poll
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -729,13 +729,13 @@ Show PermFA answers for a tier's conversion poll
 
 Toggle the daily departed player audit report on or off
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin retire departed
 
 Review and retire league players who left the server
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -745,37 +745,37 @@ Review and retire league players who left the server
 
 Display RSC Admin settings.
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin stats current
 
 Current season statistics
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin stats intentbyfranchise
 
 Intent to Play statistics by Franchise
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin stats intents
 
 Intent to Play statistics
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin stats signups
 
 RSC sign-up statistics
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin sync drafteligible
 
 Sync all draft eligible players in discord
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -785,13 +785,13 @@ Sync all draft eligible players in discord
 
 Create any missing franchise roles
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin sync freeagent
 
 Sync all free agent players in discord
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -801,7 +801,7 @@ Sync all free agent players in discord
 
 Sync an individual member from the API to discord
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -811,7 +811,7 @@ Sync an individual member from the API to discord
 
 Sync all non playing discord members. (Slow)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -821,7 +821,7 @@ Sync all non playing discord members. (Slow)
 
 Sync all league players in discord members. (Slow)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -831,13 +831,13 @@ Sync all league players in discord members. (Slow)
 
 Create any missing base required roles
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /admin sync tiers
 
 Create any missing tier roles and channels
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -848,7 +848,7 @@ Create any missing tier roles and channels
 
 Create and sort franchise transaction channels. Stale ones are marked invalid
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -883,7 +883,7 @@ Ballchasing commands and configuration
 
 Configure the score reporting category for the server
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -893,7 +893,7 @@ Configure the score reporting category for the server
 
 Configure the Ballchasing API key for the server
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -903,7 +903,7 @@ Configure the Ballchasing API key for the server
 
 Configure the logging channel for Ballchasing commands (Ex: #stats-committee)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -913,7 +913,7 @@ Configure the logging channel for Ballchasing commands (Ex: #stats-committee)
 
 Configure the ballchasing management role (Ex: @Stats Committee)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -923,13 +923,13 @@ Configure the ballchasing management role (Ex: @Stats Committee)
 
 Test the Ballchasing API key connectivity
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /ballchasing scanmissing
 
 Find missing matches in ballchasing
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -940,13 +940,13 @@ Find missing matches in ballchasing
 
 Display settings for ballchasing replay management
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /ballchasing toplevelgroup
 
 Configure the top level ballchasing group for RSC
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1377,7 +1377,7 @@ Configure the RSC LLM
 
 Configure the OpenAI API key
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1387,7 +1387,7 @@ Configure the OpenAI API key
 
 Add a channel to the LLM blacklist
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1397,7 +1397,7 @@ Add a channel to the LLM blacklist
 
 Remove a channel from the LLM blacklist
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1407,13 +1407,13 @@ Remove a channel from the LLM blacklist
 
 Display the LLM channel blacklist
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /llm cooldown
 
 Seconds a user must wait between AI questions
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1423,7 +1423,7 @@ Seconds a user must wait between AI questions
 
 Daily AI question limits
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1434,7 +1434,7 @@ Daily AI question limits
 
 Configure the OpenAI organization
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1444,13 +1444,13 @@ Configure the OpenAI organization
 
 Display LLM settings
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /llm summarize
 
 Summarize a private ModMail ticket channel or thread
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1461,13 +1461,13 @@ Summarize a private ModMail ticket channel or thread
 
 Toggle llm on or off
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /llm usage
 
 AI questions and tokens used today
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1481,13 +1481,13 @@ Display information from bot log files
 
 Tail the latest log file (Max 1984 bytes)
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 ### /logs traceback
 
 Show a recent exception the bot logged
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1702,7 +1702,7 @@ Toggle posting non-public league events to the log channel.
 
 Re-render a single league event. Does not move the cursor.
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -1713,13 +1713,13 @@ Re-render a single league event. Does not move the cursor.
 
 Display the current league event integration settings.
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /rsc events status
 
 Display league event poller health and cursor position.
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /rsc events toggle
 
@@ -1767,7 +1767,7 @@ Configure the ModMail bot players are directed to.
 
 Display the current RSC API settings.
 
-**Who can run it:** Manage Server
+**Who can run it:** Bot owner only
 
 ### /rsc setup
 
@@ -1826,7 +1826,7 @@ Display information about the discord server
 
 Modify channel permissions for a role or member
 
-**Who can run it:** Manage Server
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -2412,7 +2412,7 @@ Welcome settings for new members
 
 Modify the welcome channel
 
-**Who can run it:** Manage Roles
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -2422,7 +2422,7 @@ Modify the welcome channel
 
 Modify the welcome message when a user joins the server (Max 512 characters)
 
-**Who can run it:** Manage Roles
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -2432,7 +2432,7 @@ Modify the welcome message when a user joins the server (Max 512 characters)
 
 Modify the roles a user receives when joining the server
 
-**Who can run it:** Manage Roles
+**Who can run it:** Administrator
 
 | Option | Type | Required | Description |
 |---|---|---|---|
@@ -2445,13 +2445,13 @@ Modify the roles a user receives when joining the server
 
 Display the current RSC welcome settings.
 
-**Who can run it:** Manage Roles
+**Who can run it:** Administrator
 
 ### /welcome toggle
 
 Toggle the welcome message on or off
 
-**Who can run it:** Manage Roles
+**Who can run it:** Administrator
 
 ## /whatami
 

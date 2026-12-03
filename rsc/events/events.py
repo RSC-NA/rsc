@@ -433,6 +433,7 @@ class EventMixIn(RSCMixIn):
     )
 
     @_rsc_events.command(name="settings", description="Display the current league event integration settings.")
+    @bot_owner_required()
     async def _rsc_events_settings(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -456,6 +457,7 @@ class EventMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_rsc_events.command(name="status", description="Display league event poller health and cursor position.")
+    @bot_owner_required()
     async def _rsc_events_status(self, interaction: discord.Interaction):
         guild = interaction.guild
         if not guild:
@@ -499,6 +501,7 @@ class EventMixIn(RSCMixIn):
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_rsc_events.command(name="replay", description="Re-render a single league event. Does not move the cursor.")
+    @bot_owner_required()
     @app_commands.describe(
         id="Event ID to fetch from the API",
         post="Send to the configured event log channel instead of replying privately",

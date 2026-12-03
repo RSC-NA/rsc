@@ -6,7 +6,7 @@ import discord
 from discord import app_commands
 from rscapi.models.activity_check import ActivityCheck
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.views import DMConfirmView, InactiveCheckView, build_activity_check_dm_view
 from rsc.db import AdminSettings
 from rsc.db.state.dm_runs import DmRunKind, Superseded
@@ -38,12 +38,12 @@ class AdminInactivityMixIn(AdminMixIn):
 
     # Groups
 
-    _inactive = app_commands.Group(
+    _inactive = AdminGroup(
         name="inactivecheck",
         description="Activity checks",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Startup

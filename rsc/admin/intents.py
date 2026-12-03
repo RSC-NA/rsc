@@ -5,7 +5,7 @@ import discord
 from discord import app_commands
 from rscapi.models.season import Season
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
 from rsc.const import INTENT_MISSING_MSG_MAX_LENGTH, MESSAGE_CONTENT_MAX_LENGTH, MODAL_TIMEOUT
@@ -33,12 +33,12 @@ class AdminIntentsMixIn(AdminMixIn):
 
         super().__init__()
 
-    _intents = app_commands.Group(
+    _intents = AdminGroup(
         name="intents",
         description="Intent to Play",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_intents.command(name="set", description="Manually set intent for a player")

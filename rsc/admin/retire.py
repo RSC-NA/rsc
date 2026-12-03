@@ -5,7 +5,7 @@ import discord
 from discord.ext import tasks
 from discord import app_commands
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.models import DepartedReport
 from rsc.admin.views import ConfirmRetireView
 from rsc.db import AdminSettings
@@ -263,12 +263,12 @@ class AdminRetireMixIn(AdminMixIn):
 
     # Group
 
-    _retire = app_commands.Group(
+    _retire = AdminGroup(
         name="retire",
         description="Retire departed players",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     @_retire.command(

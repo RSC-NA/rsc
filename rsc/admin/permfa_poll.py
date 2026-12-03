@@ -10,7 +10,7 @@ import discord
 from discord.utils import format_dt
 from discord import app_commands
 
-from rsc.admin import AdminMixIn
+from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.views import DMConfirmView, build_permfa_poll_view
 from rsc.db.state.permfa import (
     Answered,
@@ -91,12 +91,12 @@ class AdminPermFAPollMixIn(AdminMixIn):
         self._permfa_poll_timers: dict[tuple[int, int], asyncio.Task] = {}
         super().__init__()
 
-    _permfa = app_commands.Group(
+    _permfa = AdminGroup(
         name="permfa",
         description="PermFA conversion poll",
         parent=AdminMixIn._admin,
         guild_only=True,
-        default_permissions=discord.Permissions(manage_guild=True),
+        default_permissions=discord.Permissions(administrator=True),
     )
 
     # Startup

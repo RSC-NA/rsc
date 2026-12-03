@@ -8,7 +8,7 @@ Two jobs also run on a timer. A daily role sync re-applies API state to every le
 
 ## Using it
 
-Every command lives under `/admin` and, by default, needs the **Manage Server** permission (see [Commands](#commands)). The usual work, roughly in season order:
+Every command lives under `/admin` and, by default, needs the **Administrator** permission (see [Commands](#commands)). The usual work, roughly in season order:
 
 1. **Setting up a new server or season.** Run `/admin sync requiredroles` to create the base roles, `/admin sync tiers` for tier roles, tier FA roles and (optionally) tier chat and score-reporting channels, `/admin sync franchiseroles` for franchise roles, and `/admin sync transactionchannels` for each franchise's `<franchise>-transactions` channel. Run that last command again when the franchise list changes. It sorts the category and renames each channel that matches no active franchise to `invalid-<name>`, which you can then move to an archive category by hand. Set the text for `/dates` with `/admin dates`, and the AGM welcome text with `/admin agm message`.
 2. **Franchises.** `/admin franchise create` makes a franchise with its GM. `addteam` and `delteam` manage its teams per tier. `rebrand` renames the franchise, its prefix and its teams. `logo` uploads a logo and updates the franchise emoji and role icon. `transfer` hands the franchise to a new GM. `/admin agm add` and `/admin agm remove` manage Assistant GMs.
@@ -22,7 +22,7 @@ Every command lives under `/admin` and, by default, needs the **Manage Server** 
 
 ## Commands
 
-All groups are created with `guild_only=True` and `default_permissions=Manage Server`. Discord applies that default only to the top-level `/admin` command, and server admins can change who sees it under Server Settings > Integrations. The code has no further role checks, with one exception: the `override` option on `/admin inactivecheck manual` also checks Manage Server inside the command. "Who can run it" below therefore means **Manage Server, or whatever the server's Integrations settings allow for `/admin`**.
+`/admin` and all its subgroups are `AdminGroup`s ([admin.py](../../rsc/admin/admin.py)), created with `guild_only=True` and `default_permissions=Administrator`. Discord applies that default only to the top-level `/admin` command, so members without Administrator do not see it. Server admins can change who sees it under Server Settings > Integrations, but `AdminGroup.interaction_check` still refuses anyone without Administrator. "Who can run it" below therefore means **Administrator**. The `override` option on `/admin inactivecheck manual` also checks Manage Server inside the command.
 
 Several commands reply **publicly** in the channel rather than ephemerally: `members namehistory`, `elevatedroles`, `changename`, `transfer`, `patch`, `signup`, `signupstatus`, `intents set`/`setbyid`, `inactivecheck manual`, `matches create`/`playoff`/`bulk`, `sync member`, and the confirmation of `intents ping`.
 
@@ -30,97 +30,97 @@ Several commands reply **publicly** in the channel rather than ephemerally: `mem
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin settings` | Manage Server | Shows the intent missing channel, role and message, the `/dates` text and the AGM message. |
-| `/admin dates` | Manage Server | Opens a modal and saves the text that the public `/dates` command shows. |
-| `/admin dmstatus` | Manage Server | Shows the shared DM queue: running or idle, sent, failed, pending, scheduled, skipped, cancelled, and recently undeliverable members. |
-| `/admin dmcancel` | Manage Server | Drops every pending and scheduled DM straight away, with no confirmation. A DM already being sent may still go out. |
-| `/admin bulkretire` | Manage Server | Opens a modal for Discord IDs (one per line; `<@id>` mentions are accepted). Retires each player with admin override, resets roles for those still in the server, and posts a transaction card for each. Reports retired, skipped and failed players. |
-| `/admin directmessage member message [send_at]` | Manage Server | DMs a member now, or at `send_at` (ISO 8601, read in the guild's timezone) through the DM queue. |
+| `/admin settings` | Administrator | Shows the intent missing channel, role and message, the `/dates` text and the AGM message. |
+| `/admin dates` | Administrator | Opens a modal and saves the text that the public `/dates` command shows. |
+| `/admin dmstatus` | Administrator | Shows the shared DM queue: running or idle, sent, failed, pending, scheduled, skipped, cancelled, and recently undeliverable members. |
+| `/admin dmcancel` | Administrator | Drops every pending and scheduled DM straight away, with no confirmation. A DM already being sent may still go out. |
+| `/admin bulkretire` | Administrator | Opens a modal for Discord IDs (one per line; `<@id>` mentions are accepted). Retires each player with admin override, resets roles for those still in the server, and posts a transaction card for each. Reports retired, skipped and failed players. |
+| `/admin directmessage member message [send_at]` | Administrator | DMs a member now, or at `send_at` (ISO 8601, read in the guild's timezone) through the DM queue. |
 
 ### /admin agm
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin agm message` | Manage Server | Modal. Saves the message posted in the franchise transaction channel when an AGM is added. |
-| `/admin agm add franchise agm` | Manage Server | Adds the AGM in the API. If the member is an AGM of another franchise, that record is removed first. Then gives them the Assistant GM, League and franchise roles, sets their prefix, grants access to the franchise transaction channel and posts the AGM message there. Refuses if they are rostered on another franchise or if no AGM message is set. |
-| `/admin agm remove franchise agm` | Manage Server | Removes the AGM record, re-syncs the member's roles and prefix from the API, and removes their transaction channel access. Refuses if the API says they are an AGM of a different franchise. |
+| `/admin agm message` | Administrator | Modal. Saves the message posted in the franchise transaction channel when an AGM is added. |
+| `/admin agm add franchise agm` | Administrator | Adds the AGM in the API. If the member is an AGM of another franchise, that record is removed first. Then gives them the Assistant GM, League and franchise roles, sets their prefix, grants access to the franchise transaction channel and posts the AGM message there. Refuses if they are rostered on another franchise or if no AGM message is set. |
+| `/admin agm remove franchise agm` | Administrator | Removes the AGM record, re-syncs the member's roles and prefix from the API, and removes their transaction channel access. Refuses if the API says they are an AGM of a different franchise. |
 
 ### /admin franchise
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin franchise create name prefix gm` | Manage Server | After a confirmation, creates the franchise in the API, creates the `Name (GM name)` role, gives the GM that role and the General Manager role, and sets their prefix. `prefix` is 1 to 3 characters. |
-| `/admin franchise addteam franchise tier name` | Manage Server | Creates a team in the API. |
-| `/admin franchise delteam franchise tier team` | Manage Server | Deletes the matching team from the API. |
-| `/admin franchise logo franchise logo` | Manage Server | Uploads a PNG of at most 200 KB to the API. Then replaces the franchise emoji (named after the prefix), resizing to 128x128 if needed, and sets the franchise role icon if the server has role icons. |
-| `/admin franchise rebrand franchise [override]` | Manage Server | Modal for the new name, prefix and team names (one per line, highest tier first). The number of team names must match the franchise's tiers. After a confirmation, rebrands in the API, then renames the transaction channel (and re-sorts it alphabetically), the franchise role and the emoji, and re-prefixes every member who has the franchise role. `override` sets the API's `admin_override`. |
-| `/admin franchise delete franchise` | Manage Server | Replies privately that deleting a franchise has not been implemented in the RSC API. The full flow (confirm, delete, release players to free agency, strip the GM's roles and prefix, delete the franchise role) is kept in `_process_franchise_delete` and turns on with `FRANCHISE_DELETE_SUPPORTED`. |
-| `/admin franchise transfer franchise gm` | Manage Server | After a confirmation, transfers the franchise in the API. Renames the franchise role, gives the new GM the GM and franchise roles (removing FA, Captain, AGM and tier FA roles) and their prefix. Moves the old GM to Former GM with an `FA \|` prefix and their tier FA roles. Clears the AGM role and channel access of the franchise's former AGMs, because the API drops them on transfer, and swaps transaction channel access from the old GM to the new one. |
+| `/admin franchise create name prefix gm` | Administrator | After a confirmation, creates the franchise in the API, creates the `Name (GM name)` role, gives the GM that role and the General Manager role, and sets their prefix. `prefix` is 1 to 3 characters. |
+| `/admin franchise addteam franchise tier name` | Administrator | Creates a team in the API. |
+| `/admin franchise delteam franchise tier team` | Administrator | Deletes the matching team from the API. |
+| `/admin franchise logo franchise logo` | Administrator | Uploads a PNG of at most 200 KB to the API. Then replaces the franchise emoji (named after the prefix), resizing to 128x128 if needed, and sets the franchise role icon if the server has role icons. |
+| `/admin franchise rebrand franchise [override]` | Administrator | Modal for the new name, prefix and team names (one per line, highest tier first). The number of team names must match the franchise's tiers. After a confirmation, rebrands in the API, then renames the transaction channel (and re-sorts it alphabetically), the franchise role and the emoji, and re-prefixes every member who has the franchise role. `override` sets the API's `admin_override`. |
+| `/admin franchise delete franchise` | Administrator | Replies privately that deleting a franchise has not been implemented in the RSC API. The full flow (confirm, delete, release players to free agency, strip the GM's roles and prefix, delete the franchise role) is kept in `_process_franchise_delete` and turns on with `FRANCHISE_DELETE_SUPPORTED`. |
+| `/admin franchise transfer franchise gm` | Administrator | After a confirmation, transfers the franchise in the API. Renames the franchise role, gives the new GM the GM and franchise roles (removing FA, Captain, AGM and tier FA roles) and their prefix. Moves the old GM to Former GM with an `FA \|` prefix and their tier FA roles. Clears the AGM role and channel access of the franchise's former AGMs, because the API drops them on transfer, and swaps transaction channel access from the old GM to the new one. |
 
 ### /admin members
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin members namehistory member` | Manage Server | Lists the member's API name changes (old name, new name, date, who made the change). |
-| `/admin members elevatedroles member` | Manage Server | Shows the member's API staff positions, fetched live rather than from the permission cache. |
-| `/admin members changename member name [tracker] [override]` | Manage Server | Optionally adds a tracker, renames the member in the API, then re-syncs their roles and nickname. If they are a GM, also renames their franchise role. If the tracker link is already on another tracker, nothing changes and the reply names that tracker and its owner. |
-| `/admin members transfer old new` | Manage Server | Moves an RSC membership from an old Discord ID (typed as text) to a new member. |
-| `/admin members ban player note [expires]` | Manage Server | Bans the member from league play in every league, after a confirm. `player` is any Discord user, so someone who already left can be banned. `note` is staff only. `expires` is an end date such as `2027-01-05`, taken at midnight in the league's timezone; blank is permanent. All current and upcoming rows become Banned, and the API releases every row that was on a team. Each release is a `BAN` transaction. A release in this server's league is posted to the transactions channel as a RELEASED card like a cut. A release in another league is not posted anywhere. Every release is listed under Released in the result (league · tier · team · franchise). A release whose card cannot be built or posted adds "Announcement failed for Team: reason" to the result and does not stop the others. Then syncs their roles if they are in the server. Private. |
-| `/admin members unban player [note]` | Manage Server | Lifts the member's ban so they can sign up again. Their rows stay Banned until they do. Private. |
-| `/admin members bans player` | Manage Server | The member's ban history, newest five first: state, dates, who banned and lifted them, and the notes. Private. |
-| `/admin members patch player [status] [tier] [team] [base_mmr] [current_mmr] [contract_length] [waiver_period]` | Manage Server | Updates the league player in the API, then re-syncs their Discord roles and nickname. `status` suggests the statuses as you type and accepts a code (`DE`), the enum name (`DRAFT_ELIGIBLE`) or the display name (`Draft Eligible`). `contract_length` is 0 to 2. `waiver_period` is a date such as `2025-01-25`. |
-| `/admin members create member [rsc_name]` | Manage Server | Creates an RSC member in the API. If `rsc_name` is given, also sets it as their nickname. |
-| `/admin members delete member` | Manage Server | Permanently deletes the member from the API. |
-| `/admin members list [rsc_name] [discord_username] [discord_id] [limit] [offset]` | Manage Server | Searches API members (at least one filter is required). `limit` is 1 to 64. `offset` is 0 to 64. |
-| `/admin members signup player_type member [rsc_name] [tracker] [platform] [override]` | Manage Server | Signs a player up for the latest season. Region is fixed to East and referrer to Other. Then syncs their roles and nickname, adding the Dev League role if their new status gives it and the bot has never recorded them in `devleague_role_users`. If the tracker link is already on another tracker, the player is not signed up and the reply names that tracker and its owner. |
-| `/admin members signupstatus member [season]` | Manage Server | Shows whether the member is signed up for the signup season (or the current season if signups are closed). For returning players it shows their intent instead. The `season` option is accepted but not used. |
-| `/admin members notinserver [status]` | Manage Server | A read-only sweep of current-season league players who are not in the server. Each miss is checked over HTTP, up to 100 checks. Prints details, then the bare IDs ready for `/admin bulkretire`. `status` suggests the statuses as you type. Defaults to every status except Former, Banned and Dropped. |
+| `/admin members namehistory member` | Administrator | Lists the member's API name changes (old name, new name, date, who made the change). |
+| `/admin members elevatedroles member` | Administrator | Shows the member's API staff positions, fetched live rather than from the permission cache. |
+| `/admin members changename member name [tracker] [override]` | Administrator | Optionally adds a tracker, renames the member in the API, then re-syncs their roles and nickname. If they are a GM, also renames their franchise role. If the tracker link is already on another tracker, nothing changes and the reply names that tracker and its owner. |
+| `/admin members transfer old new` | Administrator | Moves an RSC membership from an old Discord ID (typed as text) to a new member. |
+| `/admin members ban player note [expires]` | Administrator | Bans the member from league play in every league, after a confirm. `player` is any Discord user, so someone who already left can be banned. `note` is staff only. `expires` is an end date such as `2027-01-05`, taken at midnight in the league's timezone; blank is permanent. All current and upcoming rows become Banned, and the API releases every row that was on a team. Each release is a `BAN` transaction. A release in this server's league is posted to the transactions channel as a RELEASED card like a cut. A release in another league is not posted anywhere. Every release is listed under Released in the result (league · tier · team · franchise). A release whose card cannot be built or posted adds "Announcement failed for Team: reason" to the result and does not stop the others. Then syncs their roles if they are in the server. Private. |
+| `/admin members unban player [note]` | Administrator | Lifts the member's ban so they can sign up again. Their rows stay Banned until they do. Private. |
+| `/admin members bans player` | Administrator | The member's ban history, newest five first: state, dates, who banned and lifted them, and the notes. Private. |
+| `/admin members patch player [status] [tier] [team] [base_mmr] [current_mmr] [contract_length] [waiver_period]` | Administrator | Updates the league player in the API, then re-syncs their Discord roles and nickname. `status` suggests the statuses as you type and accepts a code (`DE`), the enum name (`DRAFT_ELIGIBLE`) or the display name (`Draft Eligible`). `contract_length` is 0 to 2. `waiver_period` is a date such as `2025-01-25`. |
+| `/admin members create member [rsc_name]` | Administrator | Creates an RSC member in the API. If `rsc_name` is given, also sets it as their nickname. |
+| `/admin members delete member` | Administrator | Permanently deletes the member from the API. |
+| `/admin members list [rsc_name] [discord_username] [discord_id] [limit] [offset]` | Administrator | Searches API members (at least one filter is required). `limit` is 1 to 64. `offset` is 0 to 64. |
+| `/admin members signup player_type member [rsc_name] [tracker] [platform] [override]` | Administrator | Signs a player up for the latest season. Region is fixed to East and referrer to Other. Then syncs their roles and nickname, adding the Dev League role if their new status gives it and the bot has never recorded them in `devleague_role_users`. If the tracker link is already on another tracker, the player is not signed up and the reply names that tracker and its owner. |
+| `/admin members signupstatus member [season]` | Administrator | Shows whether the member is signed up for the signup season (or the current season if signups are closed). For returning players it shows their intent instead. The `season` option is accepted but not used. |
+| `/admin members notinserver [status]` | Administrator | A read-only sweep of current-season league players who are not in the server. Each miss is checked over HTTP, up to 100 checks. Prints details, then the bare IDs ready for `/admin bulkretire`. `status` suggests the statuses as you type. Defaults to every status except Former, Banned and Dropped. |
 
 ### /admin intents
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin intents set member returning [override]` | Manage Server | Records Intent to Play for a member. |
-| `/admin intents setbyid member returning [override]` | Manage Server | Same, using a Discord ID (integer option). |
-| `/admin intents missingrole role` | Manage Server | Sets the role used to tag players with a missing intent. |
-| `/admin intents missingchannel channel` | Manage Server | Sets the channel that `ping` posts in. This channel is also linked in the intent DM. |
-| `/admin intents missingmsg` | Manage Server | Modal. Sets the text that `ping` posts after the role mention, up to 1975 characters so the ping fits in one message. |
-| `/admin intents populate` | Manage Server | Adds the missing role to players with no intent for the signup season (or the current season if signups are closed) and removes it from players who have since declared. |
-| `/admin intents ping` | Manage Server | Posts `@missing-role <message>` in the missing channel. Refuses with an error, and posts nothing, if the saved message is too long for one post. |
-| `/admin intents dmtest [message]` | Manage Server | Sends you the intent DM, buttons included. |
-| `/admin intents dm [member] [message]` | Manage Server | With `member`, DMs that one player straight away. Without it, shows a recipient list and confirmation, then queues a DM with Returning / Not Returning buttons to every player still missing an intent. Warns if DMs were already sent this season. Refuses when signups are closed. |
+| `/admin intents set member returning [override]` | Administrator | Records Intent to Play for a member. |
+| `/admin intents setbyid member returning [override]` | Administrator | Same, using a Discord ID (integer option). |
+| `/admin intents missingrole role` | Administrator | Sets the role used to tag players with a missing intent. |
+| `/admin intents missingchannel channel` | Administrator | Sets the channel that `ping` posts in. This channel is also linked in the intent DM. |
+| `/admin intents missingmsg` | Administrator | Modal. Sets the text that `ping` posts after the role mention, up to 1975 characters so the ping fits in one message. |
+| `/admin intents populate` | Administrator | Adds the missing role to players with no intent for the signup season (or the current season if signups are closed) and removes it from players who have since declared. |
+| `/admin intents ping` | Administrator | Posts `@missing-role <message>` in the missing channel. Refuses with an error, and posts nothing, if the saved message is too long for one post. |
+| `/admin intents dmtest [message]` | Administrator | Sends you the intent DM, buttons included. |
+| `/admin intents dm [member] [message]` | Administrator | With `member`, DMs that one player straight away. Without it, shows a recipient list and confirmation, then queues a DM with Returning / Not Returning buttons to every player still missing an intent. Warns if DMs were already sent this season. Refuses when signups are closed. |
 
 ### /admin inactivecheck
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin inactivecheck start category` | Manage Server | Creates `#inactivity-check` in the category. Only Draft Eligible, GM and AGM can see it, and nobody can post. Posts the activity check message with "I'm active" / "Withdraw" buttons and pings Draft Eligible. |
-| `/admin inactivecheck stop` | Manage Server | Deletes `#inactivity-check` and ends the check. Buttons in DMs then say the check has ended. |
-| `/admin inactivecheck manual player status [override]` | Manage Server; `override` re-checks Manage Server | Records Active / NotActive for a player. |
-| `/admin inactivecheck role role` | Manage Server | Sets the role used to tag players missing the check. |
-| `/admin inactivecheck populate` | Manage Server | Adds or removes the missing role to match the players who have not completed the check this season. |
-| `/admin inactivecheck ping` | Manage Server | Runs `populate`, then pings the missing role in `#inactivity-check`. |
-| `/admin inactivecheck testmsg` | Manage Server | Sends you the activity check DM, buttons included. |
-| `/admin inactivecheck dm` | Manage Server | After a confirmation, queues an activity check DM with buttons to every player who has not completed the check. Warns if DMs were already sent this season. |
+| `/admin inactivecheck start category` | Administrator | Creates `#inactivity-check` in the category. Only Draft Eligible, GM and AGM can see it, and nobody can post. Posts the activity check message with "I'm active" / "Withdraw" buttons and pings Draft Eligible. |
+| `/admin inactivecheck stop` | Administrator | Deletes `#inactivity-check` and ends the check. Buttons in DMs then say the check has ended. |
+| `/admin inactivecheck manual player status [override]` | Administrator; `override` re-checks Manage Server | Records Active / NotActive for a player. |
+| `/admin inactivecheck role role` | Administrator | Sets the role used to tag players missing the check. |
+| `/admin inactivecheck populate` | Administrator | Adds or removes the missing role to match the players who have not completed the check this season. |
+| `/admin inactivecheck ping` | Administrator | Runs `populate`, then pings the missing role in `#inactivity-check`. |
+| `/admin inactivecheck testmsg` | Administrator | Sends you the activity check DM, buttons included. |
+| `/admin inactivecheck dm` | Administrator | After a confirmation, queues an activity check DM with buttons to every player who has not completed the check. Warns if DMs were already sent this season. |
 
 ### /admin permfa
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin permfa poll tier` | Manage Server | After a confirmation, opens a 72-hour poll and queues a Yes/No DM to every PermFA in the tier. Refuses while a poll for that tier is open or still closing. A new poll replaces the tier's previous results. |
-| `/admin permfa dmtest member [reminder]` | Manage Server | Sends a preview of the poll DM, using the member's own tier. The buttons work but nothing is recorded. |
-| `/admin permfa responses tier` | Manage Server | Shows the answers: Yes (first come, first served, with MMR and answer time), No, No Response, and Not Delivered. |
-| `/admin permfa remind tier` | Manage Server | After a confirmation, re-DMs players who have not answered. The original deadline still applies. |
-| `/admin permfa close tier` | Manage Server | Closes the poll now and removes the buttons from its DMs in the background. |
+| `/admin permfa poll tier` | Administrator | After a confirmation, opens a 72-hour poll and queues a Yes/No DM to every PermFA in the tier. Refuses while a poll for that tier is open or still closing. A new poll replaces the tier's previous results. |
+| `/admin permfa dmtest member [reminder]` | Administrator | Sends a preview of the poll DM, using the member's own tier. The buttons work but nothing is recorded. |
+| `/admin permfa responses tier` | Administrator | Shows the answers: Yes (first come, first served, with MMR and answer time), No, No Response, and Not Delivered. |
+| `/admin permfa remind tier` | Administrator | After a confirmation, re-DMs players who have not answered. The original deadline still applies. |
+| `/admin permfa close tier` | Administrator | Closes the poll now and removes the buttons from its DMs in the background. |
 
 ### /admin matches
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin matches create match_type format home_team away_team [day]` | Manage Server | Creates a match in the API. Both teams must be in the same tier. `day` is 0 to 20. |
-| `/admin matches playoff round format home_team away_team` | Manage Server | Creates a postseason match. `round` (Playoff, Wildcard, Quarterfinals, Semifinals, Finals) is stored as the match day. |
-| `/admin matches fix home away home_wins away_wins` | Manage Server | Corrects a reported match this season: regular season, preseason or a playoff series. Finds the match by its two teams in either order, counting only meetings that have been reported. When more than one reported meeting matches, a dropdown lists them newest first with their recorded score and date, then turns into the confirmation. The confirmation shows the new score with the recorded one struck through, and on Save overwrites the result with `override`, keeping the stored ballchasing group. For a playoff series, the API moves a changed winner into the next series if that series has not been played. The confirmation names the round and opponent the new winner takes over, or warns when the old winner already played it, and the reply shows the next series and its start time, with a Match page link. For a regular season match, the confirmation warns that the API reseeds playoffs after every result, so if the tier's playoffs are already seeded the fix can change the seeds and repoint unplayed playoff matches. Your API account needs the Stats or Admin staff position. |
-| `/admin matches bulk` | Manage Server | Modal that takes a JSON list such as `[{"day":1,"type":"REG","format":"BO3","home":"Team1","away":"Team2"}]` and creates each match in order. |
+| `/admin matches create match_type format home_team away_team [day]` | Administrator | Creates a match in the API. Both teams must be in the same tier. `day` is 0 to 20. |
+| `/admin matches playoff round format home_team away_team` | Administrator | Creates a postseason match. `round` (Playoff, Wildcard, Quarterfinals, Semifinals, Finals) is stored as the match day. |
+| `/admin matches fix home away home_wins away_wins` | Administrator | Corrects a reported match this season: regular season, preseason or a playoff series. Finds the match by its two teams in either order, counting only meetings that have been reported. When more than one reported meeting matches, a dropdown lists them newest first with their recorded score and date, then turns into the confirmation. The confirmation shows the new score with the recorded one struck through, and on Save overwrites the result with `override`, keeping the stored ballchasing group. For a playoff series, the API moves a changed winner into the next series if that series has not been played. The confirmation names the round and opponent the new winner takes over, or warns when the old winner already played it, and the reply shows the next series and its start time, with a Match page link. For a regular season match, the confirmation warns that the API reseeds playoffs after every result, so if the tier's playoffs are already seeded the fix can change the seeds and repoint unplayed playoff matches. Your API account needs the Stats or Admin staff position. |
+| `/admin matches bulk` | Administrator | Modal that takes a JSON list such as `[{"day":1,"type":"REG","format":"BO3","home":"Team1","away":"Team2"}]` and creates each match in order. |
 
 Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, `BO5` and `BO7`.
 
@@ -128,37 +128,37 @@ Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, 
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin retire departed [apply]` | Manage Server | Runs the departed-player audit now. Without `apply` it only lists the players. With `apply: True` and a confirmation it retires them through the same path as `bulkretire`, and mirrors the result to the league events channel. |
-| `/admin retire audit` | Manage Server | Turns the daily departed-player audit on or off. It is on by default. |
+| `/admin retire departed [apply]` | Administrator | Runs the departed-player audit now. Without `apply` it only lists the players. With `apply: True` and a confirmation it retires them through the same path as `bulkretire`, and mirrors the result to the league events channel. |
+| `/admin retire audit` | Administrator | Turns the daily departed-player audit on or off. It is on by default. |
 
 ### /admin stats
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin stats intents` | Manage Server | Counts of Returning, Not Returning and Missing intents for the signup season (or the current season if signups are closed). |
-| `/admin stats intentbyfranchise` | Manage Server | Completed and missing intents per franchise, with the most missing first. |
-| `/admin stats current` | Manage Server | Count of current-season league players by status. |
-| `/admin stats signups` | Manage Server | Number of Draft Eligible players for the signup season. |
+| `/admin stats intents` | Administrator | Counts of Returning, Not Returning and Missing intents for the signup season (or the current season if signups are closed). |
+| `/admin stats intentbyfranchise` | Administrator | Completed and missing intents per franchise, with the most missing first. |
+| `/admin stats current` | Administrator | Count of current-season league players by status. |
+| `/admin stats signups` | Administrator | Number of Draft Eligible players for the signup season. |
 
 ### /admin sync
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin sync requiredroles` | Manage Server | Creates any missing base roles: League, General Manager, Assistant GM, Free Agent, Captain, Former Player, Former Admin, Former Staff, Spectator, Subbed Out, IR, Muted, PermFA and PermFA in Waiting. |
-| `/admin sync tiers [chatcategory] [scorecategory]` | Manage Server | Creates or recolours each tier role and `<Tier>FA` role from the API. If categories are given, creates `<tier>-chat` and `<tier>-score-reporting` channels or resets their overwrites. |
-| `/admin sync transactionchannels category [delete_stale]` | Manage Server | After a confirmation, brings the franchise transaction channels in `category` into line with the active franchises. Creates each missing `<franchise>-transactions` channel, gives the transactions role and the GM access to it, and pings the GM. Renames each text channel in the category that ends in `-transactions` and matches no active franchise to `invalid-<name>`. The channel keeps its messages and permissions. Renames a marked channel back when its franchise is active again and has no channel. Then sorts the category, with active franchises first in alphabetical order and marked channels after them. Every other channel keeps its place. The result card lists the channels found, created, restored, marked invalid and already marked invalid. With `delete_stale`, deletes every text channel in the category that matches no active franchise, marked ones included, and marks none. |
-| `/admin sync franchiseroles` | Manage Server | After a confirmation, creates missing `Franchise (GM name)` roles and renames roles whose GM part is out of date. |
-| `/admin sync players [dryrun]` | Manage Server | After a confirmation, re-applies roles and nickname from the API to every league player in the server, as a sync job (see *Sync jobs* below). Each member is synced from their effective row (see *Season-aware reads* below). A member whose row is Dropped, Former or Banned is left to `/admin sync nonplaying`. A franchise's GM is synced as the GM, never as an AGM, whatever AGM record the API has for them. The daily role sync does the same. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. Slow. |
-| `/admin sync nonplaying [dryrun]` | Manage Server | Resets to non-playing roles every server member who holds a league role or a nickname prefix and has no effective league player row, or one that is Dropped, Former or Banned. It finds them from their Discord roles, so a member the API has no record for is included. League roles are League, Free Agent, PermFA, PermFA in Waiting, Draft Eligible, IR, Captain, Subbed Out, Assistant GM, the tier and tier FA roles, and the franchise roles. Former Player, Spectator and the welcome roles do not count, and only these members get the welcome roles. The reset strips the franchise role and nickname prefix from anyone who is not staff. A General Manager without a playing row is always synced as a non-playing GM and keeps, or gets back, the League role, the franchise role and the franchise prefix, and loses Assistant GM even when the API also lists them as an AGM. An Assistant GM the API lists keeps the same, and loses General Manager. A playing member's stale Assistant GM role is left to the player sync. Before confirming it previews how many members it will sync and lists who would lose a prefix. Runs as a sync job (see *Sync jobs* below). `dryrun:True` shows the preview without a confirmation, changes nobody, and lists each member it would change and how. When the league player read holds no playing member, the command replies with an error and changes nobody. Slow. |
-| `/admin sync member member` | Manage Server | Re-applies API roles and nickname to one member from their effective row, including non-playing GMs and AGMs. A franchise's GM is synced as the GM, never as an AGM, whatever AGM record the API has for them. A Dropped, Former or Banned row is synced as non-playing, so a GM keeps their franchise role and prefix. Replies publicly with a summary card. Refused while another sync runs in the server. |
-| `/admin sync freeagent [dryrun]` | Manage Server | After a confirmation, re-syncs every FA and PermFA as a sync job (see *Sync jobs* below). An AGM in the list keeps their franchise role and prefix. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. |
-| `/admin sync drafteligible [dryrun]` | Manage Server | After a confirmation, re-syncs every Draft Eligible player as a sync job (see *Sync jobs* below). An AGM in the list keeps their franchise role and prefix. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. |
+| `/admin sync requiredroles` | Administrator | Creates any missing base roles: League, General Manager, Assistant GM, Free Agent, Captain, Former Player, Former Admin, Former Staff, Spectator, Subbed Out, IR, Muted, PermFA and PermFA in Waiting. |
+| `/admin sync tiers [chatcategory] [scorecategory]` | Administrator | Creates or recolours each tier role and `<Tier>FA` role from the API. If categories are given, creates `<tier>-chat` and `<tier>-score-reporting` channels or resets their overwrites. |
+| `/admin sync transactionchannels category [delete_stale]` | Administrator | After a confirmation, brings the franchise transaction channels in `category` into line with the active franchises. Creates each missing `<franchise>-transactions` channel, gives the transactions role and the GM access to it, and pings the GM. Renames each text channel in the category that ends in `-transactions` and matches no active franchise to `invalid-<name>`. The channel keeps its messages and permissions. Renames a marked channel back when its franchise is active again and has no channel. Then sorts the category, with active franchises first in alphabetical order and marked channels after them. Every other channel keeps its place. The result card lists the channels found, created, restored, marked invalid and already marked invalid. With `delete_stale`, deletes every text channel in the category that matches no active franchise, marked ones included, and marks none. |
+| `/admin sync franchiseroles` | Administrator | After a confirmation, creates missing `Franchise (GM name)` roles and renames roles whose GM part is out of date. |
+| `/admin sync players [dryrun]` | Administrator | After a confirmation, re-applies roles and nickname from the API to every league player in the server, as a sync job (see *Sync jobs* below). Each member is synced from their effective row (see *Season-aware reads* below). A member whose row is Dropped, Former or Banned is left to `/admin sync nonplaying`. A franchise's GM is synced as the GM, never as an AGM, whatever AGM record the API has for them. The daily role sync does the same. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. Slow. |
+| `/admin sync nonplaying [dryrun]` | Administrator | Resets to non-playing roles every server member who holds a league role or a nickname prefix and has no effective league player row, or one that is Dropped, Former or Banned. It finds them from their Discord roles, so a member the API has no record for is included. League roles are League, Free Agent, PermFA, PermFA in Waiting, Draft Eligible, IR, Captain, Subbed Out, Assistant GM, the tier and tier FA roles, and the franchise roles. Former Player, Spectator and the welcome roles do not count, and only these members get the welcome roles. The reset strips the franchise role and nickname prefix from anyone who is not staff. A General Manager without a playing row is always synced as a non-playing GM and keeps, or gets back, the League role, the franchise role and the franchise prefix, and loses Assistant GM even when the API also lists them as an AGM. An Assistant GM the API lists keeps the same, and loses General Manager. A playing member's stale Assistant GM role is left to the player sync. Before confirming it previews how many members it will sync and lists who would lose a prefix. Runs as a sync job (see *Sync jobs* below). `dryrun:True` shows the preview without a confirmation, changes nobody, and lists each member it would change and how. When the league player read holds no playing member, the command replies with an error and changes nobody. Slow. |
+| `/admin sync member member` | Administrator | Re-applies API roles and nickname to one member from their effective row, including non-playing GMs and AGMs. A franchise's GM is synced as the GM, never as an AGM, whatever AGM record the API has for them. A Dropped, Former or Banned row is synced as non-playing, so a GM keeps their franchise role and prefix. Replies publicly with a summary card. Refused while another sync runs in the server. |
+| `/admin sync freeagent [dryrun]` | Administrator | After a confirmation, re-syncs every FA and PermFA as a sync job (see *Sync jobs* below). An AGM in the list keeps their franchise role and prefix. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. |
+| `/admin sync drafteligible [dryrun]` | Administrator | After a confirmation, re-syncs every Draft Eligible player as a sync job (see *Sync jobs* below). An AGM in the list keeps their franchise role and prefix. `dryrun:True` skips the confirmation, changes nobody, and lists each member it would change. |
 
 ### /admin audit
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/admin audit search [action] [before] [after] [user] [limit]` | Manage Server | Lists up to `limit` (at most 100) entries of one action type from the server's Discord audit log, privately: when, who, the target and the reason. `action` is required. |
+| `/admin audit search [action] [before] [after] [user] [limit]` | Administrator | Lists up to `limit` (at most 100) entries of one action type from the server's Discord audit log, privately: when, who, the target and the reason. `action` is required. |
 
 ## Configuration
 
