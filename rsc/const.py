@@ -66,6 +66,7 @@ PERM_FA_WAITING_ROLE = "PermFA in Waiting"
 #
 # Found by name, not by a setting, so a server without the channel still gets the card, minus the link.
 MATCH_CHECK_IN_CHANNEL = "match-check-in"
+TRANSACTION_CHANNEL_SUFFIX = "-transactions"
 
 # Cog
 #

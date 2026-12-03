@@ -31,7 +31,7 @@ from rscapi.models.paginated_transaction_response_list import PaginatedTransacti
 from rscapi.models.transaction_response import TransactionResponse
 
 from rsc.abc import RSCMixIn
-from rsc.const import MODAL_TIMEOUT
+from rsc.const import MODAL_TIMEOUT, TRANSACTION_CHANNEL_SUFFIX
 from rsc.db import TransactionSettings
 from rsc.db.state.substitutes import Substitute
 from rsc.embeds import (
@@ -2490,7 +2490,7 @@ class TransactionMixIn(RSCMixIn):
     async def announce_to_franchise_transactions(
         self, guild: discord.Guild, franchise: str, gm: discord.Member | int, **kwargs
     ) -> discord.Message | None:
-        channel_name = f"{franchise.lower().replace(' ', '-')}-transactions"
+        channel_name = f"{franchise.lower().replace(' ', '-')}{TRANSACTION_CHANNEL_SUFFIX}"
 
         # Some filters that discord won't allow
         channel_name = channel_name.replace("\x27", "")
@@ -2800,7 +2800,7 @@ class TransactionMixIn(RSCMixIn):
     async def get_franchise_transaction_channel_name(self, franchise_name: str) -> str:
         franchise_fmt = franchise_name.lower().replace(" ", "-")
         franchise_fmt = re.sub(r"[^a-z0-9\x2d]+", "", franchise_fmt, flags=re.IGNORECASE)
-        tchannel_name = f"{franchise_fmt}-transactions"
+        tchannel_name = f"{franchise_fmt}{TRANSACTION_CHANNEL_SUFFIX}"
         return tchannel_name
 
     # API

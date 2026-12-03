@@ -127,7 +127,7 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 | Before the season | Sign-ups open on the website; players sign up in Discord | `/signup`, `/permfa`; fix records with `/admin members` |
 | | Draft Eligible activity check | `/admin inactivecheck start`, then `role`, `ping`, `dm` to chase, `stop` to end |
 | | Franchise changes | `/admin franchise ...`, `/admin agm add/remove` |
-| | Roles and channels in step with the API | `/admin sync ...` |
+| | Roles and channels in step with the API | `/admin sync ...`. `sync transactionchannels` renames the channel of a franchise that is gone to `invalid-<name>` and lists it. Move those to an archive category by hand |
 | Draft | Record picks | `/transactions draft` |
 | Every match night | FA check-ins, subs, match reports | `/freeagent checkin`, `/transactions sub`, `/reportmatch` |
 | During the season | Signings, cuts, trades, IR | `/transactions ...` |

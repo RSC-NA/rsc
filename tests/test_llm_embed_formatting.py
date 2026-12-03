@@ -117,6 +117,18 @@ class TestAddLongField:
         assert leftover
         assert not embed.exceeds_limits()
 
+    def test_reserve_leaves_room_for_a_note_about_the_leftover(self):
+        embed = BlueEmbed(title="RSC AI")
+        embed.add_long_field(name="Filler", value="x" * 5000)
+        note = "Some text did not fit."
+        fits_exactly = "y" * (EmbedLimits.Total - len(embed) - len("Response"))
+
+        leftover = embed.add_long_field(name="Response", value=fits_exactly, reserve=len(note))
+        embed.set_footer(text=note)
+
+        assert leftover == fits_exactly
+        assert len(embed) <= EmbedLimits.Total
+
     def test_leftover_fits_in_continuation_embed(self):
         first = BlueEmbed(title="RSC AI")
         first.add_long_field(name="Filler", value="x" * 5000)

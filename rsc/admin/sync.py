@@ -23,6 +23,7 @@ from rsc.admin.sync_job import (
     hold_guild,
     summary_card,
 )
+from rsc.admin.transaction_channels import INVALID_PREFIX, Fate, Listed, plan_channels
 from rsc.admin.views import ConfirmSyncView
 from rsc.embeds import (  # YellowEmbed,
     ApiExceptionErrorEmbed,
@@ -48,6 +49,8 @@ from rsc.transactions.writer import SyncKind, SyncStats, api_pages, api_read, sy
 from rsc.utils import utils
 
 if TYPE_CHECKING:
+    from discord.types.guild import ChannelPositionUpdate
+    from rscapi.models.franchise_list import FranchiseList
     from rscapi.models.league_player import LeaguePlayer
     from rscapi.models.tier import Tier
 
@@ -60,6 +63,19 @@ log = GuildLogAdapter(logger)
 SYNC_LOOP_TIME = time(hour=7)  # 7:00 AM UTC
 NIGHTLY_GUILD_ID = 395806681994493964
 NIGHTLY_HOLDER = "the bot"
+
+CARD_FIELDS = {
+    Fate.FOUND: "Found",
+    Fate.CREATED: "Created",
+    Fate.RESTORED: "Restored",
+    Fate.MARKED: "Marked invalid",
+    Fate.ALREADY_MARKED: "Already marked invalid",
+}
+CARD_FULL = "Some channels did not fit on this card."
+RENAME_REASONS = {
+    Fate.MARKED: "No active franchise matches this transaction channel",
+    Fate.RESTORED: "The franchise of this transaction channel is active again",
+}
 
 # Mentions listed in one embed field. Discord caps a field value at 1024 characters.
 MENTION_LIST_LIMIT = 20
@@ -757,11 +773,11 @@ class AdminSyncMixIn(AdminMixIn):
 
     @_sync.command(
         name="transactionchannels",
-        description="Create any missing franchise transaction channels",
+        description="Create and sort franchise transaction channels. Stale ones are marked invalid",
     )
     @app_commands.describe(
         category="Category that holds the franchise transaction channels",
-        delete_stale="Delete channels that match no active franchise",
+        delete_stale="Delete channels that match no active franchise instead of marking them",
     )
     async def _validate_transaction_channels(
         self,
@@ -769,10 +785,6 @@ class AdminSyncMixIn(AdminMixIn):
         category: discord.CategoryChannel,
         delete_stale: bool = False,
     ):
-        added: list[discord.TextChannel] = []
-        deleted: list[str] = []
-        existing: list[discord.TextChannel] = []
-
         guild = interaction.guild
         if not guild:
             return
@@ -786,114 +798,125 @@ class AdminSyncMixIn(AdminMixIn):
             return
 
         franchises = await self.franchises(guild)
-        channel_names = []
-
+        owners: dict[str, FranchiseList] = {}
+        elsewhere: list[discord.TextChannel] = []
         for f in franchises:
             if not f.name:
                 log.error("Franchise %d has no name.", f.id)
                 await interaction.edit_original_response(embed=ErrorEmbed(description=f"Franchise {f.id} has no name in the API..."))
                 return
 
-            channel_names.append(await self.get_franchise_transaction_channel_name(f.name))
-
-        if delete_stale:
-            franchise_channel_names = set(channel_names)
-
-            for channel in category.text_channels:
-                if channel.name in franchise_channel_names:
-                    continue
-
-                log.info("Deleting stale transaction channel: %s", channel.name, guild=guild)
-                deleted.append(channel.name)
-                await channel.delete(reason="Removing stale franchise transaction channels during API sync")
-
-        for f in franchises:
-            if not f.name:
-                log.error("Franchise %d has no name.", f.id)
-                await interaction.edit_original_response(embed=ErrorEmbed(description=f"Franchise {f.id} has no name in the API..."))
-                return
-
+            owners[await self.get_franchise_transaction_channel_name(f.name)] = f
             channel = await self.get_franchise_transaction_channel(guild, f.name)
+            if channel and channel.category_id != category.id:
+                elsewhere.append(channel)
 
-            if channel:
-                log.debug("Found transaction channel: %s", channel.name, guild=guild)
-                existing.append(channel)
-            else:
-                channel_name = await self.get_franchise_transaction_channel_name(f.name)
-                log.info("Creating new transaction channel: %s", channel_name, guild=guild)
-                content = None
-                gm = None
-
-                # Default Permissions
-                overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
-                    guild.default_role: discord.PermissionOverwrite(view_channel=False)
-                }
-
-                # Add Transactions
-                trole = await self._trans_role(guild)
-                if trole:
-                    overwrites[trole] = discord.PermissionOverwrite(
-                        manage_channels=True,
-                        manage_permissions=True,
-                        manage_messages=True,
-                        view_channel=True,
-                        send_messages=True,
-                        embed_links=True,
-                        attach_files=True,
-                        read_messages=True,
-                        read_message_history=True,
-                        add_reactions=True,
-                    )
-
-                # Add GM
-                if f.gm and f.gm.discord_id:
-                    gm = guild.get_member(f.gm.discord_id)
-
-                if gm:
-                    content = f"Welcome to your new transaction channel {gm.mention}"
-                    overwrites[gm] = discord.PermissionOverwrite(
-                        view_channel=True,
-                        send_messages=True,
-                        attach_files=True,
-                        read_messages=True,
-                        embed_links=True,
-                        read_message_history=True,
-                        add_reactions=True,
-                    )
-
-                channel = await guild.create_text_channel(
-                    name=channel_name,
-                    category=category,
-                    overwrites=overwrites,
-                    reason="Syncing franchise transaction channels from API",
-                )
-
-                # Ping GM
-                if content:
-                    await channel.send(
-                        content=content,
-                        allowed_mentions=discord.AllowedMentions(users=True),
-                    )
-                added.append(channel)
-
-        added.sort(key=lambda x: x.name)
-        existing.sort(key=lambda x: x.name)
-        embed = BlueEmbed(
-            title="Franchise Transaction Channel Sync",
-            description=f"Successfully synced {len(franchises)} transaction channels to the RSC discord.",
+        # Voice and stage channels are ordered apart from these, below them.
+        shown = sorted(
+            (c for c in category.channels if isinstance(c, discord.TextChannel | discord.ForumChannel)),
+            key=lambda c: (c.position, c.id),
         )
-        if existing:
-            embed.add_field(
-                name="Found",
-                value="\n".join([r.mention for r in existing]),
-                inline=True,
+        plan = plan_channels(
+            [Listed(c.id, c.name, isinstance(c, discord.TextChannel)) for c in shown],
+            owners.keys(),
+            elsewhere={c.name for c in elsewhere},
+            delete_stale=delete_stale,
+        )
+
+        by_id = {c.id: c for c in shown}
+        for gone in plan.deleted:
+            log.info("Deleting stale transaction channel: %s", gone.name, guild=guild)
+            await by_id[gone.id].delete(reason="Removing stale franchise transaction channels during API sync")
+
+        ordered: list[discord.TextChannel | discord.ForumChannel] = []
+        for entry in plan.listing:
+            if entry.id is None:
+                log.info("Creating new transaction channel: %s", entry.name, guild=guild)
+                ordered.append(await self._create_transaction_channel(guild, category, entry.name, owners[entry.name]))
+                continue
+            channel = by_id[entry.id]
+            if entry.fate in RENAME_REASONS:
+                log.info("Renaming transaction channel %s to %s", channel.name, entry.name, guild=guild)
+                await channel.edit(name=entry.name, reason=RENAME_REASONS[entry.fate])
+            ordered.append(channel)
+
+        # Discord shows a category's channels by position, then by ID.
+        moved = sorted(ordered, key=lambda c: (c.position, c.id)) != ordered
+        if moved:
+            log.info("Sorting the channels of %s", category.name, guild=guild)
+            # One request, numbered from 0 as `TextChannel.move` numbers a category. A `move` per channel would
+            # read positions from a cache that has not caught up with the move before it.
+            positions: list[ChannelPositionUpdate] = [{"id": c.id, "position": position} for position, c in enumerate(ordered)]
+            await guild._state.http.bulk_channel_update(guild.id, positions, reason="Sorting franchise transaction channels")
+
+        mentions: dict[Fate, list[str]] = {fate: [] for fate in CARD_FIELDS}
+        for entry, channel in zip(plan.listing, ordered, strict=True):
+            if entry.fate in mentions:
+                mentions[entry.fate].append(channel.mention)
+        mentions[Fate.FOUND].extend(c.mention for c in elsewhere)
+
+        description = f"Successfully synced {len(franchises)} transaction channels to the RSC discord."
+        if moved:
+            description += "\n\nSorted the category. Active franchises come first in alphabetical order, then channels marked invalid."
+        if mentions[Fate.MARKED] or mentions[Fate.ALREADY_MARKED]:
+            description += (
+                f"\n\nChannels marked `{INVALID_PREFIX}` match no active franchise. They were renamed, not deleted, "
+                "and keep their messages. You can move them to an archive category."
             )
-        if added:
-            embed.add_field(name="Created", value="\n".join([r.mention for r in added]), inline=True)
-        if delete_stale and deleted:
-            embed.add_field(name="Deleted", value="\n".join(deleted), inline=True)
+        embed = BlueEmbed(title="Franchise Transaction Channel Sync", description=description)
+        lists = [(CARD_FIELDS[fate], listed) for fate, listed in mentions.items()] + [("Deleted", [c.name for c in plan.deleted])]
+        cut = [embed.add_long_field(name, "\n".join(listed), inline=True, reserve=len(CARD_FULL)) for name, listed in lists if listed]
+        if any(cut):
+            embed.set_footer(text=CARD_FULL)
 
         await interaction.edit_original_response(embed=embed)
+
+    async def _create_transaction_channel(
+        self, guild: discord.Guild, category: discord.CategoryChannel, name: str, franchise: "FranchiseList"
+    ) -> discord.TextChannel:
+        overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False)
+        }
+
+        trole = await self._trans_role(guild)
+        if trole:
+            overwrites[trole] = discord.PermissionOverwrite(
+                manage_channels=True,
+                manage_permissions=True,
+                manage_messages=True,
+                view_channel=True,
+                send_messages=True,
+                embed_links=True,
+                attach_files=True,
+                read_messages=True,
+                read_message_history=True,
+                add_reactions=True,
+            )
+
+        gm = guild.get_member(franchise.gm.discord_id) if franchise.gm and franchise.gm.discord_id else None
+        if gm:
+            overwrites[gm] = discord.PermissionOverwrite(
+                view_channel=True,
+                send_messages=True,
+                attach_files=True,
+                read_messages=True,
+                embed_links=True,
+                read_message_history=True,
+                add_reactions=True,
+            )
+
+        channel = await guild.create_text_channel(
+            name=name,
+            category=category,
+            overwrites=overwrites,
+            reason="Syncing franchise transaction channels from API",
+        )
+        if gm:
+            await channel.send(
+                content=f"Welcome to your new transaction channel {gm.mention}",
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
+        return channel
 
     @_sync.command(
         name="nonplaying",
