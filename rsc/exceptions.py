@@ -1,10 +1,13 @@
 import logging
+import re
 from collections.abc import Collection, Mapping
 from typing import Any, ClassVar
 
+from pydantic import ValidationError
 from rscapi.exceptions import ApiException
 from rscapi.models.error import Error
 from rscapi.models.error_code_enum import ErrorCodeEnum
+from rscapi.models.tracker_link import TrackerLink
 
 log = logging.getLogger("rsc.exceptions")
 
@@ -26,6 +29,50 @@ class LeagueNotConfigured(RscException):
 
 class SiteUnavailable(RscException):
     """The combines or Dev League site couldn't be reached, or sent back something unusable"""
+
+
+# DRF puts form-level validation messages under these keys rather than under a field
+FORM_ERROR_KEYS = frozenset({"non_field_errors", "__all__"})
+
+
+def error_detail_lines(extra: Mapping[str, Any]) -> list[str]:
+    """Flatten an API error's `extra` into Markdown lines.
+
+    `fields` holds DRF validation detail, nested by serializer and keyed by row for `many=True`.
+    Each message becomes its own line, `**players.0.discord_id:** message`, and form-level
+    messages read as plain lines. Any other key is a value the server attached, so a list of
+    scalars reads as one comma-joined line.
+    """
+    lines: list[str] = []
+    for key, value in extra.items():
+        if key == "fields":
+            lines += _detail_lines(value, (), messages=True)
+        else:
+            lines += _detail_lines(value, (key,), messages=False)
+    return lines
+
+
+def _detail_lines(value: object, path: tuple[str, ...], *, messages: bool) -> list[str]:
+    if isinstance(value, Mapping):
+        return [
+            line
+            for key, item in value.items()
+            for line in _detail_lines(item, path if key in FORM_ERROR_KEYS else (*path, str(key)), messages=messages)
+        ]
+    if isinstance(value, list):
+        if not messages and not any(isinstance(item, Mapping | list) for item in value):
+            return _detail_lines(", ".join(str(item) for item in value), path, messages=messages)
+        return [
+            line
+            for index, item in enumerate(value)
+            for line in _detail_lines(item, (*path, str(index)) if isinstance(item, Mapping | list) else path, messages=messages)
+        ]
+    if value is None:
+        return []
+    text = re.sub(r"\n{3,}", "\n\n", "\n".join(line.rstrip() for line in str(value).strip().splitlines()))
+    if not text:
+        return []
+    return [f"**{'.'.join(path)}:** {text}" if path else text]
 
 
 class ApiError(RscException):
@@ -65,9 +112,7 @@ class ApiError(RscException):
         if self.code:
             parts.append(f"{self.code.value}:")
         parts.append(self.message)
-        if self.extra:
-            parts.append(f"(extra: {self.extra})")
-        return " ".join(parts)
+        return "\n".join([" ".join(parts), *error_detail_lines(self.extra)])
 
 
 class NotFoundError(ApiError, statuses={404}):
@@ -100,6 +145,28 @@ class PlayerNotInLeagueError(ApiError, codes={ErrorCodeEnum.PLAYER_NOT_IN_LEAGUE
 
 class MemberBannedError(ApiError, codes={ErrorCodeEnum.MEMBER_BANNED}):
     """The member is banned from league play. The message is the server's notice to them."""
+
+
+class TrackerLinkConflictError(ApiError, codes={ErrorCodeEnum.TRACKER_LINK_CONFLICT}):
+    """The tracker link is already on another tracker, so it was not added.
+
+    `link` is the link as the API normalised it. `trackers` are the trackers that already
+    have it: one owned by someone else, an unowned one, or several duplicates.
+    """
+
+    def __init__(self, status: int, message: str, *, code: ErrorCodeEnum | None = None, extra: Mapping[str, Any] | None = None):
+        super().__init__(status, message, code=code, extra=extra)
+        self.link: str = str(self.extra.get("link") or "")
+        self.trackers: list[TrackerLink] = []
+        rows = self.extra.get("trackers")
+        for row in rows if isinstance(rows, list) else []:
+            try:
+                tracker = TrackerLink.from_dict(row)
+            except ValidationError:
+                log.warning(f"RSC API sent a conflicting tracker that does not parse: {row!r}")
+                continue
+            if tracker:
+                self.trackers.append(tracker)
 
 
 # Discord

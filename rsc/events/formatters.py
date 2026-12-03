@@ -257,21 +257,36 @@ def _merge_failure_lines(entry: dict) -> str:
 def _link_conflict_lines(entry: dict) -> str:
     """One `conflicts` entry from a `TLC` payload.
 
-    `existing_tracker_id` / `existing_member_id` are nullable - a conflicting row
-    can be an unclaimed orphan - so both render as "none" rather than being dropped.
+    The nightly spider sends `member_id` and `epic_tracker_id`; a sign-up sends the link and both
+    players' names and Discord IDs. `existing_*` are nullable - a conflicting row can be an
+    unclaimed orphan - so they render as "none" rather than being dropped.
     """
     lines = []
     platform = entry.get("platform")
     platform_id = entry.get("platform_id")
     if platform or platform_id:
         lines.append(f"Account: {_clean(platform)} / {_clean(platform_id)}")
-    holder = _clean(entry.get("existing_member_id"), default="none")
     holder_tracker = _clean(entry.get("existing_tracker_id"), default="none")
+    if "member_discord_id" in entry:
+        if link := entry.get("link"):
+            lines.append(f"Link: {_clean(link)}")
+        holder = _named(entry.get("existing_rsc_name"), entry.get("existing_discord_id"))
+        lines.append(f"Claimed by {holder} · tracker {holder_tracker}")
+        lines.append(f"Signing up: {_named(entry.get('member_rsc_name'), entry.get('member_discord_id'))}")
+        return "\n".join(lines)
+    holder = _clean(entry.get("existing_member_id"), default="none")
     lines.append(f"Claimed by member {holder} (tracker {holder_tracker})")
     spidered_for = _clean(entry.get("member_id"))
     spidered_from = _clean(entry.get("epic_tracker_id"))
     lines.append(f"Spidered for member {spidered_for} from tracker {spidered_from}")
     return "\n".join(lines)
+
+
+def _named(name: object, discord_id: object) -> str:
+    """`Name (1234)`, or "none" when neither is known."""
+    if discord_id is None or discord_id == "":
+        return _clean(name, default="none")
+    return f"{_clean(name, default='Unknown')} ({_clean(discord_id)})"
 
 
 def tracker_conflict_embed(event: LeagueEventData) -> BetterEmbed:
@@ -297,15 +312,17 @@ def tracker_conflict_embed(event: LeagueEventData) -> BetterEmbed:
         return generic_event_embed(event)
 
     noun = "Conflict" if conflicts else "Failure"
+    if not conflicts:
+        description = "Duplicate trackers could not be merged automatically."
+    elif payload.get("stage") == "signup":
+        description = "Tracker links given at sign-up are already held by another member and were not created."
+    else:
+        description = "Linked accounts are already held by another member and were not created."
     embed = _embed_for(
         event,
         default=OrangeEmbed,
         title="Tracker Link Conflict" if conflicts else "Tracker Merge Failed",
-        description=(
-            "Linked accounts are already held by another member and were not created."
-            if conflicts
-            else "Duplicate trackers could not be merged automatically."
-        ),
+        description=description,
     )
 
     # Prefer the server's own count. It is the true total; `entries` is already

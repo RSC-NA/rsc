@@ -25,10 +25,18 @@ from rsc.embeds import (
     OrangeEmbed,
 )
 from rsc.enums import ACTIVE_STATUSES, Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
-from rsc.exceptions import DiscordNameTooLong, LeagueNotConfigured, MalformedTransactionResponse, RscException, SignupsClosedError
+from rsc.exceptions import (
+    DiscordNameTooLong,
+    LeagueNotConfigured,
+    MalformedTransactionResponse,
+    RscException,
+    SignupsClosedError,
+    TrackerLinkConflictError,
+)
 from rsc.logs import GuildLogAdapter
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
+from rsc.trackers.views import send_tracker_conflict
 from rsc.transactions.roles import claim_devleague_role, update_league_player_discord
 from rsc.transformers import DateTransformer, StatusTransformer
 from rsc.utils import utils
@@ -262,6 +270,11 @@ class AdminMembersMixIn(AdminMixIn):
             if tracker:
                 await self.add_tracker(guild, member, tracker)
             await self.change_member_name(guild, id=member.id, name=name, override=override, executor=interaction.user.id)
+        except TrackerLinkConflictError as exc:
+            await send_tracker_conflict(
+                interaction, self.bot.api, exc, outcome=f"Not added to <@{member.id}>, and their name was not changed."
+            )
+            return
         except RscException as exc:
             await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
             return
@@ -829,6 +842,9 @@ class AdminMembersMixIn(AdminMixIn):
                 executor=interaction.user,
                 override=override,
             )
+        except TrackerLinkConflictError as exc:
+            await send_tracker_conflict(interaction, self.bot.api, exc, outcome=f"<@{member.id}> was not signed up.", ephemeral=True)
+            return
         except RscException as exc:
             await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
             return
