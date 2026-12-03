@@ -42,7 +42,7 @@ Run sections 1 to 11 and section 14 on the dev bot or a staging bot. Section 11 
 - [ ] `/rsc loglevel` changes the level at runtime, and `rsc.log` gets one line for it: `rsc.core: Log level changed from <old> to <new> by user <id>.` The line is there whichever way the level moves, also from INFO to WARNING.
 - [ ] In debug mode, an LLM question adds no `httpcore` line to `rsc.log`. Before 2026-12-03 each request added about 14, one of them with every response header.
 - [ ] `/logs tail` shows the end of `rsc.log`.
-- [ ] `/logs traceback` shows the last error after a command is made to fail.
+- [ ] `/logs traceback` shows the last error after a command is made to fail. To make one fail, stop the database (`docker compose stop db`, with `-p <project>` on a test setup), run a command that saves a setting, such as `/rsc timezone America/New_York`, and start the database again (`docker compose start db`). The command fails before it changes anything, because every settings write opens a database transaction first. `/logs traceback` then shows `Exception in command 'rsc timezone'` with a connection error, and the next command works without a restart.
 - [ ] With `SENTRY_DSN` set, a failed command arrives in Sentry as an event.
 - [ ] `rsc.log` rolls over at 5 MB and keeps its backups. Check by size on the host after a few days, or force it with a small test.
 
