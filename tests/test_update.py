@@ -35,6 +35,7 @@ from rsc.update import (
     report,
     scrub,
     secrets_of,
+    started_by_service_manager,
     status_of,
     tail,
 )
@@ -388,6 +389,51 @@ class TestApply:
         await _apply(updater, await _planned(updater))
 
         assert seen == [UpdateState.APPLYING]
+
+
+class TestWithoutAServiceManager:
+    """A bot started in a terminal or under a debugger. Nothing starts it again after an update stops it."""
+
+    @pytest.mark.parametrize(
+        ("environ", "supervised"),
+        [({"INVOCATION_ID": "0f4c2d9e8b1a4c6f9d2e7a5b3c1d0e9f"}, True), ({}, False), ({"INVOCATION_ID": ""}, False)],
+    )
+    def test_only_a_bot_that_systemd_started_expects_to_be_started_again(self, checkout: Checkout, environ, supervised):
+        settings = BotSettings(
+            discord_token=SecretStr("the-token"),
+            database_url=SecretStr(DATABASE_URL),
+            owner_ids=frozenset({OWNER}),
+            state_directory=checkout.state,
+            _env_file=None,
+        )
+
+        assert started_by_service_manager(environ) is supervised
+        assert Updater.for_settings(checkout.repo, settings, environ).supervised is supervised
+
+    async def test_the_replies_say_the_bot_stops_and_has_to_be_started_by_hand(self, checkout: Checkout):
+        new = checkout.push({"rsc/feature.py": "x = 1\n"})
+        updater = _updater(checkout, supervised=False)
+
+        plan = await _planned(updater)
+        outcome = await updater.apply(plan, channel_id=CHANNEL, requested_by=OWNER)
+
+        assert describe(plan).endswith(
+            "Installing, checking and migrating now. The bot stops when every step passes. "
+            "No service manager runs it here, so you start it again yourself."
+        )
+        assert isinstance(outcome, Restarting)
+        assert describe(outcome) == (
+            f"Every step passed. `{new[:7]}` is installed and the bot is stopping now. No service manager runs it here, "
+            "so start it again yourself. The report follows in this channel when it starts."
+        )
+        assert checkout.recorded_or_fail().state is UpdateState.RESTARTING
+
+    async def test_a_bot_under_a_service_manager_keeps_the_restart_wording(self, checkout: Checkout):
+        checkout.push({"rsc/feature.py": "x = 1\n"})
+
+        plan = await _planned(_updater(checkout, supervised=True))
+
+        assert describe(plan).endswith("Installing, checking and migrating now. The bot restarts when every step passes.")
 
 
 class TestSubprocessHygiene:

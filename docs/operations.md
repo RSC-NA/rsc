@@ -191,7 +191,7 @@ The unit in [deploy/rsc-bot.service](../deploy/rsc-bot.service) provides all of 
 - A writable [state directory](configuration.md#state-directory).
 - An `origin` the host can fetch without a password prompt.
 
-On a development machine with no service manager, a successful `/dev update` stops the bot and nothing starts it again. Start it by hand. The report is posted when it connects.
+On a development machine with no service manager, a successful `/dev update` stops the bot and nothing starts it again. The replies say so there: the plan ends "The bot stops when every step passes. No service manager runs it here, so you start it again yourself.", and the second reply says "`<commit>` is installed and the bot is stopping now." Start it by hand. The report is posted when it connects. The bot takes itself to be under a service manager when systemd's `INVOCATION_ID` is in its environment, which systemd sets for every unit it runs.
 
 Do one kind of update by hand. `/dev update` refuses commits that change `.python-version`, because `uv sync` would rebuild the virtual environment the bot is running from. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot.
 

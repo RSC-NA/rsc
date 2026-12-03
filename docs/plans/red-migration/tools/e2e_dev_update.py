@@ -96,7 +96,8 @@ def clean_env(**extra: str) -> dict[str, str]:
     dropped = {"VIRTUAL_ENV", "PYTHONPATH", "DISCORD_TOKEN", "DATABASE_URL", "STATE_DIRECTORY"}
     env = {name: value for name, value in os.environ.items() if name not in dropped}
     identity = {"GIT_AUTHOR_NAME": "e2e", "GIT_AUTHOR_EMAIL": "e2e@example.invalid", "GIT_COMMITTER_NAME": "e2e", "GIT_COMMITTER_EMAIL": "e2e@example.invalid"}
-    return env | identity | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull} | extra
+    # systemd sets INVOCATION_ID for a unit it runs. This script plays the service manager, so the bot must see one.
+    return env | identity | {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull, "INVOCATION_ID": "e2e"} | extra
 
 
 def run(label: str, argv: list[str], *, cwd: Path, check: bool = True, **env: str) -> subprocess.CompletedProcess[str]:

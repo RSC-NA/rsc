@@ -73,6 +73,8 @@ Operator ruling during the live test, 2026-12-03:
 
 - A dry run posts no list of changes. "I don't think I need the second card \"What a live run would change\" that should just happen in the debug logs on the terminal/shell/file log if debug is enabled." The card keeps its "Would change" count, and each change is one DEBUG line from `rsc.admin.sync_job`. This is the one place where the new bot shows staff less than production on Red, by the operator's choice.
 - The players who are not in the server are listed for staff. "I do however, want to see a list of players not in the server, make sure discord ID is included in that list." Asked where, the operator chose "Text file under the card" over a paged card, 20 names on the card, and the log alone. A second message carries `not-in-server.txt`, for dry and live runs. Production on Red shows only the count.
+- The update cards on a bot with no service manager: "Honest message". The plan card and the second card say the bot stops and has to be started by hand. Under systemd the wording is unchanged. Chosen over the bot starting itself again, which loses the VS Code debugger, and over leaving the cards as they were.
+- Push and open the pull request: "Push and open the PR", given on 2026-12-03 after the live test. Nothing is merged or deployed.
 
 Operator rulings at the second pickup, late on 2026-12-01:
 
@@ -113,7 +115,7 @@ Older decisions are in `RESUME.md` and `decisions.tsv`.
 - The dev box has 15 GB of memory. Run one `pytest -n 32` at a time.
 - No `redbot` or `python -m rsc` process was running on the dev box at the start of this session on 2026-12-01 (checked with `pgrep`). Check again before any live test.
 - `git stash list` in the repo shows one stash, "On master: superseded: concurrent lobby creation". It is not this work. Leave it.
-- The dev bot runs in a terminal or under the VS Code debugger, with no service manager. After `/dev update` closes the bot, the operator starts it again by hand, and the report arrives then. The second card still says "Restarting", which is not true there (open question below).
+- The dev bot runs in a terminal or under the VS Code debugger, with no service manager. After `/dev update` closes the bot, the operator starts it again by hand, and the report arrives then. Since 2026-12-03 both cards say so there. The bot decides by systemd's `INVOCATION_ID` in its environment.
 - The update's commit count leaves out merge commits. `3f2fd81..f1b66e3` is 119 on the card and 154 with `git log --oneline | wc -l`.
 - The dev box's Docker is Docker Desktop. When it is not running, `docker` is not found inside WSL, and the test database on port 5433 is down. `docker compose -p rsc-migrate-off-red up -d db` from the live-test clone starts it.
 - Live-test leftovers to remove at the end: the clone `/home/xentrick/dev/rsc-live-test` (at `23e671a` after the live updates, follows the local branch) and the Docker database `rsc-migrate-off-red-db-1` on port 5433 (`docker compose -p rsc-migrate-off-red down -v`).
@@ -161,7 +163,6 @@ Verified live on the dev bot on 2026-12-03: `/dev update` and `/dev sync` from D
 
 ### Open questions
 
-- Whether the bot should start itself again after `/dev update` when no service manager runs it (the dev box), or whether the second card should say to start it by hand there. Today it exits and waits, and the card says "Restarting". The operator raised this on 2026-12-03.
 - Whether `/rsc loglevel` should be able to turn LLM payload logging on without a restart. The default is no. The same goes for turning it off: in debug mode it stays on until the restart.
 - Whether `docs/configuration.md` should name settings by their stored field names (as it does since `4c7b4b4`) or keep the Red key names staff knew. A no means reverting that page's part of the commit.
 - Whether the six unpublished commands should keep limit tests.

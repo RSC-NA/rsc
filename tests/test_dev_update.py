@@ -151,6 +151,31 @@ class TestDevUpdate:
         assert _replies(wire)[-1] == _card(f"Every step passed. Restarting on `{new[:7]}` now. The report follows in this channel.", GREEN)
         assert checkout.recorded_or_fail().state is UpdateState.RESTARTING
 
+    async def test_with_no_service_manager_the_cards_say_to_start_the_bot_again_and_it_still_closes(
+        self, checkout: Checkout, monkeypatch, caplog
+    ):
+        new = checkout.push({"rsc/feature.py": "x = 1\n"})
+        bot = _bot(checkout, supervised=False)
+        async with bot:
+            await bot.load_extension(DEV_EXTENSION)
+            wire = connect_wire(bot, monkeypatch)
+
+            with caplog.at_level(logging.INFO, logger="rsc.dev"):
+                await deliver_interaction(bot, _update())
+
+            plan, stopping = _replies(wire)
+            assert plan.body[-1].endswith(
+                "The bot stops when every step passes. No service manager runs it here, so you start it again yourself."
+            )
+            assert stopping == _card(
+                f"Every step passed. `{new[:7]}` is installed and the bot is stopping now. No service manager runs it here, "
+                "so start it again yourself. The report follows in this channel when it starts.",
+                GREEN,
+            )
+            assert bot.is_closed()
+            assert checkout.recorded_or_fail().state is UpdateState.RESTARTING
+            assert "no service manager will start it again" in caplog.text
+
     async def test_a_checkout_that_is_level_with_origin_says_so_and_keeps_running(self, bot, checkout: Checkout, monkeypatch):
         wire = connect_wire(bot, monkeypatch)
 

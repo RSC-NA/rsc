@@ -147,7 +147,8 @@ class Dev(commands.Cog):
             outcome = await updater.apply(plan, channel_id=channel_id, requested_by=interaction.user.id)
             await self._say(interaction, channel_id, outcome)
             if isinstance(outcome, Restarting):
-                log.info(f"Update to {plan.new} applied by user {interaction.user.id}. Closing the bot so the service manager restarts it.")
+                after = "so the service manager restarts it" if plan.supervised else "and no service manager will start it again"
+                log.info(f"Update to {plan.new} applied by user {interaction.user.id}. Closing the bot, {after}.")
                 # The process then exits with code 0. What starts it again is the service manager, not the bot.
                 await self.bot.close()
 

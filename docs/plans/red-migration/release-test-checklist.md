@@ -117,6 +117,7 @@ The command and its replies:
 - [ ] With nothing new on the branch, the reply is a green card that starts "Already up to date." and names the branch and the commit.
 - [ ] With new commits, the first reply is a blurple card. It lists the commits, links the comparison on GitHub, and says whether dependencies or the database schema change.
 - [ ] The second reply is a green card that says "Every step passed. Restarting on `<commit>` now." The bot then stops and the service manager starts it.
+- [ ] On a bot started in a terminal, with no service manager, the plan card ends "The bot stops when every step passes. No service manager runs it here, so you start it again yourself." and the second card says "`<commit>` is installed and the bot is stopping now." Under systemd both keep the "restarts" and "Restarting" wording.
 - [ ] The bot's last log lines before it stops hold no `ERROR` and no traceback. Before 2026-12-03 the stop logged `Exception closing connection` with a `CancelledError`, because the process ended while the database pool was still closing.
 - [ ] After the restart, a green card in the same channel mentions the owner who ran the command, names the commit range and says how long the restart took. That owner gets a notification for the mention.
 - [ ] A second start of the bot posts no second report.

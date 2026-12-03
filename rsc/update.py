@@ -13,6 +13,7 @@ import asyncio
 import dataclasses
 import enum
 import logging
+import os
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
@@ -80,6 +81,8 @@ class Change:
     dependencies_changed: bool
     schema_changed: bool
     compare_url: str | None
+    # Whether a service manager starts the bot again after it stops. When none does, the replies say so.
+    supervised: bool = True
 
 
 @dataclass(frozen=True)
@@ -184,6 +187,15 @@ def compare_url(remote: str, old: str, new: str) -> str | None:
     return f"https://github.com/{found[1]}/{found[2]}/compare/{old}...{new}" if found else None
 
 
+def started_by_service_manager(environ: Mapping[str, str] = os.environ) -> bool:
+    """Whether systemd started this process. It sets `INVOCATION_ID` for every unit it runs.
+
+    A bot started in a terminal or under a debugger has none, and nothing starts it again after
+    an update stops it.
+    """
+    return bool(environ.get("INVOCATION_ID"))
+
+
 @dataclass(frozen=True)
 class Updater:
     """Updates one checkout. `repo` is always passed in, because the last resort here is `git reset --hard`."""
@@ -197,14 +209,17 @@ class Updater:
     find_tools: Callable[[], Tools] = bootguard.find_tools
     run: Runner = bootguard.run_command
     clock: Callable[[], float] = time.time
+    # Whether a service manager starts the bot again after an update stops it.
+    supervised: bool = True
 
     @classmethod
-    def for_settings(cls, repo: Path, settings: BotSettings) -> Self:
+    def for_settings(cls, repo: Path, settings: BotSettings, environ: Mapping[str, str] = os.environ) -> Self:
         return cls(
             repo=repo,
             state_dir=settings.state_directory,
             database_url=settings.database_url.get_secret_value(),
             secrets=secrets_of(settings),
+            supervised=started_by_service_manager(environ),
         )
 
     async def plan(self) -> Change | Refusal:
@@ -252,6 +267,7 @@ class Updater:
             dependencies_changed=not DEPENDENCY_FILES.isdisjoint(changed),
             schema_changed=any(name.startswith(MIGRATIONS_FOLDER) for name in changed),
             compare_url=compare_url(remote.output, old, new) if remote.ok else None,
+            supervised=self.supervised,
         )
 
     def _steps(self, tools: Tools, change: Change) -> list[tuple[Step, list[str], dict[str, str]]]:
@@ -370,6 +386,13 @@ def status_of(outcome: Outcome) -> Status:
     return Status.FAILED
 
 
+# What the plan says happens after the steps, by whether a service manager starts the bot again.
+_AFTER_THE_STEPS = {
+    True: "The bot restarts when every step passes.",
+    False: "The bot stops when every step passes. No service manager runs it here, so you start it again yourself.",
+}
+
+
 def describe(outcome: Outcome) -> str:
     """The text of the reply for an outcome."""
     match outcome:
@@ -406,7 +429,7 @@ def describe(outcome: Outcome) -> str:
             return (
                 f"Updating `{branch}` from `{_short(old)}` to `{_short(new)}`, {_count(len(subjects), 'commit')}.{_block(listing)}{link}\n"
                 f"{_effects(outcome.dependencies_changed, outcome.schema_changed, done=False)}\n"
-                "Installing, checking and migrating now. The bot restarts when every step passes."
+                f"Installing, checking and migrating now. {_AFTER_THE_STEPS[outcome.supervised]}"
             )
         case StepFailed(step, output, None, _):
             return f"Not updated. `{step.value}` failed and nothing was changed.{_block(output)}"
@@ -421,8 +444,13 @@ def describe(outcome: Outcome) -> str:
                 "The bot is still running the code it had. Its next start tries the rollback again before anything else, "
                 f"and does not run the bot until that works.{_block(problem)}"
             )
-        case Restarting(change):
+        case Restarting(change) if change.supervised:
             return f"Every step passed. Restarting on `{_short(change.new)}` now. The report follows in this channel."
+        case Restarting(change):
+            return (
+                f"Every step passed. `{_short(change.new)}` is installed and the bot is stopping now. No service manager runs "
+                "it here, so start it again yourself. The report follows in this channel when it starts."
+            )
     raise AssertionError(outcome)
 
 
