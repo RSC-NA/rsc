@@ -511,13 +511,16 @@ Never start the new bot while Red runs. Both use one token, and two processes on
 
     `is-active` prints `active`. About 20 seconds after the start, `curl` prints `{"status": "ok", "failed": []} 200`.
 
-15. Schedule the database backup, and take the first one now. Edit the crontab with `crontab -e` and add this line. Keep the line for `~/bin/bot_backup.sh`.
+15. Schedule the database backup, and take the first one now. This adds the line to the crontab without an editor, so no other line can be lost.
 
-    ```
-    30 9 * * * $HOME/repos/rsc/scripts/db_backup.sh >> $HOME/backup/db_backup.log 2>&1
+    ```sh
+    (crontab -l; echo '30 9 * * * $HOME/repos/rsc/scripts/db_backup.sh >> $HOME/backup/db_backup.log 2>&1') | crontab -
+    diff ~/rsc-cutover/crontab.txt <(crontab -l)
     ```
 
-    Then run it once by hand.
+    `diff` shows only the new line, marked `>`. A line marked `<` was lost, such as the `bot_backup.sh` line that backs up the other two Red instances. Put it back the same way. On production on 2026-12-03 an edit with `crontab -e` replaced that line.
+
+    Then run the backup once by hand.
 
     ```sh
     ~/repos/rsc/scripts/db_backup.sh; echo "exit $?"
