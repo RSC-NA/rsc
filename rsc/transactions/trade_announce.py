@@ -34,6 +34,7 @@ from rscapi.models.trade_object import TradeObject
 from rscapi.models.transaction_franchise import TransactionFranchise
 from rscapi.models.transaction_response import TransactionResponse
 
+from rsc.db import TransactionSettings
 from rsc.embeds import ErrorEmbed, YellowEmbed
 from rsc.enums import TransactionType
 from rsc.exceptions import RscException
@@ -46,7 +47,7 @@ if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
     from rsc.events.models import LeagueEventData
 
-logger = logging.getLogger("red.rsc.transactions.trade_announce")
+logger = logging.getLogger("rsc.transactions.trade_announce")
 log = GuildLogAdapter(logger)
 
 #: Beyond this age an event is still reconciled but no longer announced. After
@@ -54,10 +55,6 @@ log = GuildLogAdapter(logger)
 #: those announcements is noise, and later trades in the same queue may already
 #: have superseded them.
 TRADE_ANNOUNCE_MAX_AGE = timedelta(hours=6)
-
-#: How many transaction ids to remember for deduplication. Bounded because it is
-#: persisted to config on every trade.
-ANNOUNCED_TRADES_MAX = 200
 
 #: Pause between players when applying roles. `Member.add_roles` defaults to
 #: `atomic=True`, meaning one HTTP request per role, so a multi-player trade is
@@ -472,13 +469,6 @@ def _is_trade(response: TransactionResponse) -> bool:
         return False
 
 
-async def _record_announced(cog: "RSCMixIn", guild: discord.Guild, transaction_id: int) -> None:
-    conf = cog.config.custom("Transactions", str(guild.id))
-    announced: list[int] = await conf.AnnouncedTrades()
-    announced.append(transaction_id)
-    await conf.AnnouncedTrades.set(announced[-ANNOUNCED_TRADES_MAX:])
-
-
 async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "LeagueEventData") -> None:
     """Handle one `PTR` league event.
 
@@ -489,7 +479,7 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
     # events before dispatch, so this should be unreachable from the poller -
     # but this function is a public entry point and the cost of being wrong is
     # announcing a foreign league's trade into this guild's transaction channel.
-    league = cog._league.get(guild.id)
+    league = cog.bot.api.find_league_id(guild.id)
     if league is not None and event.league is not None and event.league != league:
         log.debug("Ignoring trade event %d from league %s", event.id, event.league, guild=guild)
         return
@@ -514,26 +504,24 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
         log.debug("Event %d is not a trade transaction. Ignoring.", event.id, guild=guild)
         return
 
-    settings = await cog.config.custom("Transactions", str(guild.id)).all()
+    settings = cog.store.settings.get(TransactionSettings, guild.id)
     transaction_id = response.id if response.id is not None else event.object_id
 
-    # Announce
+    # Announce. The claim records the trade before sending, and only one caller
+    # wins it. A crash between the two costs a missed announcement, which is
+    # recoverable via `/transactions announce`; recording afterwards would risk
+    # announcing the same trade twice.
     skip_reason = None
-    if not settings["TradeAnnouncements"]:
+    if not settings.trade_announcements:
         skip_reason = "announcements are disabled"
-    elif transaction_id is not None and transaction_id in settings["AnnouncedTrades"]:
-        skip_reason = "it was already announced"
     elif event.created_at and datetime.now(UTC) - event.created_at > TRADE_ANNOUNCE_MAX_AGE:
         skip_reason = "the event is older than the announcement window"
+    elif transaction_id is not None and not await cog.store.trades.claim(guild.id, transaction_id):
+        skip_reason = "it was already announced"
 
     if skip_reason:
         log.info("Not announcing trade %s: %s", transaction_id, skip_reason, guild=guild)
     else:
-        # Record before sending. A crash between the two costs a missed
-        # announcement, which is recoverable via `/transactions announce`;
-        # recording afterwards would risk announcing the same trade twice.
-        if transaction_id is not None:
-            await _record_announced(cog, guild, transaction_id)
         try:
             await announce_trade(cog, guild, response)
         except discord.HTTPException as exc:
@@ -548,7 +536,7 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
             )
 
     # Roles. Independent of the announcement so neither can suppress the other.
-    if not settings["TradeRoleUpdates"]:
+    if not settings.trade_role_updates:
         return
 
     errors = await apply_trade_role_updates(cog, guild, response)

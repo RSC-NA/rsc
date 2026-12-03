@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
     from rsc.events.models import LeagueEventData
 
-log = logging.getLogger("red.rsc.events.handlers")
+log = logging.getLogger("rsc.events.handlers")
 
 EventHandler = Callable[["RSCMixIn", discord.Guild, "LeagueEventData"], Awaitable[None]]
 
@@ -46,7 +46,7 @@ async def handle_member_banned(cog: "RSCMixIn", guild: discord.Guild, event: "Le
     """A ban flips the member's league player rows to Banned and releases them from any team, so their roles must follow.
 
     Covers bans made on the website. `MBN` is a private event, and the poller
-    fetches private events whatever `IncludePrivate` says, so this runs in
+    fetches private events whatever `include_private` says, so this runs in
     every guild whose API key can see them. A ban from `/admin members ban`
     syncs here a second time, which is harmless because the role writer only
     sends changes. That command announces the releases itself, so this handler

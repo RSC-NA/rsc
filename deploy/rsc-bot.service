@@ -1,0 +1,73 @@
+# The RSC Discord bot as a systemd system unit. docs/deployment.md explains each setting.
+#
+# Install:
+#   1. sudo cp deploy/rsc-bot.service /etc/systemd/system/rsc-bot.service
+#   2. Edit the two lines marked EDIT in the copy. Leave this file as it is, because /dev update
+#      refuses a checkout that has uncommitted changes.
+#   3. sudo systemctl daemon-reload && sudo systemctl enable --now rsc-bot.service
+#
+# The bot token, the database URL and the owner IDs are not in this file. The bot reads them from
+# the file .env in the checkout, which must be readable only by the bot's user (chmod 600 .env).
+
+[Unit]
+Description=RSC Discord bot
+Documentation=https://github.com/RSC-NA/rsc/blob/master/docs/deployment.md
+# PostgreSQL runs in a Docker container (compose.yaml), and the bot needs the network to reach Discord.
+# This orders the start only. If the database is not accepting connections yet, the bot exits and
+# Restart= starts it again five seconds later.
+Wants=network-online.target
+After=network-online.target docker.service
+# No limit on how often the unit may start. A rollback after a failed update needs three starts in a
+# row, and a unit that hits a start limit stays failed with the new build still on disk.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+
+# EDIT 1 of 2. The user that owns the checkout, its .venv and uv's cache, and that can fetch origin
+# with no password prompt.
+User=EDIT-ME
+# EDIT 2 of 2. The git checkout. The bot reads .env from this folder and /dev update changes it.
+WorkingDirectory=/home/EDIT-ME/repos/rsc
+
+# The interpreter of the environment that uv sync maintains, named relative to the checkout so the
+# path above is written once. /dev update needs git and uv on PATH, and uv installs itself to
+# ~/.local/bin, which systemd's default PATH leaves out. systemd sets HOME for the user above.
+ExecStart=/usr/bin/env PATH=${HOME}/.local/bin:/usr/local/bin:/usr/bin:/bin .venv/bin/python -m rsc
+
+# /dev update runs a plain uv sync --locked. This keeps the dev group out of the environment.
+Environment=UV_NO_DEV=1
+
+# /var/lib/rsc-bot holds the record of an update in progress. systemd creates it and exports
+# STATE_DIRECTORY, which the bot reads.
+StateDirectory=rsc-bot
+StateDirectoryMode=0700
+# /var/log/rsc-bot holds rsc.log, and llm-debug.log after a start in debug mode. The records of rsc.log also go to the journal.
+LogsDirectory=rsc-bot
+LogsDirectoryMode=0700
+Environment=LOG_DIR=/var/log/rsc-bot
+
+# The bot exits with code 0 after /dev update, so always restart. Exit code 2 means a setting, the
+# token or the database schema is wrong, which a restart cannot fix. With an update waiting, the bot
+# turns that into a rollback itself and exits with code 1.
+Restart=always
+RestartSec=5
+RestartPreventExitStatus=2
+
+# KillMode is left at its default, control-group. A stop during /dev update then also ends the git
+# or uv step that is running, and the next start puts the old commit back.
+
+# Hardening. /dev update writes to the checkout, .venv and uv's cache under the user's home, so
+# nothing here makes the home read-only. Do not add ProtectHome=, ProtectSystem=strict or ReadOnlyPaths=.
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=full
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

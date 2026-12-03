@@ -7,7 +7,7 @@ from rsc.embeds import OrangeEmbed, RedEmbed
 from rsc.enums import BulkRoleAction
 from rsc.views import AuthorOnlyView, CancelButton, ConfirmButton
 
-log = logging.getLogger("red.rsc.utils.views")
+log = logging.getLogger("rsc.utils.views")
 
 
 class BulkRoleConfirmView(AuthorOnlyView):

@@ -43,7 +43,7 @@ The bot does not create or close tickets. It only moves channels that already ex
 | `/resolve` | Manage Messages | Post a public `resolved` message. Only works in a group category. |
 | `/feet` | Manage Server | In-joke command. Posts a fixed message with all mentions disabled, so nobody is pinged. |
 
-**`/mod`** (default permissions: **Kick Members, Ban Members, Manage Roles**)
+**`/mod`** (default permissions: **Kick Members, Ban Members, Manage Roles**). The group is not registered with Discord, so none of it can be run. See [command sync](../architecture.md#slash-command-sync).
 
 | Command | Who can run it | What it does |
 |---|---|---|
@@ -58,13 +58,13 @@ The bot does not create or close tickets. It only moves channels that already ex
 
 ## Configuration
 
-Stored in the custom Config group `Thread`, keyed by guild ID.
+Stored in PostgreSQL as the `ThreadSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `PrimaryCategory` | `None` | `/thread category` |
-| `ManagementRole` | `None` | `/thread role` |
-| `Groups` | `{}` | `/thread groups add`, `/thread groups rm`. Maps group name to `{category: id, role: id}`. |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `primary_category` | `PrimaryCategory` | `None` | `/thread category` |
+| `management_role` | `ManagementRole` | `None` | `/thread role` |
+| `groups` | `Groups` | `{}` | `/thread groups add`, `/thread groups rm`. Maps group name to a `ThreadGroup(category, role)`. Autocomplete reads it from memory on every keystroke. |
 
 `ModeratorMixIn` stores nothing.
 
@@ -74,7 +74,7 @@ None.
 
 ## How it works
 
-- [thread.py](../../rsc/moderator/thread.py): `ThreadMixIn`, all `/thread` commands, `/assign`, `/unassign`, `/resolve`, `/feet`, and the Config helpers.
+- [thread.py](../../rsc/moderator/thread.py): `ThreadMixIn`, all `/thread` commands, `/assign`, `/unassign`, `/resolve`, `/feet`, and the category and role lookups.
 - [moderator.py](../../rsc/moderator/moderator.py): `ModeratorMixIn` and the stub `/mod` group.
 - [strikes.py](../../rsc/moderator/strikes.py): lists of offences by severity (minor, normal, serious, other). Nothing imports it yet.
 

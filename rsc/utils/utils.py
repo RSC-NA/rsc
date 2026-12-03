@@ -7,7 +7,7 @@ from pathlib import Path
 import discord
 from discord.app_commands import Transform
 from PIL import Image
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.league_player import LeaguePlayer
@@ -31,7 +31,7 @@ from rsc.utils import filters
 from rsc.utils.pagify import Pagify
 from rsc.utils.views.bulk_role import BulkRoleConfirmView
 
-logger = logging.getLogger("red.rsc.utils")
+logger = logging.getLogger("rsc.utils")
 log = GuildLogAdapter(logger)
 
 FRANCHISE_ROLE_REGEX = re.compile(r"^\w[\w\s\x27]+?\s\(.+?\)$")
@@ -843,6 +843,11 @@ class UtilsMixIn(RSCMixIn):
                 return
             member = interaction.user
 
+        # A member that arrives with an interaction is built from the interaction's payload,
+        # which carries no presence, so it always reads as offline with no activity. The
+        # cached member has both.
+        member = guild.get_member(member.id) or member
+
         roles = member.roles[-1:0:-1]
 
         joined_at = member.joined_at
@@ -877,7 +882,7 @@ class UtilsMixIn(RSCMixIn):
                 # This is not the most optimal, but if you're hitting this, you are losing more time
                 # to every single check running on users than the occasional user info invoke
                 # We don't start by building this way, since the number of times we hit this should be
-                # infinitesimally small compared to when we don't across all uses of Red.
+                # infinitesimally small compared to when we don't across all uses of the bot.
                 continuation_string = "and {numeric_number} more roles not displayed due to embed limits."
                 available_length = 1024 - len(continuation_string)  # do not attempt to tweak, i18n
 

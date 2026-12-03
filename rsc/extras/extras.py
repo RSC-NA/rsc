@@ -4,11 +4,11 @@ from random import choice, randint
 from typing import ClassVar, Final
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.extras")
+log = logging.getLogger("rsc.extras")
 
 
 class RPS(StrEnum):

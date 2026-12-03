@@ -5,8 +5,10 @@ import pytest
 
 from rsc.combines.combines import SITE_UNAVAILABLE, CombineMixIn
 from rsc.combines.models import CombinesStatus
+from rsc.db import CombinesSettings
 from rsc.exceptions import SiteUnavailable
 
+from .memory_store import MemoryStore
 from .utils import command_callback
 
 
@@ -22,10 +24,9 @@ def interaction(mock_member) -> MagicMock:
 
 
 @pytest.fixture
-def cog() -> MagicMock:
+def cog(mock_member) -> MagicMock:
     cog = MagicMock()
-    cog._get_combines_active = AsyncMock(return_value=True)
-    cog._get_combines_api = AsyncMock(return_value="https://combines.example/api/")
+    cog.store = MemoryStore(mock_member.guild.id, CombinesSettings(active=True, api_url="https://combines.example/api/"))
     return cog
 
 

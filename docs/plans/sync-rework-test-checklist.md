@@ -7,14 +7,14 @@ Each check names where to run it, what to do, and what you must see. Tick the bo
 ## Before you start
 
 - Use the test bot on the test server for every check marked **Test server**. Never use the production bot for those.
-- Check out the top of the stack you want to test, then reload the cog with `[p]reload rsc`. No command resync is needed.
+- Check out the commit you want to test, then restart the test bot. The bot no longer runs on Red, so there is no cog to reload. If the commit changes a command's options or description, run `/dev sync` once after the restart.
 - Checks marked **Production** are things to watch after a deploy. They change nothing by themselves.
 
 ## After the first deploy, on production
 
 These matter most. They cover PRs 34, 36 and 37.
 
-- [ ] **The nightly run finishes.** After 07:00 UTC, search the bot log for `Sync summary. kind=nightly`. You must see one line, and `Finished syncing league players` just before it.
+- [ ] **The nightly run finishes.** After 07:00 UTC, search the bot log for `Sync summary. kind=nightly`. You must see one line. `Syncing discord roles` is logged before it, and one `Sync summary. kind=nonplaying` line follows it for the non-playing pass. Both summary lines come from the logger `rsc.transactions.writer`.
 - [ ] **The run size is what the plan expects.** In that line, `visited` is about 1,500 and `changed` is small. A `changed` value in the hundreds on the first night means members were out of step, so read the debug lines for a few of them before the next night.
 - [ ] **Failures are named.** If `failed` is above 0, search for `Discord refused the sync of`. Each line names one member. The run must still have finished.
 - [ ] **An AGM with a Free Agent row keeps the franchise tag.** Pick one of the AGMs waiting to re-sign. After the nightly run their nickname starts with the franchise prefix, and they hold the franchise role, "Assistant GM", and "Free Agent".

@@ -1,5 +1,6 @@
 from unittest.mock import AsyncMock, MagicMock
 
+import logging
 import discord
 import pytest
 
@@ -7,6 +8,7 @@ from rsc import const
 from rsc.admin.sync_job import (
     FAILURES_SHOWN,
     Failure,
+    MissingPlayer,
     SyncAlreadyRunningError,
     SyncHolder,
     SyncJob,
@@ -168,30 +170,72 @@ class TestDryRun:
         assert role_names(member) == {const.DRAFT_ELIGIBLE, *planned.added} - set(planned.removed)
         assert member.display_name == planned.nick
 
-    async def test_posts_the_card_then_the_changes_a_page_at_a_time(self):
+    async def test_posts_only_the_card_and_logs_each_change_at_debug(self, caplog):
         guild, targets = free_agents(12)
         clock = Clock()
         progress, channel = await posted_progress(guild, len(targets), clock, dry_run=True)
 
-        report = await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=True, clock=clock), progress)
-        await progress.finish(report)
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            report = await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=True, clock=clock), progress)
+            await progress.finish(report)
 
-        card, changes = channel.posted
+        (card,) = channel.posted
         assert "Nothing was changed. Checked 12 of 12 members." in view_text(card.views[-1])
         assert "**Would change** 12" in view_text(card.views[-1])
-        first_page = view_text(changes.views[-1])
-        assert f"<@{MEMBER_ID}>\nAdds " in first_page
-        assert "Removes Draft Eligible\nNickname DE \\| player0 → FA \\| player0" in first_page
-        assert f"<@{MEMBER_ID + 10}>" not in first_page
-        assert "Page 1 of 2" in first_page
-
-        pages = changes.views[-1]
-        press = staff_press()
-        await pages.turn(press, 1)
-        second_page = view_text(press.response.edit_message.await_args.kwargs["view"])
-        assert f"<@{MEMBER_ID + 10}>" in second_page
-        assert "Page 2 of 2" in second_page
+        logged = [record.getMessage() for record in caplog.records if record.levelno == logging.DEBUG and "Dry run." in record.getMessage()]
+        assert len(logged) == 12
+        assert f"Dry run. Member {MEMBER_ID}. Adds " in logged[0]
+        assert logged[0].endswith("Removes Draft Eligible. Nickname 'DE | player0' to 'FA | player0'.")
+        assert f"Member {MEMBER_ID + 11}." in logged[-1]
         assert sum(discord_requests(m) for m, _ in targets) == 0
+
+    async def test_a_live_run_logs_no_dry_run_line(self, caplog):
+        guild, targets = free_agents(2)
+
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            await run(SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent))
+
+        assert [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()] == []
+
+
+class TestPlayersNotInTheServer:
+    MISSING = (
+        MissingPlayer(300, "zed", "Free Agent"),
+        MissingPlayer(None, "No Account", "Rostered"),
+        MissingPlayer(138778232802508801, "Abe", "Permanent FA (Waiting)"),
+    )
+
+    async def _finished(self, missing, *, dry_run: bool):
+        guild, targets = free_agents(2)
+        clock = Clock()
+        progress, channel = await posted_progress(guild, len(targets), clock, dry_run=dry_run)
+        job = SyncJob(SyncKind.FREE_AGENT, guild, targets, to_free_agent, dry_run=dry_run, missing=missing, clock=clock)
+        await progress.finish(await run(job, progress))
+        return channel.posted
+
+    @pytest.mark.parametrize("dry_run", [True, False])
+    async def test_a_file_under_the_card_lists_each_player_with_their_discord_id(self, dry_run):
+        card, listing = await self._finished(self.MISSING, dry_run=dry_run)
+
+        assert "**Not in this server** 3" in view_text(card.views[-1])
+        assert "Not in this server (3)" in view_text(listing.views[-1])
+        (attached,) = listing.files
+        assert attached.filename == "not-in-server.txt"
+        assert f"attachment://{attached.filename}" in str(listing.views[-1].to_components())
+        assert attached.fp.read().decode("utf-8").splitlines() == [
+            "League players not in this server: 3",
+            "",
+            "Discord ID          Status                  Name",
+            "138778232802508801  Permanent FA (Waiting)  Abe",
+            "none                Rostered                No Account",
+            "300                 Free Agent              zed",
+        ]
+
+    async def test_nothing_follows_the_card_when_every_player_is_in_the_server(self):
+        (card,) = await self._finished((), dry_run=False)
+
+        assert "Not in this server" not in view_text(card.views[-1])
+        assert card.files == []
 
 
 class TestCancel:
@@ -300,7 +344,7 @@ class TestSummaryCard:
             cancelled=False,
             checked=999,
             total=999,
-            skipped=12,
+            missing=tuple(MissingPlayer(10**17 + n, f"gone{n}", "Rostered") for n in range(12)),
             changed=900,
             requests=901,
             failures=tuple(Failure(10**18 + n, "x" * 500) for n in range(FAILURES_SHOWN + 5)),

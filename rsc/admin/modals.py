@@ -9,7 +9,7 @@ from rsc import const
 from rsc.admin.models import CreateMatchData
 from rsc.embeds import SuccessEmbed
 
-log = logging.getLogger("red.rsc.franchises.modals")
+log = logging.getLogger("rsc.franchises.modals")
 
 
 class BulkMatchModal(discord.ui.Modal, title="Import RSC matches into API"):

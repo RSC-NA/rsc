@@ -3,7 +3,7 @@ from collections.abc import Callable
 
 import discord
 from pydantic import ValidationError
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import TeamsApi
 from rscapi.models.high_level_match import HighLevelMatch
 from rscapi.models.league_player import LeaguePlayer
@@ -37,7 +37,7 @@ from rsc.utils.cache import merge_name_cache
 from rsc.utils.website import franchise_page_url, player_page_url, rsc_id_number, team_page_url, website_url
 from rsc.views import ResultView
 
-logger = logging.getLogger("red.rsc.teams")
+logger = logging.getLogger("rsc.teams")
 log = GuildLogAdapter(logger)
 
 
@@ -545,9 +545,9 @@ class TeamMixIn(RSCMixIn):
         gm = franchise.gm
         gm_id = gm.discord_id if gm else None
 
-        conf = self._api_conf.get(guild.id)
-        league_id = self._league.get(guild.id)
-        site = website_url(conf.host) if conf else None
+        api_url = self.bot.api.base_url(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
+        site = website_url(api_url) if api_url else None
 
         def page(url: Callable[..., str], key: int | None) -> str | None:
             return url(site, key, league_id=league_id) if site and league_id and key is not None else None
@@ -594,14 +594,14 @@ class TeamMixIn(RSCMixIn):
         # meant a renamed or deleted team lingered in autocomplete until restart.
         full_refresh = not any((season_numbers, franchise, name, tier))
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             teams = await api.teams_list(
                 seasons=season_numbers,
                 franchise=franchise,
                 name=name,
                 tier=tier,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 _request_timeout=API_TIMEOUT,
             )
             # Populate cache
@@ -623,7 +623,7 @@ class TeamMixIn(RSCMixIn):
         id: int,
     ) -> TeamDetail:
         """Fetch team data by id"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             return await api.teams_retrieve(id)
 
@@ -633,7 +633,7 @@ class TeamMixIn(RSCMixIn):
         id: int,
     ) -> list[TeamPlayer]:
         """Fetch team data by id"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             return await api.teams_players_list(id)
 
@@ -643,7 +643,7 @@ class TeamMixIn(RSCMixIn):
         id: int,
     ) -> Match | None:
         try:
-            async with self.api_client(guild) as client:
+            async with self.bot.api.client(guild.id) as client:
                 return await TeamsApi(client).teams_next_match_retrieve(id)
         except NotFoundError:
             return None
@@ -656,7 +656,7 @@ class TeamMixIn(RSCMixIn):
         """The team's next playoff series while its opponent is still being decided, which
         has no match (and so no lobby) until the series feeding it is reported."""
         try:
-            async with self.api_client(guild) as client:
+            async with self.bot.api.client(guild.id) as client:
                 return await TeamsApi(client).teams_pending_series_retrieve(id)
         except NotFoundError:
             return None
@@ -668,7 +668,7 @@ class TeamMixIn(RSCMixIn):
         season: int | None = None,
         preseason: bool = False,
     ) -> list[HighLevelMatch]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             matches = await api.teams_season_matches_list(id, preseason=preseason, season_number=season)
             matches.sort(key=lambda x: x.day or 0)
@@ -680,7 +680,7 @@ class TeamMixIn(RSCMixIn):
         team_id: int,
         season: int | None = None,
     ) -> TeamSeasonStats:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             stats = await api.teams_stats_retrieve(team_id, season_number=season)
             return stats
@@ -692,14 +692,14 @@ class TeamMixIn(RSCMixIn):
         franchise: str,
         tier: str,
     ) -> TeamCreate:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             try:
                 data = TeamCreate(
                     name=name,
                     franchise=TeamFranchise(name=franchise),
                     tier=TierReference(name=tier),
-                    league=self._league[guild.id],
+                    league=self.bot.api.league_id(guild.id),
                 )
             except ValidationError as exc:
                 raise RscException(message=f"Invalid team data: {exc.errors()[0]['msg']}")
@@ -707,6 +707,6 @@ class TeamMixIn(RSCMixIn):
             return result
 
     async def delete_team(self, guild: discord.Guild, team_id: int):
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             await api.teams_destroy(team_id)

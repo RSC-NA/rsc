@@ -1,0 +1,9 @@
+# Only what the image is built from. Everything else stays out of the build context, which keeps
+# .env, .git, the logs and the state files away from the Docker daemon.
+*
+!.python-version
+!alembic.ini
+!pyproject.toml
+!uv.lock
+!rsc/
+**/__pycache__

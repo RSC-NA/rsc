@@ -17,8 +17,10 @@ from rsc.admin.views import (
     build_activity_check_dm_view,
 )
 from rsc.core import RSC
+from rsc.db import AdminSettings
 
 from .utils import api_error, custom_ids
+from .memory_store import MemoryStore, api_bot
 
 TEMPLATE = ActivityCheckDMButton.__discord_ui_compiled_template__
 
@@ -61,9 +63,8 @@ def _mock_cog(
     """
     cog = create_autospec(RSC, instance=True)
     cog._get_modmail_bot.return_value = MODMAIL_ID
-    cog._api_conf = {GUILD_ID: MagicMock()} if configured else {}
-    cog._league = {GUILD_ID: LEAGUE_ID} if configured else {}
-    cog._get_activity_check_msg_id.return_value = msg_id
+    cog.bot = api_bot(GUILD_ID, league=LEAGUE_ID) if configured else api_bot(GUILD_ID, url=None)
+    cog.store = MemoryStore(GUILD_ID, AdminSettings(activity_check_msg_id=msg_id))
     cog.current_season.return_value = season if season is not None else _mock_season()
     cog.current_season.side_effect = season_exc
     cog.activity_check.return_value = MagicMock()
@@ -212,8 +213,7 @@ class TestCallbackGuards:
         cog.activity_check.assert_not_awaited()
 
     async def test_unconfigured_guild_is_retryable(self):
-        """The API wrappers index `_api_conf`/`_league` directly, so an
-        unconfigured guild raises KeyError rather than RscException."""
+        """The API wrappers raise KeyError for an unconfigured guild, not RscException."""
         cog = _mock_cog(configured=False)
         interaction = _mock_interaction(cog)
 

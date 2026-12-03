@@ -3,12 +3,13 @@ import logging
 import re
 from typing import TYPE_CHECKING
 from collections.abc import AsyncIterator, Iterable
-from datetime import datetime, time, timedelta
+from datetime import datetime, time
 from pprint import pformat
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 from rscapi import LeaguePlayersApi, TransactionsApi
 from rscapi.models.draft_input import DraftInput
 from rscapi.models.draft_pick_trade import DraftPickTrade
@@ -31,6 +32,8 @@ from rscapi.models.transaction_response import TransactionResponse
 
 from rsc.abc import RSCMixIn
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import TransactionSettings
+from rsc.db.state.substitutes import Substitute
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -60,14 +63,13 @@ from rsc.transactions.roles import (
     update_team_captain_discord,
 )
 from rsc.transactions.views import TradeAnnouncementModal, TransactionCard
-from rsc.types import Substitute, TransactionSettings
 from rsc.utils import utils
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
 if TYPE_CHECKING:
     from pathlib import Path
 
-logger = logging.getLogger("red.rsc.transactions")
+logger = logging.getLogger("rsc.transactions")
 log = GuildLogAdapter(logger)
 
 PICK_TRADE_REGEX = re.compile(
@@ -81,21 +83,6 @@ FUTURE_TRADE_REGEX = re.compile(
 GM_TRADE_REGEX = re.compile(r"^(?P<gm>.+?) receives:$", re.IGNORECASE)
 PLAYER_TRADE_REGEX = re.compile(r"^@(?P<player>.+?)(?:\sto\s(?P<team>[a-z0-9\x20\x2d]+))?$", re.IGNORECASE)
 
-defaults = TransactionSettings(
-    TransChannel=None,
-    TransDMs=False,
-    TransLogChannel=None,
-    TransNotifications=False,
-    TransGMNotifications=False,
-    TransRole=None,
-    CutMessage=None,
-    ContractExpirationMessage=None,
-    Substitutes=[],
-    TradeAnnouncements=True,
-    TradeRoleUpdates=True,
-    AnnouncedTrades=[],
-)
-
 
 # Noon - Eastern (-5) - Not DST aware
 # Have to use UTC for loop. TZ aware object causes issues with clock drift calculations
@@ -105,7 +92,7 @@ SUB_LOOP_TIME = time(hour=17)
 # Auto retire on leave.
 #
 # `rscapi.rest.ALLOW_RETRY_METHODS` excludes POST, so the aiohttp retry layer
-# configured in `core.prepare_api` never replays a retire. This loop is the only
+# configured in `rsc.api` never replays a retire. This loop is the only
 # retry that exists for it.
 RETIRE_MAX_ATTEMPTS = 3
 RETIRE_BACKOFF = (2.0, 5.0)  # Seconds to sleep before attempt 2 and 3.
@@ -134,9 +121,6 @@ def _team_name(name: str | None) -> str:
 class TransactionMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing TransactionMixIn")
-        # Prepare configuration group
-        self.config.init_custom("Transactions", 1)
-        self.config.register_custom("Transactions", **defaults)
         super().__init__()
 
         # Start sub expire loop
@@ -151,7 +135,9 @@ class TransactionMixIn(RSCMixIn):
         guilds: list[discord.Guild] = list(self.bot.guilds)
         for guild in guilds:
             log.info("Expire sub contract loop is running", guild=guild)
-            subs: list[Substitute] = await self._get_substitutes(guild)
+            guild_tz = await self.timezone(guild)
+            midnight = datetime.combine(datetime.now(guild_tz).date(), time.min, tzinfo=guild_tz)
+            subs = await self.store.substitutes.due(guild.id, midnight)
             if not subs:
                 log.debug("No substitutes to expire", guild=guild)
                 continue
@@ -168,30 +154,19 @@ class TransactionMixIn(RSCMixIn):
                 log.warning("Subbed Out role is missing. Expiring contracts without removing it.", guild=guild)
                 subbed_out_role = None
 
-            guild_tz = await self.timezone(guild)
-            yesterday = datetime.now(tz=guild_tz) - timedelta(1)
-
-            # Loop through checkins.
-            log.debug(f"Total substitute count: {len(subs)}", guild=guild)
+            log.debug(f"Expiring substitute count: {len(subs)}", guild=guild)
             for s in subs:
-                sub_date = datetime.fromisoformat(s["date"])
-                if sub_date.date() <= yesterday.date():
-                    m_in = guild.get_member(s["player_in"])
-                    m_out = guild.get_member(s["player_out"])
+                m_in = guild.get_member(s.player_in)
+                m_out = guild.get_member(s.player_out)
 
-                    log.debug(f"Expiring Sub Contract: {s['player_in']}", guild=guild)
-                    if tchan:
-                        card = await self.build_contract_expired_card(guild, s, name=m_in.display_name if m_in else None)
-                        await self.announce_transaction(guild, card)
+                log.debug(f"Expiring Sub Contract: {s.player_in}", guild=guild)
+                if tchan:
+                    card = await self.build_contract_expired_card(guild, s, name=m_in.display_name if m_in else None)
+                    await self.announce_transaction(guild, card)
 
-                    await self._rm_substitute(guild, s)
-                    if subbed_out_role and m_out:
-                        await m_out.remove_roles(subbed_out_role)
-                else:
-                    log.debug(
-                        f"{s['player_in']} is not ready to be expired. Sub Date: {s['date']}",
-                        guild=guild,
-                    )
+                await self.store.substitutes.remove(s)
+                if subbed_out_role and m_out:
+                    await m_out.remove_roles(subbed_out_role)
         log.info("Finished expire substitute daily loop.")
 
     @expire_sub_contract_loop.before_loop
@@ -212,7 +187,7 @@ class TransactionMixIn(RSCMixIn):
 
         Nothing but a catch-all wrapper. An exception escaping here would be
         swallowed by discord.py's dispatcher and logged under `discord.client`
-        rather than `red.rsc.transactions`, which is exactly how a missed
+        rather than `rsc.transactions`, which is exactly how a missed
         retirement becomes invisible.
         """
         try:
@@ -232,10 +207,9 @@ class TransactionMixIn(RSCMixIn):
             log.warning(f"{RETIRE_LOG_PREFIX} member {member.id} left unknown guild {event.guild_id}. No action taken.")
             return
 
-        # Listeners dispatch before `on_ready` finishes `_setup_guild`, and both
-        # dicts are indexed bare downstream. Without this the retire dies on a
-        # KeyError inside `api_client()`.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        # Without this the retire of a member who left an unconfigured guild dies
+        # on a KeyError inside the API wrappers.
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             log.error(
                 f"{RETIRE_LOG_PREFIX} guild is not prepared yet. Retirement skipped for {member.display_name} ({member.id}).",
                 guild=guild,
@@ -304,8 +278,9 @@ class TransactionMixIn(RSCMixIn):
         # Check if notifications are enabled. These gate two different channels,
         # so they have to be evaluated independently -- an AND here meant turning
         # off GM notifications also silenced the transaction committee.
-        tm_notify = await self._notifications_enabled(guild)
-        gm_notify = await self._gm_notifications_enabled(guild)
+        settings = self.store.settings.get(TransactionSettings, guild.id)
+        tm_notify = settings.notifications
+        gm_notify = settings.gm_notifications
         if not (tm_notify or gm_notify):
             return
 
@@ -442,12 +417,13 @@ class TransactionMixIn(RSCMixIn):
         log_channel = await self._trans_log_channel(interaction.guild)
         trans_channel = await self._trans_channel(interaction.guild)
         trans_role = await self._trans_role(interaction.guild)
-        notifications = await self._notifications_enabled(interaction.guild)
-        gm_notifications = await self._gm_notifications_enabled(interaction.guild)
-        dms = await self._trans_dms_enabled(interaction.guild)
-        trade_announcements = await self._trade_announcements_enabled(interaction.guild)
-        trade_role_updates = await self._trade_role_updates_enabled(interaction.guild)
-        cut_msg = await self._get_cut_message(interaction.guild) or "None"
+        settings = self.store.settings.get(TransactionSettings, interaction.guild.id)
+        notifications = settings.notifications
+        gm_notifications = settings.gm_notifications
+        dms = settings.dms
+        trade_announcements = settings.trade_announcements
+        trade_role_updates = settings.trade_role_updates
+        cut_msg = settings.cut_message or "None"
 
         settings_embed = discord.Embed(
             title="Transactions Settings",
@@ -499,11 +475,11 @@ class TransactionMixIn(RSCMixIn):
         guild = interaction.guild
         if not guild:
             return
-        status = await self._notifications_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).notifications
         log.debug(f"Current Notifications: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"Transaction Notifications: {status}", guild=guild)
-        await self._set_notifications(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(notifications=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=discord.Embed(
@@ -525,9 +501,9 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trade_announcements_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).trade_announcements
         status ^= True
-        await self._set_trade_announcements(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(trade_announcements=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -549,9 +525,9 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trade_role_updates_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).trade_role_updates
         status ^= True
-        await self._set_trade_role_updates(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(trade_role_updates=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -620,11 +596,11 @@ class TransactionMixIn(RSCMixIn):
         guild = interaction.guild
         if not guild:
             return
-        status = await self._gm_notifications_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).gm_notifications
         log.debug(f"Current GM Notifications: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"GM Notifications: {status}", guild=guild)
-        await self._set_gm_notifications(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(gm_notifications=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=discord.Embed(
@@ -643,11 +619,11 @@ class TransactionMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._trans_dms_enabled(guild)
+        status = self.store.settings.get(TransactionSettings, guild.id).dms
         log.debug(f"Current DM Status: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"New Transaction DMs Status: {status}", guild=guild)
-        await self._set_trans_dm(guild, status)
+        await self.store.settings.update(TransactionSettings, guild.id, lambda s: s.replace(dms=status))
 
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
@@ -669,7 +645,7 @@ class TransactionMixIn(RSCMixIn):
         """Set transaction channel"""
         if not interaction.guild:
             return
-        await self._save_trans_channel(interaction.guild, channel.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(channel=channel.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -686,7 +662,7 @@ class TransactionMixIn(RSCMixIn):
         """Set transactions log channel"""
         if not interaction.guild:
             return
-        await self._save_trans_log_channel(interaction.guild, channel.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(log_channel=channel.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -702,7 +678,7 @@ class TransactionMixIn(RSCMixIn):
     async def _transactions_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
             return
-        await self._save_trans_role(interaction.guild, role.id)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(role=role.id))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -726,7 +702,7 @@ class TransactionMixIn(RSCMixIn):
 
         cutmsg = cutmsg_modal.cutmsg.value
 
-        await self._save_cut_message(interaction.guild, cutmsg)
+        await self.store.settings.update(TransactionSettings, interaction.guild.id, lambda s: s.replace(cut_message=cutmsg))
         cut_embed = discord.Embed(title="Cut Message", description=f"{cutmsg}", color=discord.Color.green())
         cut_embed.set_footer(text="Successfully configured new cut message.")
         await interaction.followup.send(embed=cut_embed, ephemeral=True)
@@ -1130,7 +1106,7 @@ class TransactionMixIn(RSCMixIn):
         # Save sub for expiration later
         tz = await self.timezone(guild)
         sub_obj = Substitute(
-            date=str(datetime.now(tz)),
+            date=datetime.now(tz),
             player_in=player_in.id,
             player_out=player_out.id,
             team=ptu_in.new_team.name,
@@ -1138,7 +1114,7 @@ class TransactionMixIn(RSCMixIn):
             tier=ptu_in.new_team.tier,
             franchise=result.second_franchise.name,
         )
-        await self._add_substitute(guild, sub_obj)
+        await self.store.substitutes.add(guild.id, sub_obj)
 
         # Update visibility in FA availability
         await self.update_freeagent_visibility(guild=guild, player=player_in, visibility=False)
@@ -1487,7 +1463,7 @@ class TransactionMixIn(RSCMixIn):
         # Get sub object and remove it from saved list
         sub_obj = await self.get_sub(player)
         if sub_obj:
-            p_out = sub_obj["player_out"]
+            p_out = sub_obj.player_out
 
             # Remove subbed out role from subbed player
             subbed_out_role = await utils.get_subbed_out_role(guild)
@@ -1497,7 +1473,7 @@ class TransactionMixIn(RSCMixIn):
 
             card = await self.build_contract_expired_card(guild, sub_obj, name=player.display_name)
             await self.announce_transaction(guild, card)
-            await self._rm_substitute(guild, sub_obj)
+            await self.store.substitutes.remove(sub_obj)
 
         await interaction.followup.send(
             embed=SuccessEmbed(description=f"The temporary FA contract for {player.mention} has been expired."),
@@ -1512,12 +1488,12 @@ class TransactionMixIn(RSCMixIn):
         if not interaction.guild:
             return
 
-        subs = await self._get_substitutes(interaction.guild)
+        subs = await self.store.substitutes.in_guild(interaction.guild.id)
         embed = BlueEmbed(
             title="Temporary FA Contracts",
             description="List of all players with a temporary FA contract",
         )
-        sub_fmt = [(x["player_in"], x["player_out"], x["team"]) for x in subs]
+        sub_fmt = [(x.player_in, x.player_out, x.team) for x in subs]
         embed.add_field(name="In", value="\n".join([f"<@!{x[0]}>" for x in sub_fmt]), inline=True)
         embed.add_field(name="Out", value="\n".join([f"<@!{x[1]}>" for x in sub_fmt]), inline=True)
         embed.add_field(name="Team", value="\n".join([x[2] for x in sub_fmt]), inline=True)
@@ -1758,7 +1734,7 @@ class TransactionMixIn(RSCMixIn):
         if not interaction.guild:
             return
 
-        await self._set_substitutes(interaction.guild, subs=[])
+        await self.store.substitutes.clear(interaction.guild.id)
         await interaction.response.send_message("Locally cached substitute list has been cleared.", ephemeral=True)
 
     @_transactions.command(name="history", description="Fetch transaction history")
@@ -2303,31 +2279,31 @@ class TransactionMixIn(RSCMixIn):
 
     async def build_contract_expired_card(self, guild: discord.Guild, sub: Substitute, *, name: str | None) -> TransactionCard:
         """The card for a temporary contract ending: the sub leaves and the starter comes back in."""
-        tier = sub["tier"]
-        summary = f"leaves **{_team_name(sub['team'])}**"
-        if sub["franchise"]:
-            summary += f" · {discord.utils.escape_markdown(sub['franchise'])}"
+        tier = sub.tier
+        summary = f"leaves **{_team_name(sub.team)}**"
+        if sub.franchise:
+            summary += f" · {discord.utils.escape_markdown(sub.franchise)}"
         return TransactionCard(
             move=f"CONTRACT EXPIRED · {tier}" if tier else "CONTRACT EXPIRED",
-            name=discord.utils.escape_markdown(name) if name else f"<@{sub['player_in']}>",
+            name=discord.utils.escape_markdown(name) if name else f"<@{sub.player_in}>",
             summary=summary,
-            player_id=sub["player_in"],
+            player_id=sub.player_in,
             colour=await utils.tier_color_by_name(guild, tier) if tier else discord.Colour.blue(),
             banner=utils.CONTRACT_EXPIRED_BANNER,
             created_at=discord.utils.utcnow(),
-            starter_back_id=sub["player_out"],
-            gm_id=sub["gm"] or None,
+            starter_back_id=sub.player_out,
+            gm_id=sub.gm or None,
             # The tier's free agent badge, as the old embed's author icon
             logo=await utils.fa_img_path_from_tier(tier, tiny=True) if tier else None,
         )
 
     async def send_cut_msg(self, guild: discord.Guild, player: discord.Member) -> discord.Message | None:
-        dm_status = await self._trans_dms_enabled(guild)
+        dm_status = self.store.settings.get(TransactionSettings, guild.id).dms
 
         if not dm_status:
             return None
 
-        cutmsg = await self._get_cut_message(guild)
+        cutmsg = self.store.settings.get(TransactionSettings, guild.id).cut_message
         if not cutmsg:
             return None
 
@@ -2491,9 +2467,8 @@ class TransactionMixIn(RSCMixIn):
 
     async def get_sub(self, member: discord.Member) -> Substitute | None:
         """Get sub from saved substitute list"""
-        subs = await self._get_substitutes(member.guild)
-        s = next((x for x in subs if x["player_in"] == member.id), None)
-        return s
+        subs = await self.store.substitutes.in_guild(member.guild.id)
+        return next((x for x in subs if x.player_in == member.id), None)
 
     async def announce_to_transaction_committee(self, guild: discord.Guild, **kwargs) -> discord.Message | None:
         channel = await self._trans_log_channel(guild)
@@ -2840,11 +2815,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Sign player to a team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerTeamInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team=team,
                 executor=executor.id,
                 notes=notes,
@@ -2862,11 +2837,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Cut a player from their team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 executor=executor.id,
                 notes=notes,
                 admin_override=override,
@@ -2884,11 +2859,11 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Resign player to a team"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerTeamInput(
                 player=player.id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team=team,
                 executor=executor.id,
                 notes=notes,
@@ -2899,7 +2874,7 @@ class TransactionMixIn(RSCMixIn):
 
     async def set_captain(self, guild: discord.Guild, id: int) -> LeaguePlayer:
         """Set a player as captain using their discord ID"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             return await api.league_players_set_captain_create(id)
 
@@ -2913,10 +2888,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Sub a player in for another player"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = SubInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player_in=player_in.id,
                 player_out=player_out.id,
                 executor=executor.id,
@@ -2933,9 +2908,9 @@ class TransactionMixIn(RSCMixIn):
         executor: discord.Member,
     ) -> LeaguePlayer:
         """Sub a player in for another player"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
-            data = PlayerInput(league=self._league[guild.id], player=player.id, executor=executor.id)
+            data = PlayerInput(league=self.bot.api.league_id(guild.id), player=player.id, executor=executor.id)
             log.debug(f"Expire Sub Data: {data}", guild=guild)
             return await api.transactions_expire_create(data)
 
@@ -2948,10 +2923,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Retire a player from the league"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = PlayerInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 notes=notes,
@@ -2971,10 +2946,10 @@ class TransactionMixIn(RSCMixIn):
         remove: bool = False,
     ) -> TransactionResponse:
         """Move a player or AGM to inactive reserve"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             data = IRInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 notes=notes,
@@ -2997,7 +2972,7 @@ class TransactionMixIn(RSCMixIn):
     ) -> list[TransactionResponse]:
         """Fetch transaction history based on specified criteria"""
         check_page_limit(limit, caller="transaction_history()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             player_id = player.id if player else None
             executor_id = executor.id if executor else None
@@ -3006,7 +2981,7 @@ class TransactionMixIn(RSCMixIn):
                 f"Transaction History Query. Player: {player_id} Executor: {executor_id} Season: {season} Type: {trans_type}",
                 guild=guild,
             )
-            league_id = self._league[guild.id]
+            league_id = self.bot.api.league_id(guild.id)
             trans_list = await api.transactions_history_list(
                 league=league_id,
                 player=player_id,
@@ -3036,13 +3011,13 @@ class TransactionMixIn(RSCMixIn):
             guild=guild,
         )
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedTransactionResponseList:
                 log.debug(f"Offset: {offset}")
                 return await api.transactions_history_list(
-                    league=self._league[guild.id],
+                    league=self.bot.api.league_id(guild.id),
                     player=player_id,
                     executor=executor_id,
                     transaction_type=t_type,
@@ -3056,7 +3031,7 @@ class TransactionMixIn(RSCMixIn):
 
     async def transaction_history_by_id(self, guild: discord.Guild, transaction_id: int) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             return await api.transactions_history_retrieve(id=transaction_id)
 
@@ -3069,10 +3044,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             schema = TradeTransaction(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 trades=trades,
                 executor=executor.id,
                 notes=notes or "",
@@ -3087,10 +3062,10 @@ class TransactionMixIn(RSCMixIn):
         franchise_name: str,
     ) -> FranchiseFuturesValidationResponse:
         """Validate a franchise future board."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             schema = FranchiseFuturesValidation(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 franchise_name=franchise_name,
             )
             log.debug(f"Futures validation schema: {schema}", guild=guild)
@@ -3107,10 +3082,10 @@ class TransactionMixIn(RSCMixIn):
         override: bool = False,
     ) -> TransactionResponse:
         """Fetch transaction history based on specified criteria"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TransactionsApi(client)
             draft_pick = DraftInput(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 player=player.id,
                 executor=executor.id,
                 team=team,
@@ -3121,90 +3096,26 @@ class TransactionMixIn(RSCMixIn):
             log.debug(f"Draft Schema: {pformat(draft_pick)}", guild=guild)
             return await api.transactions_draft_create(draft_pick)
 
-    # Config
+    # Settings
 
     async def _trans_role(self, guild: discord.Guild) -> discord.Role | None:
-        trans_role_id = await self.config.custom("Transactions", str(guild.id)).TransRole()
-        return guild.get_role(trans_role_id)
-
-    async def _save_trans_role(self, guild: discord.Guild, trans_role_id: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransRole.set(trans_role_id)
+        trans_role_id = self.store.settings.get(TransactionSettings, guild.id).role
+        return guild.get_role(trans_role_id) if trans_role_id else None
 
     async def _trans_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("Transactions", str(guild.id)).TransChannel()
+        channel_id = self.store.settings.get(TransactionSettings, guild.id).channel
         if not channel_id:
             return None
         c = guild.get_channel(channel_id)
         if not c or not isinstance(c, discord.TextChannel):
             return None
         return c
-
-    async def _save_trans_channel(self, guild: discord.Guild, trans_channel: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransChannel.set(trans_channel)
 
     async def _trans_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("Transactions", str(guild.id)).TransLogChannel()
+        channel_id = self.store.settings.get(TransactionSettings, guild.id).log_channel
         if not channel_id:
             return None
         c = guild.get_channel(channel_id)
         if not c or not isinstance(c, discord.TextChannel):
             return None
         return c
-
-    async def _save_trans_log_channel(self, guild: discord.Guild, trans_log_channel: int | None):
-        await self.config.custom("Transactions", str(guild.id)).TransLogChannel.set(trans_log_channel)
-
-    async def _get_cut_message(self, guild: discord.Guild) -> str | None:
-        return await self.config.custom("Transactions", str(guild.id)).CutMessage()
-
-    async def _save_cut_message(self, guild: discord.Guild, message: str):
-        await self.config.custom("Transactions", str(guild.id)).CutMessage.set(message)
-
-    async def _notifications_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransNotifications()
-
-    async def _set_notifications(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransNotifications.set(enabled)
-
-    async def _gm_notifications_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransGMNotifications()
-
-    async def _set_gm_notifications(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransGMNotifications.set(enabled)
-
-    async def _trade_announcements_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TradeAnnouncements()
-
-    async def _set_trade_announcements(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TradeAnnouncements.set(enabled)
-
-    async def _trade_role_updates_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TradeRoleUpdates()
-
-    async def _set_trade_role_updates(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TradeRoleUpdates.set(enabled)
-
-    async def _trans_dms_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Transactions", str(guild.id)).TransDMs()
-
-    async def _set_trans_dm(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Transactions", str(guild.id)).TransDMs.set(enabled)
-
-    async def _get_substitutes(self, guild: discord.Guild) -> list[Substitute]:
-        return await self.config.custom("Transactions", str(guild.id)).Substitutes()
-
-    async def _set_substitutes(self, guild: discord.Guild, subs: list[Substitute]):
-        await self.config.custom("Transactions", str(guild.id)).Substitutes.set(subs)
-
-    async def _add_substitute(self, guild: discord.Guild, sub: Substitute):
-        s = await self.config.custom("Transactions", str(guild.id)).Substitutes()
-        s.append(sub)
-        await self._set_substitutes(guild, s)
-
-    async def _rm_substitute(self, guild: discord.Guild, sub: Substitute):
-        s = await self.config.custom("Transactions", str(guild.id)).Substitutes()
-        try:
-            s.remove(sub)
-        except ValueError:
-            return
-        await self._set_substitutes(guild, s)

@@ -8,7 +8,7 @@ import aiohttp
 
 from rsc.exceptions import SiteUnavailable
 
-log = logging.getLogger("red.rsc.lobbies.api")
+log = logging.getLogger("rsc.lobbies.api")
 
 T = TypeVar("T")
 

@@ -16,12 +16,15 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import ballchasing
 import discord
 import pytest
+from pydantic import SecretStr
 from ballchasing.exceptions import BackoffLimitExceeded, BallchasingFault, DuplicateReplay, MissingAPIKey
 
 from rsc.ballchasing import groups, process
 from rsc.ballchasing.ballchasing import BallchasingMixIn, normalize_scores, upload_summary
+from rsc.db import BallchasingSettings
 from rsc.enums import MatchType
 
+from .memory_store import MemoryStore
 from .utils import command_callback
 
 FIXTURES = Path(__file__).parent / "fixtures" / "replays"
@@ -954,7 +957,7 @@ class TestPrepareBallchasing:
     async def test_unchanged_token_reuses_the_session(self):
         existing = MagicMock(auth_key="token")
         existing.close = AsyncMock()
-        mixin = _create_mixin(_get_bc_auth_token=AsyncMock(return_value="token"))
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID, BallchasingSettings(auth_token=SecretStr("token"))))
         mixin._ballchasing_api = {GUILD_ID: existing}
 
         with _patch_api() as api:
@@ -967,7 +970,7 @@ class TestPrepareBallchasing:
     async def test_changed_token_swaps_and_closes(self):
         existing = MagicMock(auth_key="old")
         existing.close = AsyncMock()
-        mixin = _create_mixin(_get_bc_auth_token=AsyncMock(return_value="new"))
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID, BallchasingSettings(auth_token=SecretStr("new"))))
         mixin._ballchasing_api = {GUILD_ID: existing}
         mixin._bc_group_cache = {GUILD_ID: {("a", "b"): "c"}}
 
@@ -982,7 +985,7 @@ class TestPrepareBallchasing:
         assert GUILD_ID not in mixin._bc_group_cache
 
     async def test_no_token_is_a_noop(self):
-        mixin = _create_mixin(_get_bc_auth_token=AsyncMock(return_value=None))
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID))
 
         with _patch_api() as api:
             await mixin.prepare_ballchasing(_guild())
@@ -1003,7 +1006,7 @@ class TestPrepareBallchasing:
         """ping() lazily opens a ClientSession; nobody else holds the instance."""
         existing = MagicMock(auth_key="old")
         existing.close = AsyncMock()
-        mixin = _create_mixin(_get_bc_auth_token=AsyncMock(return_value="new"))
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID, BallchasingSettings(auth_token=SecretStr("new"))))
         mixin._ballchasing_api = {GUILD_ID: existing}
 
         with _patch_api(ping=AsyncMock(side_effect=error)) as api:
@@ -1037,17 +1040,21 @@ class TestBcKeyCommand:
     async def test_accepted_key_is_saved_and_used_now(self):
         existing = MagicMock(auth_key="old")
         existing.close = AsyncMock()
-        save = AsyncMock()
-        mixin = _create_mixin(_save_bc_auth_token=save)
-        mixin._ballchasing_api = {GUILD_ID: existing}
         guild = _guild()
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID), bot=MagicMock(get_guild=MagicMock(return_value=guild)))
+        mixin.store.settings.subscribe(BallchasingSettings, mixin._ballchasing_settings_changed)
+        mixin._ballchasing_api = {GUILD_ID: existing}
         interaction = _key_interaction(guild)
 
         with _patch_api() as api:
             await CMD_KEY(mixin, interaction, "  new  ")
             api.close.assert_not_awaited()
+            # The settings subscription finds the new client already in place.
+            api.ping.assert_awaited_once()
 
-        save.assert_awaited_once_with(guild, "new")
+        token = mixin.store.settings.get(BallchasingSettings, GUILD_ID).auth_token
+        assert token is not None
+        assert token.get_secret_value() == "new"
         assert mixin._ballchasing_api[GUILD_ID].auth_key == "new"
         existing.close.assert_awaited_once()
         assert "saved" in _sent_description(interaction)
@@ -1062,8 +1069,7 @@ class TestBcKeyCommand:
     async def test_unverified_key_is_not_saved(self, error, message):
         existing = MagicMock(auth_key="old")
         existing.close = AsyncMock()
-        save = AsyncMock()
-        mixin = _create_mixin(_save_bc_auth_token=save)
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID, BallchasingSettings(auth_token=SecretStr("old"))))
         mixin._ballchasing_api = {GUILD_ID: existing}
         interaction = _key_interaction(_guild())
 
@@ -1071,7 +1077,7 @@ class TestBcKeyCommand:
             await CMD_KEY(mixin, interaction, "bad")
             api.close.assert_awaited_once()
 
-        save.assert_not_awaited()
+        assert mixin.store.settings.get(BallchasingSettings, GUILD_ID).auth_token == SecretStr("old")
         assert mixin._ballchasing_api[GUILD_ID] is existing
         existing.close.assert_not_awaited()
         assert message in _sent_description(interaction)
@@ -1082,7 +1088,7 @@ class TestBcKeyCommand:
 
 class TestProcessMatchReplays:
     def _mixin(self, api):
-        mixin = _create_mixin(_get_top_level_group=AsyncMock(return_value=TLG))
+        mixin = _create_mixin(store=MemoryStore(GUILD_ID, BallchasingSettings(top_level_group=TLG)))
         mixin._ballchasing_api = {GUILD_ID: api}
         return mixin
 

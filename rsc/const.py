@@ -19,7 +19,7 @@ API_TIMEOUT = 30.0
 # aiohttp_retry only retries the methods in rscapi.rest.ALLOW_RETRY_METHODS
 # (GET/PUT/DELETE/HEAD/OPTIONS/TRACE), so POST transactions are never replayed.
 API_RETRIES = 3
-# Stale pooled sockets. API clients are long lived (see RSCMixIn.api_client), so
+# Stale pooled sockets. API clients are long lived (see ApiService.client), so
 # a keep-alive connection can be closed by the server between requests and only
 # fail when we next write to it. aiohttp does not retry that on its own, and
 # aiohttp_retry's default `exceptions` set is EMPTY -- passing a bare int for

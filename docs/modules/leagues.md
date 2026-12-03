@@ -14,14 +14,14 @@ General league information commands: the list of RSC leagues, the current season
 | Command | Who can run it | What it does |
 |---|---|---|
 | `/leagues` | Anyone | Public list of RSC leagues and their game modes. |
-| `/leagueinfo` | Anyone | Not implemented. Replies with a "not implemented" message. |
+| `/leagueinfo` | Anyone | Not implemented. Replies with a "not implemented" message. Not registered with Discord, so it cannot be run. See [command sync](../architecture.md#slash-command-sync). |
 | `/drafteligible tier [season] [limit]` | Anyone | Private list of draft eligible players in `tier`. `limit` is 1 to 100 (default 50). |
 | `/season` | Anyone | Public "The current season is S<number>". |
 | `/dates` | Anyone | Public embed with the dates text set by `/admin dates`, or "No league dates have been posted." |
 
 ## Configuration
 
-No Config keys of its own. `/dates` reads the `Dates` key in the admin module's `Admin` Config group. The API calls use the guild's league ID (see [../configuration.md](../configuration.md)).
+No settings of its own. `/dates` reads `dates` from the admin module's `AdminSettings` document. The API calls use the guild's league ID (see [../configuration.md](../configuration.md)).
 
 ## Background work
 

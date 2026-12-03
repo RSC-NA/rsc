@@ -2,7 +2,7 @@ import logging
 from pprint import pformat
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, ErrorEmbed, YellowEmbed
@@ -10,7 +10,7 @@ from rsc.enums import Status
 from rsc.exceptions import LeagueNotConfigured, RscException, SignupsClosedError
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.admin.stats")
+logger = logging.getLogger("rsc.admin.stats")
 log = GuildLogAdapter(logger)
 
 

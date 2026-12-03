@@ -1,8 +1,8 @@
 """Post, DM and finish the lobby card for combines and Dev League matches.
 
-Both runners use these. Each lobby's card and message ids are kept in Config
-under `LobbyMessages`, keyed by lobby id, so teardown can redraw the channel post
-and every player's DM as Final, even after a restart.
+Both runners use these. Each lobby's card and message ids are kept in the
+`LobbyBook` of its system, keyed by lobby id, so teardown can redraw the channel
+post and every player's DM as Final, even after a restart.
 """
 
 import logging
@@ -10,32 +10,19 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 import discord
-from pydantic import BaseModel, ValidationError
-from redbot.core.config import Group
 
 from rsc.combines.models import CombinesLobby
-from rsc.combines.views import LobbyCard, LobbyKind, LobbyScore, LobbyTeam
+from rsc.combines.views import LobbyCard, LobbyScore
+from rsc.db.state.lobbies import LobbyBook, LobbyDm, LobbyKind, LobbyRecord, LobbyTeam
 from rsc.utils.dm import DMOutcome
 
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.combines.lobby")
+log = logging.getLogger("rsc.combines.lobby")
 
 # Every player named on the card is pinged; nothing else is
 LOBBY_MENTIONS = discord.AllowedMentions(everyone=False, roles=False, users=True)
-
-
-class LobbyMessages(BaseModel):
-    """Where a lobby's card was sent, kept until the match is torn down."""
-
-    card: LobbyCard
-    channel_id: int
-    message_id: int
-    # (DM channel id, message id, team) for each player's copy
-    dms: list[tuple[int, int, LobbyTeam]] = []
-    # A player who can read the lobby from the combines API, to fetch the final score
-    executor_id: int | None = None
 
 
 def lobby_card(
@@ -75,20 +62,15 @@ async def post_lobby(
     lobby: CombinesLobby,
     card: LobbyCard,
     channel: discord.TextChannel,
-    store: Group,
+    book: LobbyBook[LobbyCard],
     active: set[tuple[int, int]],
 ) -> discord.Message:
     """Send the card to `channel`, remember it, and queue a DM copy for each player."""
     msg = await channel.send(view=card.render(live_emoji=cog.live_emoji()), allowed_mentions=LOBBY_MENTIONS)
 
-    entry = LobbyMessages(
-        card=card,
-        channel_id=channel.id,
-        message_id=msg.id,
-        executor_id=next((p.discord_id for p in [*lobby.home, *lobby.away] if p.discord_id), None),
-    )
-    async with store.LobbyMessages() as saved:
-        saved[str(card.lobby_id)] = entry.model_dump(mode="json")
+    # The executor is a player who can read the lobby from the combines API, to fetch the final score
+    executor_id = next((p.discord_id for p in [*lobby.home, *lobby.away] if p.discord_id), None)
+    await book.save(guild.id, LobbyRecord(card, channel.id, msg.id, executor_id))
 
     key = (guild.id, card.lobby_id)
     for team, roster in ((LobbyTeam.HOME, lobby.home), (LobbyTeam.AWAY, lobby.away)):
@@ -102,7 +84,7 @@ async def post_lobby(
                 member,
                 view=card.render(live_emoji=cog.live_emoji(), viewer=team, viewer_makes_lobby=makes_lobby),
                 precheck=_still_active(active, key),
-                on_result=_record_dm(store, card, team),
+                on_result=_record_dm(book, guild.id, card, team),
                 urgent=True,
             )
     return msg
@@ -116,15 +98,12 @@ def _still_active(active: set[tuple[int, int]], key: tuple[int, int]):
     return check
 
 
-def _record_dm(store: Group, card: LobbyCard, team: LobbyTeam):
+def _record_dm(book: LobbyBook[LobbyCard], guild_id: int, card: LobbyCard, team: LobbyTeam):
     async def record(outcome: DMOutcome, msg: discord.Message | None) -> None:
         if outcome is not DMOutcome.SENT or msg is None:
             return
-        async with store.LobbyMessages() as saved:
-            raw = saved.get(str(card.lobby_id))
-            if raw is not None:
-                raw.setdefault("dms", []).append([msg.channel.id, msg.id, team.value])
-                return
+        if await book.record_dm(guild_id, card.lobby_id, LobbyDm(msg.channel.id, msg.id, team)):
+            return
         # The match ended while this DM was in flight, so it missed teardown's edit
         try:
             await msg.edit(view=card.render(viewer=team, final=True))
@@ -134,24 +113,18 @@ def _record_dm(store: Group, card: LobbyCard, team: LobbyTeam):
     return record
 
 
-async def lobby_messages(store: Group, lobby_id: int) -> LobbyMessages | None:
-    raw = (await store.LobbyMessages()).get(str(lobby_id))
-    if raw is None:
-        return None
-    try:
-        return LobbyMessages.model_validate(raw)
-    except ValidationError as exc:
-        log.warning(f"Discarding unreadable lobby message record {lobby_id}: {exc}")
-        return None
-
-
-async def finish_lobby(cog: "RSCMixIn", entry: LobbyMessages, store: Group, score: LobbyScore | None) -> None:
-    """Redraw the channel post and every DM as Final, then forget the lobby."""
+async def finish_lobby(
+    cog: "RSCMixIn",
+    book: LobbyBook[LobbyCard],
+    guild_id: int,
+    entry: LobbyRecord[LobbyCard],
+    score: LobbyScore | None,
+) -> None:
+    """Forget the lobby, then redraw the channel post and every DM as Final."""
     card = entry.card
-    async with store.LobbyMessages() as saved:
-        # Read again under the lock: DMs sent since `entry` was loaded must be edited too
-        raw = saved.pop(str(card.lobby_id), None)
-    dms = LobbyMessages.model_validate(raw).dms if raw else entry.dms
+    # DMs sent since `entry` was loaded must be edited too, so take the list `finish` returns
+    finished = await book.finish(guild_id, card.lobby_id)
+    dms = finished.dms if finished else entry.dms
 
     channel = cog.bot.get_partial_messageable(entry.channel_id)
     try:
@@ -159,9 +132,9 @@ async def finish_lobby(cog: "RSCMixIn", entry: LobbyMessages, store: Group, scor
     except discord.HTTPException as exc:
         log.warning(f"Unable to mark lobby {card.lobby_id} final: {exc}")
 
-    for channel_id, message_id, team in dms:
-        dm = cog.bot.get_partial_messageable(channel_id, type=discord.ChannelType.private)
+    for sent in dms:
+        dm = cog.bot.get_partial_messageable(sent.channel_id, type=discord.ChannelType.private)
         try:
-            await dm.get_partial_message(message_id).edit(view=card.render(viewer=team, final=True, score=score))
+            await dm.get_partial_message(sent.message_id).edit(view=card.render(viewer=sent.team, final=True, score=score))
         except discord.HTTPException as exc:
             log.debug(f"Unable to mark a lobby {card.lobby_id} DM final: {exc}")

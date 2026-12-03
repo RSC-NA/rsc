@@ -321,7 +321,7 @@ class TestSummaryLine:
         async def quarter_second(**_fields: object) -> None:
             await clock.passes(0.25)
 
-        with caplog.at_level(logging.INFO, logger="red.rsc.transactions.writer"), sync_run(SyncKind.PLAYERS, guild):
+        with caplog.at_level(logging.INFO, logger="rsc.transactions.writer"), sync_run(SyncKind.PLAYERS, guild):
             await api_read(clock.passes(1.5))
             member_visited()
             member.edit.side_effect = quarter_second
@@ -343,7 +343,7 @@ class TestSummaryLine:
         ]
 
     async def test_a_run_with_no_writes_reports_an_empty_request_dict(self, guild, caplog):
-        with caplog.at_level(logging.INFO, logger="red.rsc.transactions.writer"), sync_run(SyncKind.NIGHTLY, guild):
+        with caplog.at_level(logging.INFO, logger="rsc.transactions.writer"), sync_run(SyncKind.NIGHTLY, guild):
             member_visited()
 
         (line,) = summaries(caplog)
@@ -353,7 +353,7 @@ class TestSummaryLine:
         member.edit.side_effect = forbidden()
 
         with (
-            caplog.at_level(logging.INFO, logger="red.rsc.transactions.writer"),
+            caplog.at_level(logging.INFO, logger="rsc.transactions.writer"),
             pytest.raises(discord.Forbidden),
             sync_run(SyncKind.FREE_AGENT, guild),
         ):
@@ -364,7 +364,7 @@ class TestSummaryLine:
         assert "kind=freeagent visited=1 changed=1 requests={'edit': 1} failed=1" in line
 
     async def test_nothing_is_logged_without_a_run(self, guild, member, caplog):
-        with caplog.at_level(logging.INFO, logger="red.rsc.transactions.writer"):
+        with caplog.at_level(logging.INFO, logger="rsc.transactions.writer"):
             member_visited()
             await apply_member_changes(member, add=[role(guild, "Premier")])
 
@@ -486,7 +486,7 @@ class TestRoleFunctionsSendOneRequest:
     async def test_a_refused_nickname_is_logged_and_the_roles_still_apply(self, guild, caplog):
         member = sync_member(guild, nick="nickm", nickname_refused=True)
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.transactions.roles"), sync_run(SyncKind.MEMBER, guild) as stats:
+        with caplog.at_level(logging.WARNING, logger="rsc.transactions.roles"), sync_run(SyncKind.MEMBER, guild) as stats:
             await sync(member, Status.DRAFT_ELIGIBLE)
 
         assert role_names(member) == {const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Premier"}
@@ -501,7 +501,7 @@ class TestRoleFunctionsSendOneRequest:
         member = sync_member(guild, nick="nickm")
         guild.owner_id = member.id
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.transactions.roles"), sync_run(SyncKind.MEMBER, guild) as stats:
+        with caplog.at_level(logging.WARNING, logger="rsc.transactions.roles"), sync_run(SyncKind.MEMBER, guild) as stats:
             await sync(member, Status.DRAFT_ELIGIBLE)
 
         assert role_names(member) == {const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Premier"}

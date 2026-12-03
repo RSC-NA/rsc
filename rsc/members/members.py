@@ -5,7 +5,8 @@ from collections.abc import AsyncIterator
 from datetime import datetime
 
 import discord
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 from rscapi import ElevatedRolesApi, MembersApi
 from rscapi.models.activity_request import ActivityRequest
 from rscapi.models.activity_check import ActivityCheck
@@ -75,13 +76,13 @@ from rsc.members.views.signup import (
 )
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
-from rsc.transactions.roles import update_league_player_discord, update_nonplaying_gm_discord
+from rsc.transactions.roles import claim_devleague_role, update_league_player_discord, update_nonplaying_gm_discord
 from rsc.utils import utils
 from rsc.utils.images import signup_banner_file
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 from rsc.views import ResultView, send_view
 
-logger = logging.getLogger("red.rsc.members")
+logger = logging.getLogger("rsc.members")
 log = GuildLogAdapter(logger)
 
 # Seconds an elevated role lookup stays cached before being refetched
@@ -109,7 +110,7 @@ class MemberMixIn(RSCMixIn):
         guild = member.guild
         log.debug(f"Processing new member on_join: {member}", guild=guild)
 
-        if not self._api_conf.get(guild.id):
+        if not self.bot.api.has_api(guild.id):
             log.warning(f"Unable to process {member} ({member.id}) on join. Guild has not configured API settings.", guild=guild)
             return
 
@@ -702,8 +703,7 @@ class MemberMixIn(RSCMixIn):
                         )
                     )
 
-        # Check should get devleague role (only add to users one time in their career)
-        add_devleague_role = await self.should_get_devleague_role(user)
+        add_devleague_role = await claim_devleague_role(self.store, guild.id, user.id, result)
         log.debug(f"Add Dev League Role: {add_devleague_role}")
 
         # Sync roles and name in discord.
@@ -995,7 +995,7 @@ class MemberMixIn(RSCMixIn):
         if not member.player_leagues:
             return None
         for lp in member.player_leagues:
-            if lp.league.id == self._league[guild.id]:
+            if lp.league.id == self.bot.api.league_id(guild.id):
                 return lp
         return None
 
@@ -1067,7 +1067,7 @@ class MemberMixIn(RSCMixIn):
         offset: int = 0,
     ) -> list[Member]:
         check_page_limit(limit, caller="members()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             members = await api.members_list(
                 rsc_name=rsc_name,
@@ -1086,7 +1086,7 @@ class MemberMixIn(RSCMixIn):
         discord_id: int | None = None,
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[Member]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedMemberList:
@@ -1114,11 +1114,11 @@ class MemberMixIn(RSCMixIn):
 
         Returns a bare list, not a paginated wrapper.
         """
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             return await api.members_elevated_roles_list(
                 member_id=discord_id,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 position=position,
             )
 
@@ -1138,12 +1138,12 @@ class MemberMixIn(RSCMixIn):
         executor_id = executor if isinstance(executor, int) else executor.id
 
         data = ElevatedRoleInput(
-            league=self._league[guild.id],
+            league=self.bot.api.league_id(guild.id),
             position=PositionEnum(position.value),
             executor=executor_id,
         )
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             log.debug(f"Creating elevated role for {discord_id}: {data}", guild=guild)
             result = await api.members_elevated_roles_create(member_id=discord_id, elevated_role_input=data)
@@ -1157,7 +1157,7 @@ class MemberMixIn(RSCMixIn):
         Both IDs are passed by keyword on purpose. The generated parameter order
         is `(id, member_id)`, which reads backwards and is easy to transpose.
         """
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             log.debug(f"Deleting elevated role {role_id} for {discord_id}", guild=guild)
             await api.members_elevated_roles_destroy(member_id=discord_id, id=role_id)
@@ -1178,10 +1178,10 @@ class MemberMixIn(RSCMixIn):
         Staff positions only. For AGMs in bulk, list franchises and read their
         `agms` field: see `FranchiseMixIn.franchises_agm_of`.
         """
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = ElevatedRolesApi(client)
             roles = await api.elevated_roles_list(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 position=position,
                 limit=limit,
             )
@@ -1202,10 +1202,10 @@ class MemberMixIn(RSCMixIn):
         executor: discord.Member | None = None,
         override: bool = False,
     ) -> LeaguePlayer:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = SignupDetailsRequest(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 rsc_name=rsc_name,
                 tracker_links=trackers,
                 new_or_returning=NewOrReturningEnum(player_type.value),
@@ -1226,7 +1226,7 @@ class MemberMixIn(RSCMixIn):
         member: discord.Member,
         rsc_name: str | None = None,
     ) -> Member:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = CreateMemberInput(
                 username=member.name,
@@ -1241,7 +1241,7 @@ class MemberMixIn(RSCMixIn):
         guild: discord.Guild,
         member: discord.Member,
     ):
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             await api.members_destroy(member.id)
 
@@ -1253,7 +1253,7 @@ class MemberMixIn(RSCMixIn):
         override: bool = False,
         executor: int | None = None,
     ) -> Member:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             # `executor` is only sent when we know who ran the command. The
             # API defaults it to the authenticated caller (the bot's own key),
@@ -1274,14 +1274,14 @@ class MemberMixIn(RSCMixIn):
         season: int | None = None,
         postseason: bool = False,
     ) -> PlayerSeasonStats:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             # `members_postseason_stats_retrieve` is deprecated in favour of
             # the `stats_type` discriminator on the regular stats endpoint.
             stats_type = StatsTypeEnum.PST if postseason else StatsTypeEnum.REG
             return await api.members_stats_retrieve(
                 player.id,
-                self._league[guild.id],
+                self.bot.api.league_id(guild.id),
                 season_number=season,
                 stats_type=stats_type.value,
             )
@@ -1295,10 +1295,10 @@ class MemberMixIn(RSCMixIn):
         admin_overrride: bool = False,
     ) -> LeaguePlayer | Deleted:
         """Record a member's intent. A 201 from the API carries their league player row, a 200 carries `Deleted`."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = IntentToPlayRequest(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 returning=returning,
                 executor=executor.id if executor else None,
                 admin_override=admin_overrride,
@@ -1322,10 +1322,10 @@ class MemberMixIn(RSCMixIn):
         executor: discord.Member | None = None,
         override: bool = False,
     ) -> LeaguePlayer:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = PermFASignupDetails(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 rsc_name=rsc_name,
                 tracker_links=trackers,
                 new_or_returning=NewOrReturningEnum(player_type.value),
@@ -1354,14 +1354,14 @@ class MemberMixIn(RSCMixIn):
         a `discord.User`, not a `Member`. `executor` defaults to 0, the existing
         convention for a player submitting their own check.
         """
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             # Coerce on "is it already an int" rather than "is it a Member", so a
             # `discord.User` from a DM interaction resolves to its id too.
             executor_id = executor if isinstance(executor, int) else (executor.id if executor else 0)
             player_id = player if isinstance(player, int) else player.id
             data = ActivityRequest(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 returning_status=returning_status,
                 executor=executor_id,
                 admin_override=override,
@@ -1370,7 +1370,7 @@ class MemberMixIn(RSCMixIn):
             return await api.members_activity_check_create(player_id, data)
 
     async def transfer_membership(self, guild: discord.Guild, old: int, new: discord.Member) -> Member:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = MemberTransferRequest(new_account=new.id)
             log.debug(f"Transferring {old} membership to {new.id}", guild=guild)
@@ -1380,7 +1380,7 @@ class MemberMixIn(RSCMixIn):
         self, guild: discord.Guild, discord_id: int, note: str, expires_at: datetime | None, executor: int
     ) -> MemberBanResult:
         """Ban a member from league play in every league. `expires_at` None is a permanent ban."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = MemberBanRequest(kind=BanKindEnum.LG, note=note, expires_at=expires_at, executor=executor)
             log.debug(f"Banning {discord_id}: {data}", guild=guild)
@@ -1388,7 +1388,7 @@ class MemberMixIn(RSCMixIn):
 
     async def unban_member(self, guild: discord.Guild, discord_id: int, note: str | None, executor: int) -> MemberBan:
         """Lift a member's league ban. Their Banned league player rows stay Banned until they sign up again."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = MemberUnbanRequest(kind=BanKindEnum.LG, note=note or "", executor=executor)
             log.debug(f"Unbanning {discord_id}: {data}", guild=guild)
@@ -1396,7 +1396,7 @@ class MemberMixIn(RSCMixIn):
 
     async def member_bans(self, guild: discord.Guild, discord_id: int) -> list[MemberBan]:
         """A member's league ban history, newest first."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             return await api.members_bans_list(id=discord_id, kind=BanKindEnum.LG.value)
 
@@ -1415,7 +1415,7 @@ class MemberMixIn(RSCMixIn):
         return next((ban for ban in bans if ban.state == BanStateEnum.ACTIVE), None)
 
     async def name_history(self, guild: discord.Guild, member: discord.Member, offset: int = 0, limit: int = 25) -> list[NameChangeHistory]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             log.debug(f"Fetching name history for {member.id}", guild=guild)
             history = await api.members_name_changes_list(member.id, offset=offset, limit=limit)
@@ -1432,10 +1432,10 @@ class MemberMixIn(RSCMixIn):
         team_name: str | None = None,
         contract_length: int | None = None,
     ) -> LeaguePlayer:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = LeaguePlayerSignup(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 base_mmr=base_mmr,
                 current_mmr=current_mmr,
                 tier=tier,
@@ -1454,10 +1454,10 @@ class MemberMixIn(RSCMixIn):
         guild: discord.Guild,
         member: discord.Member,
     ) -> Member:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MembersApi(client)
             data = MemberLeagueDropRequest(
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
             )
             log.debug(
                 f"Droppping {member.display_name} ({member.id}) from league {data}",

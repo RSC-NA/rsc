@@ -1,0 +1,17 @@
+{
+  "action_filter": [
+    "cut",
+    "sign"
+  ],
+  "category_filter": [
+    "roster"
+  ],
+  "channel": 601,
+  "enabled": true,
+  "include_global": false,
+  "include_private": true,
+  "interval": 120,
+  "severity_filter": [
+    "info"
+  ]
+}

@@ -4,9 +4,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
+from rsc.combines.views import LobbyCard
+from rsc.db import DevLeagueSettings
+from rsc.db.state.lobbies import LobbyKind, LobbyRecord
 from rsc.devleague.api import DEVLEAGUE_API_URL
 from rsc.devleague.models import DevLeagueLobby
 from rsc.devleague.runner import DevLeague
+from tests.memory_store import MemoryStore
 from rsc.lobbies.runner import LobbyRunner
 
 GUILD_ID = 991044575567179856
@@ -69,15 +73,32 @@ class TestDevLeague:
     def test_card_links_to_the_match(self):
         assert _league().match_url(_lobby()) == f"{DEVLEAGUE_API_URL}/match/101"
 
-    def test_cards_are_kept_under_the_dev_league_config_group(self):
+    async def test_cards_are_kept_in_the_dev_league_book(self, store):
         cog = MagicMock()
-        assert DevLeague(cog).store(_guild()) is cog.config.custom.return_value
-        cog.config.custom.assert_called_once_with("DevLeague", str(GUILD_ID))
+        cog.store = store
+        card = LobbyCard(
+            kind=LobbyKind.DEV_LEAGUE,
+            lobby_id=101,
+            tier="S+",
+            lobby_name="dl",
+            lobby_pass="rsc",
+            home=(),
+            away=(),
+            lobby_maker=None,
+            home_vc_url=None,
+            away_vc_url=None,
+            match_url=f"{DEVLEAGUE_API_URL}/match/101",
+            started_at=discord.utils.utcnow(),
+        )
+        await DevLeague(cog).book.save(GUILD_ID, LobbyRecord(card, 1, 2, None))
+
+        assert await store.lobby_book(LobbyKind.DEV_LEAGUE, LobbyCard).open_ids(GUILD_ID) == [101]
+        assert await store.lobby_book(LobbyKind.COMBINE, LobbyCard).open_ids(GUILD_ID) == []
 
     async def test_settings_come_from_the_dev_league_getters(self):
         league = _league()
         category, announce = MagicMock(spec=discord.CategoryChannel), MagicMock(spec=discord.TextChannel)
-        league.cog._get_devleague_active = AsyncMock(return_value=True)
+        league.cog.store = MemoryStore(GUILD_ID, DevLeagueSettings(active=True))
         league.cog._get_devleague_category = AsyncMock(return_value=category)
         league.cog._get_devleague_announce_channel = AsyncMock(return_value=announce)
 

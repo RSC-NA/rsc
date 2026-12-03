@@ -111,7 +111,7 @@ async def test_fetch_errors_propagate():
 
 
 def test_check_page_limit_warns_only_above_the_cap(caplog: pytest.LogCaptureFixture):
-    with caplog.at_level(logging.WARNING, logger="red.rsc.pagination"):
+    with caplog.at_level(logging.WARNING, logger="rsc.pagination"):
         check_page_limit(API_MAX_PAGE_SIZE, caller="players()")
         assert caplog.records == []
 

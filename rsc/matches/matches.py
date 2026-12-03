@@ -4,7 +4,7 @@ from datetime import datetime
 from collections.abc import AsyncIterator
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import MatchesApi, TeamsApi
 from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.match import Match
@@ -38,7 +38,7 @@ from rscapi.models.paginated_match_list_list import PaginatedMatchListList
 from rscapi.models.match_format_enum import MatchFormatEnum
 from rscapi.models.match_type_enum import MatchTypeEnum
 
-logger = logging.getLogger("red.rsc.matches")
+logger = logging.getLogger("rsc.matches")
 log = GuildLogAdapter(logger)
 
 
@@ -399,9 +399,9 @@ class MatchMixIn(RSCMixIn):
 
     async def bracket_link(self, guild: discord.Guild, tier: str | None, season_number: int | None = None) -> str | None:
         """The tier's playoff bracket on the league website, or None if it can't be built."""
-        conf = self._api_conf.get(guild.id)
-        league_id = self._league.get(guild.id)
-        site = website_url(conf.host) if conf else None
+        api_url = self.bot.api.base_url(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
+        site = website_url(api_url) if api_url else None
         if not (site and league_id and tier):
             return None
         season_id = await self.season_id_for_number(guild, season_number) if season_number else None
@@ -581,7 +581,7 @@ class MatchMixIn(RSCMixIn):
         offset: int = 0,
     ) -> list[MatchList]:
         check_page_limit(limit, caller="matches()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             matches: PaginatedMatchListList = await api.matches_list(
                 date__lt=date__lt.isoformat() if date__lt else None,
@@ -593,7 +593,7 @@ class MatchMixIn(RSCMixIn):
                 day=day,
                 match_type=str(match_type) if match_type else None,
                 match_format=str(match_format) if match_format else None,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 limit=limit,
                 offset=offset,
             )
@@ -614,7 +614,7 @@ class MatchMixIn(RSCMixIn):
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[MatchList]:
         """Generator to page through matches (Must have season number due to high API load)"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedMatchListList:
@@ -628,7 +628,7 @@ class MatchMixIn(RSCMixIn):
                     day=day,
                     match_type=str(match_type) if match_type else None,
                     match_format=str(match_format) if match_format else None,
-                    league=self._league[guild.id],
+                    league=self.bot.api.league_id(guild.id),
                     limit=limit,
                     offset=offset,
                 )
@@ -637,7 +637,7 @@ class MatchMixIn(RSCMixIn):
                 yield match
 
     async def match_by_day(self, guild: discord.Guild, team_id: int, day: int, preseason: bool = False) -> Match:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             log.debug(f"Fetching match for team ID: {team_id} on day: {day} (preseason={preseason})", guild=guild)
             match: Match = await api.teams_match_retrieve(
@@ -661,7 +661,7 @@ class MatchMixIn(RSCMixIn):
         limit: int = 0,
         offset: int = 0,
     ) -> list[Match]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             teams_fmt = ",".join(teams)
             resp = await api.matches_find_match_retrieve(
@@ -673,12 +673,12 @@ class MatchMixIn(RSCMixIn):
                 day=day,
                 match_type=str(match_type) if match_type else None,
                 match_format=str(match_format) if match_format else None,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
             )
             return resp.results
 
     async def match_by_id(self, guild: discord.Guild, id: int) -> Match:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             return await api.matches_retrieve(id)
 
@@ -692,7 +692,7 @@ class MatchMixIn(RSCMixIn):
         executor: discord.Member,
         override: bool = False,
     ) -> MatchResults:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             data = MatchScoreReportRequest(
                 ballchasing_group=ballchasing_group,
@@ -713,7 +713,7 @@ class MatchMixIn(RSCMixIn):
         away_team_id: int,
         day: int,
     ) -> Match:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             data = MatchSubmission(
                 home_team=home_team_id,
@@ -727,6 +727,6 @@ class MatchMixIn(RSCMixIn):
 
     async def match_results(self, guild: discord.Guild, id: int) -> MatchResults:
         """Fetch Match results object by ID"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = MatchesApi(client)
             return await api.matches_results_retrieve(id)

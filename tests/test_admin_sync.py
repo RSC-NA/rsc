@@ -1,4 +1,5 @@
 import ast
+import logging
 import re
 from datetime import UTC, datetime
 from typing import ClassVar
@@ -38,6 +39,7 @@ from .sync_fakes import (
     sync_guild,
     sync_interaction,
     sync_member,
+    sync_role,
     view_text,
 )
 from .utils import api_error, command_callback
@@ -81,6 +83,11 @@ def _another_playing_member():
 async def _rows(*rows):
     for row in rows:
         yield row
+
+
+def _never_grants() -> MagicMock:
+    """A store in which every member already has a Dev League decision recorded."""
+    return MagicMock(devleague_roles=MagicMock(mark=AsyncMock(return_value=False)))
 
 
 class _SyncOverTheFranchiseList(AdminSyncMixIn, FranchiseMixIn):
@@ -313,18 +320,19 @@ class TestNonPlayingCandidates:
         assert "...and 5 more" in field.value
         assert len(field.value) <= 1024
 
-    async def test_a_dry_run_lists_a_member_with_league_roles_and_no_api_record(self, guild):
+    async def test_a_dry_run_counts_and_logs_a_member_with_league_roles_and_no_api_record(self, guild, caplog):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | someone")
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
+        with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
+            interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
 
         assert discord_requests(member) == 0
         confirm.assert_not_called()
         assert _preview(interaction, confirm).footer.text == "Dry run. Nothing was changed."
-        card, changes = interaction.channel.posted
+        (card,) = interaction.channel.posted
         assert "**Would change** 1" in view_text(card.views[-1])
-        listed = f"{member.mention}\nAdds {const.FORMER_PLAYER_ROLE}\nRemoves {const.LEAGUE_ROLE}, {DESERT_ROLE}"
-        assert listed in view_text(changes.views[-1])
+        (logged,) = [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()]
+        assert f"Member {member.id}. Adds {const.FORMER_PLAYER_ROLE}. Removes {const.LEAGUE_ROLE}, {DESERT_ROLE}." in logged
 
     async def test_declining_changes_nobody(self, guild):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE], nick="OCE | someone")
@@ -627,6 +635,25 @@ class TestPlayerSyncNicknameTooLong:
         assert card.startswith("## League Player Sync\nFinished. Checked 2 of 2 members.")
         assert f"{members[111].mention} Nickname too long, 42 characters where Discord allows 32." in card
 
+    async def test_a_playing_row_with_no_member_in_the_server_is_listed_in_a_file_with_the_discord_id(self, mixin, interaction):
+        mixin.effective_players = MagicMock(
+            return_value=_rows(
+                _league_player(111, Status.ROSTERED),
+                _league_player(333, Status.FREE_AGENT, "Gone Player"),
+                _league_player(444, Status.DROPPED, "Dropped Player"),
+            )
+        )
+
+        await self._run(mixin, interaction, AsyncMock())
+
+        card, listing = interaction.channel.posted
+        assert "**Not in this server** 1" in view_text(card.views[-1])
+        (attached,) = listing.files
+        assert attached.fp.read().decode("utf-8").splitlines()[2:] == [
+            "Discord ID  Status      Name",
+            "333         Free Agent  Gone Player",
+        ]
+
 
 class TestMemberSyncAcrossSeasons:
     @pytest.fixture
@@ -726,14 +753,14 @@ class TestNightlySyncIsolatesMembers:
         mixin.bot.guilds = [mock_guild]
         mixin.tiers = AsyncMock(return_value=[])
         mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={}))
-        mixin.should_get_devleague_role = AsyncMock(return_value=False)
+        mixin.store = _never_grants()
         mixin._get_welcome_roles = AsyncMock(return_value=[])
         mixin.effective_players = MagicMock(return_value=_rows(*rows))
 
         forbidden = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
         sync = AsyncMock(side_effect=[forbidden, None])
 
-        with patch("rsc.admin.sync.update_league_player_discord", sync), caplog.at_level("INFO", logger="red.rsc"):
+        with patch("rsc.admin.sync.update_league_player_discord", sync), caplog.at_level("INFO", logger="rsc"):
             await AdminSyncMixIn.sync_discord_roles.coro(mixin)
 
         assert sync.await_count == 2
@@ -759,12 +786,12 @@ class TestNightlyNonPlayingPass:
             bot=MagicMock(guilds=[guild]),
             tiers=AsyncMock(return_value=TIERS),
             franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
-            should_get_devleague_role=AsyncMock(return_value=False),
+            store=_never_grants(),
             _get_welcome_roles=AsyncMock(return_value=[]),
             effective_players=MagicMock(return_value=_rows(*rows)),
             paged_members=MagicMock(),
         )
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"):
             await AdminSyncMixIn.sync_discord_roles.coro(mixin)
         return mixin, [r.getMessage() for r in caplog.records if "Sync summary." in r.getMessage()]
 
@@ -845,7 +872,7 @@ class TestSyncSummaryLine:
             tiers=AsyncMock(return_value=TIERS),
             agm_franchise_map=AsyncMock(return_value={}),
             franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
-            should_get_devleague_role=AsyncMock(return_value=False),
+            store=_never_grants(),
             _get_welcome_roles=AsyncMock(return_value=[]),
             effective_player=AsyncMock(return_value=row),
             effective_players=MagicMock(return_value=_rows(_another_playing_member() if kind == "nonplaying" else row)),
@@ -882,7 +909,7 @@ class TestSyncSummaryLine:
 
     @pytest.mark.parametrize("kind", ["nightly", "players", "nonplaying", "member", "freeagent", "drafteligible"])
     async def test_each_sync_logs_one_line_with_what_it_sent(self, kind, member, caplog):
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"):
             await self._sync(kind, member)
 
         (line,) = self._summaries(caplog, kind)
@@ -892,7 +919,7 @@ class TestSyncSummaryLine:
         assert self._requests(line) == discord_requests(member)
 
     async def test_a_dry_run_visits_members_and_sends_nothing(self, member, caplog):
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"):
             await self._sync("players", member, dryrun=True)
 
         (line,) = self._summaries(caplog, "players")
@@ -901,7 +928,7 @@ class TestSyncSummaryLine:
     async def test_a_refused_member_is_counted_as_failed(self, member, caplog):
         member.edit.side_effect = discord.Forbidden(MagicMock(status=403, reason="Forbidden"), "Missing Permissions")
 
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"):
             await self._sync("nightly", member)
 
         (line,) = self._summaries(caplog, "nightly")
@@ -916,7 +943,7 @@ class TestSyncSummaryLine:
         mixin = self._mixin("players", member)
         mixin.effective_players = rows_then_a_dropped_connection
 
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"), pytest.raises(ConnectionResetError):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"), pytest.raises(ConnectionResetError):
             await self._sync("players", member, mixin)
 
         (line,) = self._summaries(caplog, "players")
@@ -943,7 +970,7 @@ class TestSyncSummaryLine:
         mixin.franchise_staff = takes(0.5, FranchiseStaff(gms={}, agms={}))
         mixin.effective_players = rows
 
-        with caplog.at_level("INFO", logger="red.rsc.transactions.writer"):
+        with caplog.at_level("INFO", logger="rsc.transactions.writer"):
             await self._sync("players", member, mixin, staff_wait=takes(60.0))
 
         (line,) = self._summaries(caplog, "players")
@@ -995,7 +1022,7 @@ class TestSyncCommandsRunAsOneJob:
 
         with (
             hold_guild(member.guild.id, SyncHolder(SyncKind.PLAYERS, "<@7>")),
-            caplog.at_level("INFO", logger="red.rsc.transactions.writer"),
+            caplog.at_level("INFO", logger="rsc.transactions.writer"),
         ):
             confirm = await self._freeagent(self._mixin(), interaction)
 
@@ -1024,3 +1051,62 @@ class TestSyncCommandsRunAsOneJob:
 
         assert role_names(member) == {const.LEAGUE_ROLE, const.FREE_AGENT_ROLE, "Premier", "PremierFA"}
         assert summary_card(interaction).startswith("## Free Agent Sync\nFinished. Checked 1 of 1 members.")
+
+
+class TestNightlySyncDevLeagueRole:
+    """The nightly sync gives the Dev League role once in a member's career, and records it only when it gives it.
+
+    AUDIT H-7. The grant used to go unrecorded, so a member who removed the role got it back every night.
+    """
+
+    @pytest.fixture
+    def guild(self):
+        guild = sync_guild()
+        guild.roles.append(sync_role(const.DEV_LEAGUE_ROLE, 0))
+        return guild
+
+    @staticmethod
+    async def _nightly(store, member, status):
+        guild = member.guild
+        guild.members = [member]
+        guild.get_member = MagicMock(side_effect={member.id: member}.get)
+        mixin = _create_mixin(
+            store=store,
+            bot=MagicMock(guilds=[guild]),
+            tiers=AsyncMock(return_value=TIERS),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
+            _get_welcome_roles=AsyncMock(return_value=[]),
+            effective_players=MagicMock(return_value=_rows(league_player(status))),
+        )
+        await AdminSyncMixIn.sync_discord_roles.coro(mixin)
+
+    async def test_a_rostered_member_is_not_recorded_and_gets_the_role_as_a_free_agent_later(self, store, guild):
+        member = sync_member(guild, held=[const.LEAGUE_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | nickm")
+
+        await self._nightly(store, member, Status.ROSTERED)
+
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)
+        assert not await store.devleague_roles.contains(guild.id, member.id)
+
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE in role_names(member)
+
+    async def test_grants_once_and_never_again(self, store, guild):
+        member = sync_member(guild)
+
+        await self._nightly(store, member, Status.FREE_AGENT)
+        assert const.DEV_LEAGUE_ROLE in role_names(member)
+
+        member.roles = [role for role in member.roles if role.name != const.DEV_LEAGUE_ROLE]
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)
+
+    async def test_never_grants_to_a_member_who_opted_out(self, store, guild):
+        member = sync_member(guild)
+        await store.devleague_roles.mark(guild.id, member.id)
+
+        await self._nightly(store, member, Status.FREE_AGENT)
+
+        assert const.DEV_LEAGUE_ROLE not in role_names(member)

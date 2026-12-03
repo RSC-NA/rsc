@@ -2,7 +2,7 @@ import logging
 
 import discord
 
-log = logging.getLogger("red.rsc.ballchasing.validation")
+log = logging.getLogger("rsc.ballchasing.validation")
 
 
 async def is_replay_file(replay: discord.Attachment) -> bool:

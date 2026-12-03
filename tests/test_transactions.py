@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
@@ -17,6 +18,7 @@ from rscapi.models.trade_object import TradeObject
 from rscapi.models.trade_player import TradePlayer
 from rscapi.models.league_player import LeaguePlayer
 
+from rsc.db import TransactionSettings
 from rsc.enums import Status, TransactionType
 from rsc.exceptions import (
     ApiError,
@@ -32,14 +34,14 @@ from rsc.transactions.transactions import (
     PLAYER_TRADE_REGEX,
     RETIRE_MAX_ATTEMPTS,
     TransactionMixIn,
-    defaults,
 )
 from rsc.transactions.roles import CUT_ROLES, RETIRE_ROLES, SIGN_ROLES, SUB_ROLES, missing_roles
-from rsc.types import Substitute
+from rsc.db.state.substitutes import Substitute
 from rsc.utils import utils
 
 from .test_trade_announce import COMETS_GM, FLARES_GM, WOLVES_GM, pick_trade, player_update
 from .test_trade_announce import response as trade_response
+from .memory_store import MemoryStore, api_bot
 from .utils import api_error, api_exception, command_callback
 
 
@@ -278,16 +280,13 @@ class TestMemberRemoveListener:
 
         bot = MagicMock()
         bot.get_guild.return_value = mock_guild
+        # The listener checks the guild has the API and a league before it calls the API.
+        bot.api = api_bot(mock_guild.id, league=1).api
 
         m = _create_mixin(bot=bot)
-        # Populated by RSC.__init__ in production. The listener's readiness gate
-        # reads both before touching the API.
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
         m.players = AsyncMock()
         m.retire = AsyncMock()
-        m._notifications_enabled = AsyncMock(return_value=True)
-        m._gm_notifications_enabled = AsyncMock(return_value=True)
+        m.store = MemoryStore(mock_guild.id, TransactionSettings(notifications=True, gm_notifications=True))
         m.timezone = AsyncMock(return_value=ZoneInfo("UTC"))
         m._trans_log_channel = AsyncMock(return_value=MagicMock(spec=discord.TextChannel))
         m.announce_to_transaction_committee = AsyncMock()
@@ -357,13 +356,14 @@ class TestMemberRemoveListener:
         mixin.players.return_value = [player_before_retire]
         mixin.retire.return_value = _make_transaction_response(type=TransactionType.RETIRE, player_updates=[bad_update], id=1)
 
+        reads = mixin.store.settings.get = MagicMock(wraps=mixin.store.settings.get)
         with (
             patch("rsc.transactions.transactions.asyncio.sleep", new_callable=AsyncMock),
-            caplog.at_level("ERROR", logger="red.rsc.transactions"),
+            caplog.at_level("ERROR", logger="rsc.transactions"),
         ):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
-        mixin._notifications_enabled.assert_not_awaited()
+        assert all(c.args[0] is not TransactionSettings for c in reads.call_args_list)
         mixin.announce_to_transaction_committee.assert_not_awaited()
         assert "unable to retire" in caplog.text
 
@@ -394,7 +394,7 @@ class TestMemberRemoveListener:
     async def test_player_lookup_failure_is_not_treated_as_non_player(self, mixin, mock_guild, mock_member, caplog):
         mixin.players.side_effect = api_error(502)
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_not_awaited()
@@ -404,18 +404,17 @@ class TestMemberRemoveListener:
     async def test_player_lookup_key_error_is_reported(self, mixin, mock_guild, mock_member, caplog):
         mixin.players.side_effect = KeyError(mock_guild.id)
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_not_awaited()
         mixin._try_post_embeds.assert_awaited_once()
         assert "pre-retire lookup failed" in caplog.text
 
-    async def test_unprepared_guild_reports_instead_of_crashing(self, mixin, mock_guild, mock_member, caplog):
-        """Listeners dispatch before on_ready finishes populating these caches."""
-        mixin._league = {}
+    async def test_a_guild_without_a_league_reports_instead_of_crashing(self, mixin, mock_guild, mock_member, caplog):
+        mixin.bot.api = api_bot(mock_guild.id).api
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.players.assert_not_awaited()
@@ -448,7 +447,7 @@ class TestMemberRemoveListener:
             403, "Cannot admin override transaction for league executor is not an admin in", code=ErrorCodeEnum.ADMIN_OVERRIDE_FORBIDDEN
         )
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.retire.assert_awaited_once()
@@ -496,7 +495,7 @@ class TestMemberRemoveListener:
         mixin.players.side_effect = RuntimeError("something completely unexpected")
         mixin._report_retire_failure = AsyncMock(side_effect=RuntimeError("and the report failed too"))
 
-        with caplog.at_level("ERROR", logger="red.rsc.transactions"):
+        with caplog.at_level("ERROR", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         assert "leave handler crashed" in caplog.text
@@ -507,7 +506,7 @@ class TestMemberRemoveListener:
     async def test_committee_notified_when_gm_notifications_disabled(self, mock_audit_reason, mixin, mock_guild, mock_member):
         """The two toggles gate different channels and must not imply each other."""
         mock_audit_reason.return_value = (None, None)
-        mixin._gm_notifications_enabled.return_value = False
+        await mixin.store.settings.update(TransactionSettings, mock_guild.id, lambda s: s.replace(gm_notifications=False))
         mixin.players.return_value = [_make_league_player(mock_member.id, status=Status.ROSTERED)]
         mixin.retire.return_value = _make_transaction_response(
             type=TransactionType.RETIRE, player_updates=[_make_ptu(mock_member.id, status=Status.FORMER)]
@@ -522,7 +521,7 @@ class TestMemberRemoveListener:
     async def test_franchise_notified_without_a_log_channel(self, mock_audit_reason, mixin, mock_guild, mock_member):
         """The franchise channel does not depend on the transaction log channel."""
         mock_audit_reason.return_value = (None, None)
-        mixin._notifications_enabled.return_value = False
+        await mixin.store.settings.update(TransactionSettings, mock_guild.id, lambda s: s.replace(notifications=False))
         mixin._trans_log_channel.return_value = None
         mixin.players.return_value = [_make_league_player(mock_member.id, status=Status.ROSTERED)]
         mixin.retire.return_value = _make_transaction_response(
@@ -699,25 +698,20 @@ class TestTransactionBanner:
 class TestSendCutMsg:
     @pytest.fixture
     def mixin(self):
-        m = _create_mixin()
-        m._trans_dms_enabled = AsyncMock()
-        m._get_cut_message = AsyncMock()
-        return m
+        return _create_mixin()
 
     async def test_returns_none_when_dms_disabled(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = False
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=False, cut_message="You have been cut."))
         result = await mixin.send_cut_msg(mock_guild, mock_member)
         assert result is None
 
     async def test_returns_none_when_no_cut_message(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = True
-        mixin._get_cut_message.return_value = None
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=True))
         result = await mixin.send_cut_msg(mock_guild, mock_member)
         assert result is None
 
     async def test_sends_dm_when_enabled(self, mixin, mock_guild, mock_member):
-        mixin._trans_dms_enabled.return_value = True
-        mixin._get_cut_message.return_value = "You have been cut."
+        mixin.store = MemoryStore(mock_guild.id, TransactionSettings(dms=True, cut_message="You have been cut."))
         mock_msg = MagicMock(spec=discord.Message)
         mock_member.send = AsyncMock(return_value=mock_msg)
 
@@ -729,45 +723,39 @@ class TestSendCutMsg:
 # --- get_sub Tests ---
 
 
+def _sub(player_in: int, date: datetime | None = None, *, player_out: int = 333, tier: str | None = "Elite") -> Substitute:
+    return Substitute(
+        date=date or datetime.now(UTC),
+        franchise="TestFranchise",
+        gm=999,
+        player_in=player_in,
+        player_out=player_out,
+        team="Team Alpha",
+        tier=tier,
+    )
+
+
 class TestGetSub:
-    @pytest.fixture
-    def mixin(self):
-        m = _create_mixin()
-        m._get_substitutes = AsyncMock()
-        return m
+    async def test_returns_matching_sub(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id, _sub(444444))
+        stored = await store.substitutes.add(mock_member.guild.id, _sub(mock_member.id))
+        mixin = _create_mixin(store=store)
 
-    async def test_returns_matching_sub(self, mixin, mock_member):
-        sub = Substitute(
-            date="2025-01-01",
-            franchise="TestFranchise",
-            gm=999,
-            player_in=mock_member.id,
-            player_out=333,
-            team="Team Alpha",
-            tier="Elite",
-        )
-        mixin._get_substitutes.return_value = [sub]
-        result = await mixin.get_sub(mock_member)
-        assert result == sub
+        assert await mixin.get_sub(mock_member) == stored
 
-    async def test_returns_none_when_no_match(self, mixin, mock_member):
-        sub = Substitute(
-            date="2025-01-01",
-            franchise="TestFranchise",
-            gm=999,
-            player_in=444444,
-            player_out=333,
-            team="Team Alpha",
-            tier="Elite",
-        )
-        mixin._get_substitutes.return_value = [sub]
-        result = await mixin.get_sub(mock_member)
-        assert result is None
+    async def test_returns_none_when_no_match(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id, _sub(444444))
+        mixin = _create_mixin(store=store)
 
-    async def test_returns_none_when_empty(self, mixin, mock_member):
-        mixin._get_substitutes.return_value = []
-        result = await mixin.get_sub(mock_member)
-        assert result is None
+        assert await mixin.get_sub(mock_member) is None
+
+    async def test_returns_none_when_empty(self, store, mock_member):
+        assert await _create_mixin(store=store).get_sub(mock_member) is None
+
+    async def test_ignores_a_sub_in_another_guild(self, store, mock_member):
+        await store.substitutes.add(mock_member.guild.id + 1, _sub(mock_member.id))
+
+        assert await _create_mixin(store=store).get_sub(mock_member) is None
 
 
 # --- announce_transaction Tests ---
@@ -1020,12 +1008,11 @@ class TestSignApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_sign_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.PICKUP)
@@ -1041,7 +1028,7 @@ class TestSignApi:
         assert result is expected
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_sign_api_exception(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         exc = api_exception(400, "Unable to find team name TestTeam", code=ErrorCodeEnum.TRANSACTION_ERROR)
@@ -1061,12 +1048,11 @@ class TestCutApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_cut_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.CUT)
@@ -1082,7 +1068,7 @@ class TestCutApi:
         assert result is expected
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_cut_api_exception_keeps_server_message(
         self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor
     ):
@@ -1109,12 +1095,11 @@ class TestResignApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_resign_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.RESIGN)
@@ -1134,12 +1119,11 @@ class TestSubstitutionApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_substitution_success(
         self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_player_out, mock_executor
     ):
@@ -1157,7 +1141,7 @@ class TestSubstitutionApi:
         assert result is expected
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_substitution_api_exception(
         self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_player_out, mock_executor
     ):
@@ -1179,12 +1163,11 @@ class TestRetireApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_retire_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.RETIRE)
@@ -1204,12 +1187,11 @@ class TestInactiveReserveApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_ir_move_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.INACTIVE_RESERVE)
@@ -1225,7 +1207,7 @@ class TestInactiveReserveApi:
         assert result is expected
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_ir_return_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.IR_RETURN)
@@ -1241,7 +1223,7 @@ class TestInactiveReserveApi:
         assert result is expected
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_ir_redshirt_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.INACTIVE_RESERVE)
@@ -1261,12 +1243,11 @@ class TestExpireSubApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_expire_sub_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = MagicMock(spec=LeaguePlayer)
@@ -1286,12 +1267,11 @@ class TestDraftApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_draft_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.DRAFT)
@@ -1311,12 +1291,11 @@ class TestTradeApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_trade_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_executor):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.TRADE)
@@ -1336,12 +1315,11 @@ class TestValidateFranchiseFuturesApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_validate_futures_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         expected = _make_futures_validation_response(is_valid=False)
@@ -1362,7 +1340,7 @@ class TestValidateFranchiseFuturesApi:
         assert schema.franchise_name == "Test Franchise"
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_validate_futures_api_exception(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         exc = api_exception(400, "Validation failed", code=ErrorCodeEnum.TRANSACTION_ERROR)
@@ -1382,8 +1360,7 @@ class TestValidateFuturesCommands:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         m.validate_franchise_futures = AsyncMock()
         m.franchises = AsyncMock()
         m.announce_to_franchise_transactions = AsyncMock()
@@ -1439,12 +1416,11 @@ class TestTransactionHistoryApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_history_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         mock_result = MagicMock()
@@ -1461,7 +1437,7 @@ class TestTransactionHistoryApi:
         assert len(result) == 1
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_history_with_filters(self, mock_client_cls, mock_api_cls, mixin, mock_guild, mock_member, mock_executor):
         mock_api = AsyncMock()
         mock_result = MagicMock()
@@ -1485,7 +1461,7 @@ class TestTransactionHistoryApi:
         assert isinstance(result, list)
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_history_api_exception(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         exc = api_exception(500, "Internal Server Error")
@@ -1506,12 +1482,11 @@ class TestTransactionHistoryByIdApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_history_by_id_success(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         expected = _make_transaction_response(type=TransactionType.CUT, id=42)
@@ -1531,12 +1506,11 @@ class TestPagedTransactionHistoryApi:
     @pytest.fixture
     def mixin(self, mock_guild):
         m = _create_mixin()
-        m._api_conf = {mock_guild.id: MagicMock()}
-        m._league = {mock_guild.id: 1}
+        m.bot = api_bot(mock_guild.id, league=1)
         return m
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_paged_history_iterates(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
 
@@ -1561,7 +1535,7 @@ class TestPagedTransactionHistoryApi:
         assert results[1] is t2
 
     @patch("rsc.transactions.transactions.TransactionsApi")
-    @patch("rsc.abc.ApiClient")
+    @patch("rsc.api.ApiClient")
     async def test_paged_history_empty(self, mock_client_cls, mock_api_cls, mixin, mock_guild):
         mock_api = AsyncMock()
         page = MagicMock()
@@ -1583,25 +1557,25 @@ class TestPagedTransactionHistoryApi:
 
 
 class TestTransactionDefaults:
-    def test_defaults_type(self):
-        assert isinstance(defaults, dict)
+    def test_settings_defaults(self):
+        settings = TransactionSettings()
+        assert settings.channel is None
+        assert settings.dms is False
+        assert settings.log_channel is None
+        assert settings.notifications is False
+        assert settings.gm_notifications is False
+        assert settings.role is None
+        assert settings.cut_message is None
 
-    def test_defaults_keys(self):
-        assert defaults["TransChannel"] is None
-        assert defaults["TransDMs"] is False
-        assert defaults["TransLogChannel"] is None
-        assert defaults["TransNotifications"] is False
-        assert defaults["TransGMNotifications"] is False
-        assert defaults["TransRole"] is None
-        assert defaults["CutMessage"] is None
-        assert defaults["Substitutes"] == []
+    async def test_no_substitutes_by_default(self, store, mock_guild):
+        assert await store.substitutes.in_guild(mock_guild.id) == []
 
 
 class TestContractExpiredCard:
     async def test_built_from_the_saved_substitute(self, mock_guild):
         mixin = _create_mixin()
         sub = Substitute(
-            date="2026-10-28T00:00:00",
+            date=datetime(2026, 10, 28, tzinfo=UTC),
             franchise="Hex_Systems",
             gm=999,
             player_in=111,
@@ -1729,26 +1703,98 @@ class TestMovesRefuseWithoutRoles:
         mixin.substitution.assert_awaited_once()
 
 
+TZ = ZoneInfo("America/New_York")
+
+
+def _expiry_mixin(store, guild, **attrs):
+    mixin = _create_mixin(store=store, timezone=AsyncMock(return_value=TZ), **attrs)
+    mixin.bot = MagicMock(guilds=[guild])
+    return mixin
+
+
+def _midnight() -> datetime:
+    return datetime.combine(datetime.now(TZ).date(), datetime.min.time(), tzinfo=TZ)
+
+
 class TestSubExpiryWithoutSubbedOutRole:
-    async def test_contracts_still_expire(self, mock_guild):
-        sub = Substitute(
-            date="2000-01-01T00:00:00+00:00",
-            player_in=1,
-            player_out=2,
-            team="Comets",
-            gm=3,
-            tier="Elite",
-            franchise="Comets",
-        )
-        mixin = _create_mixin(
-            _get_substitutes=AsyncMock(return_value=[sub]),
-            _trans_channel=AsyncMock(return_value=None),
-            timezone=AsyncMock(return_value=ZoneInfo("UTC")),
-            _rm_substitute=AsyncMock(),
-        )
-        mixin.bot = MagicMock()
-        mixin.bot.guilds = [mock_guild]
+    async def test_contracts_still_expire(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2000, 1, 1, tzinfo=UTC), player_out=2))
+        mixin = _expiry_mixin(store, mock_guild, _trans_channel=AsyncMock(return_value=None))
 
         await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
 
-        mixin._rm_substitute.assert_awaited_once_with(mock_guild, sub)
+        assert await store.substitutes.in_guild(mock_guild.id) == []
+
+
+class TestSubExpiryLoop:
+    @pytest.fixture
+    def subbed_out_role(self):
+        role = MagicMock(spec=discord.Role)
+        with patch("rsc.transactions.transactions.utils.get_subbed_out_role", AsyncMock(return_value=role)):
+            yield role
+
+    async def test_expires_only_subs_from_before_today_in_the_guild_zone(self, store, mock_guild, subbed_out_role):
+        await store.substitutes.add(mock_guild.id, _sub(1, _midnight() - timedelta(minutes=1), player_out=2))
+        today = await store.substitutes.add(mock_guild.id, _sub(3, _midnight(), player_out=4))
+        starter = MagicMock(spec=discord.Member, remove_roles=AsyncMock())
+        mock_guild.get_member = MagicMock(side_effect={2: starter}.get)
+        mixin = _expiry_mixin(
+            store,
+            mock_guild,
+            _trans_channel=AsyncMock(return_value=MagicMock(spec=discord.TextChannel)),
+            build_contract_expired_card=AsyncMock(return_value="card"),
+            announce_transaction=AsyncMock(),
+        )
+
+        await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
+
+        assert await store.substitutes.in_guild(mock_guild.id) == [today]
+        assert mixin.build_contract_expired_card.await_args.args[1].player_in == 1
+        mixin.announce_transaction.assert_awaited_once_with(mock_guild, "card")
+        starter.remove_roles.assert_awaited_once_with(subbed_out_role)
+
+    async def test_a_sub_made_while_the_loop_runs_survives(self, store, mock_guild, subbed_out_role):
+        """Red rewrote the whole list to remove one sub, which could drop one stored meanwhile."""
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2000, 1, 1, tzinfo=UTC)))
+        new = _sub(5)
+
+        async def announce(*_):
+            await store.substitutes.add(mock_guild.id, new)
+
+        mixin = _expiry_mixin(
+            store,
+            mock_guild,
+            _trans_channel=AsyncMock(return_value=MagicMock(spec=discord.TextChannel)),
+            build_contract_expired_card=AsyncMock(),
+            announce_transaction=AsyncMock(side_effect=announce),
+        )
+
+        await TransactionMixIn.expire_sub_contract_loop.coro(mixin)
+
+        assert [s.player_in for s in await store.substitutes.in_guild(mock_guild.id)] == [5]
+
+
+class TestSubList:
+    def _interaction(self, guild) -> MagicMock:
+        interaction = MagicMock(spec=discord.Interaction, guild=guild)
+        interaction.response.send_message = AsyncMock()
+        return interaction
+
+    async def test_lists_subs_in_the_order_they_were_made(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(2, datetime(2026, 1, 2, tzinfo=UTC), player_out=20))
+        await store.substitutes.add(mock_guild.id, _sub(1, datetime(2026, 1, 1, tzinfo=UTC), player_out=10))
+        interaction = self._interaction(mock_guild)
+
+        await command_callback(TransactionMixIn._transactions_sublist)(_create_mixin(store=store), interaction)
+
+        fields = interaction.response.send_message.await_args.kwargs["embed"].fields
+        assert [f.value for f in fields] == ["<@!1>\n<@!2>", "<@!10>\n<@!20>", "Team Alpha\nTeam Alpha"]
+
+    async def test_clearsublist_clears_only_this_guild(self, store, mock_guild):
+        await store.substitutes.add(mock_guild.id, _sub(1))
+        await store.substitutes.add(mock_guild.id + 1, _sub(2))
+
+        await command_callback(TransactionMixIn._transactions_clear_sub_list)(_create_mixin(store=store), self._interaction(mock_guild))
+
+        assert await store.substitutes.in_guild(mock_guild.id) == []
+        assert len(await store.substitutes.in_guild(mock_guild.id + 1)) == 1

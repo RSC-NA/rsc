@@ -5,8 +5,12 @@ import pytest
 
 from rsc.combines.manager import CombineManagerMixIn
 from rsc.combines.runner import CombinesLeague
+from rsc.db import CombinesSettings
 
+from .memory_store import MemoryStore
 from .utils import command_callback
+
+GUILD_ID = 2468
 
 
 def _voice(name: str) -> MagicMock:
@@ -19,6 +23,7 @@ def _voice(name: str) -> MagicMock:
 @pytest.fixture
 def guild() -> MagicMock:
     guild = MagicMock(spec=discord.Guild)
+    guild.id = GUILD_ID
     guild.categories = []
     return guild
 
@@ -53,9 +58,8 @@ class TestStop:
     @pytest.fixture
     def cog(self, category) -> MagicMock:
         cog = MagicMock()
-        cog._get_combines_active = AsyncMock(return_value=True)
+        cog.store = MemoryStore(GUILD_ID, CombinesSettings(active=True))
         cog._get_combines_category = AsyncMock(return_value=category)
-        cog._set_combines_active = AsyncMock()
         cog._combines_runner.league = CombinesLeague(MagicMock())
         cog._combines_runner.open_lobbies = AsyncMock(return_value=set())
         cog._combines_runner.end_now = AsyncMock(return_value=[])
@@ -64,7 +68,11 @@ class TestStop:
 
     async def test_turns_off_then_ends_lobbies(self, cog, guild, interaction):
         order = []
-        cog._set_combines_active.side_effect = lambda *args, **kwargs: order.append("off")
+
+        async def saved(guild_id: int, settings: CombinesSettings) -> None:
+            order.append("on" if settings.active else "off")
+
+        cog.store.settings.subscribe(CombinesSettings, saved)
         cog._combines_runner.open_lobbies.return_value = {4813, 4812}
         cog._combines_runner.end_now.side_effect = lambda *args: order.append("end") or []
 
@@ -106,13 +114,11 @@ class TestStop:
 
         await command_callback(CombineManagerMixIn._combines_stop)(cog, interaction)
 
-        cog._set_combines_active.assert_awaited_once()
-        assert cog._set_combines_active.await_args.kwargs == {"active": False}
+        assert cog.store.settings.get(CombinesSettings, GUILD_ID).active is False
         cog._combines_runner.end_now.assert_awaited_once()
 
     async def test_not_active_is_only_shown_to_the_caller(self, interaction):
-        cog = MagicMock()
-        cog._get_combines_active = AsyncMock(return_value=False)
+        cog = MagicMock(store=MemoryStore(GUILD_ID))
         interaction.response.send_message = AsyncMock()
 
         await command_callback(CombineManagerMixIn._combines_stop)(cog, interaction)
@@ -125,8 +131,7 @@ class TestStart:
     @pytest.fixture
     def cog(self) -> MagicMock:
         cog = MagicMock()
-        cog._get_combines_active = AsyncMock(return_value=False)
-        cog._get_combines_api = AsyncMock(return_value="https://devleague.rscna.com/c-api/")
+        cog.store = MemoryStore(GUILD_ID, CombinesSettings(api_url="https://devleague.rscna.com/c-api/"))
         cog._get_combines_category = AsyncMock(return_value=None)
         # The real messages, over the mocked config
         cog._no_category_msg = lambda guild: CombineManagerMixIn._no_category_msg(cog, guild)
@@ -147,7 +152,7 @@ class TestStart:
         await command_callback(CombineManagerMixIn._combines_start)(cog, interaction)
 
         assert self._reply(interaction) == "The combines category no longer exists. Set a new one with `/combinemanager category`."
-        cog._set_combines_active.assert_not_called()
+        assert cog.store.settings.get(CombinesSettings, GUILD_ID).active is False
 
     async def test_says_when_no_category_was_set(self, cog, interaction):
         cog._combines_category_deleted = AsyncMock(return_value=False)
@@ -159,8 +164,7 @@ class TestStart:
 
 class TestCategoryDeleted:
     def _cog(self, saved_id: int | None, category: discord.CategoryChannel | None) -> MagicMock:
-        cog = MagicMock()
-        cog.config.custom.return_value.CombinesCategory = AsyncMock(return_value=saved_id)
+        cog = MagicMock(store=MemoryStore(GUILD_ID, CombinesSettings(category=saved_id)))
         cog._get_combines_category = AsyncMock(return_value=category)
         return cog
 

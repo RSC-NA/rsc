@@ -13,7 +13,7 @@ from replay_parser.models import Replay as ParsedReplay
 
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.ballchasing.process")
+logger = logging.getLogger("rsc.ballchasing.process")
 log = GuildLogAdapter(logger)
 
 # Disable debug logging in replay_parser (large amount of data)

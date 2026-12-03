@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from rscapi.models.ban_kind_enum import BanKindEnum
 from rscapi.models.ban_state_enum import BanStateEnum
 from rscapi.models.error_code_enum import ErrorCodeEnum
@@ -24,7 +25,7 @@ from rscapi.models.transaction_response_type_enum import TransactionResponseType
 from rscapi.models.transaction_team import TransactionTeam
 
 from rsc.admin.members import AdminMembersMixIn
-from rsc.enums import ACTIVE_STATUSES, INACTIVE_STATUSES, StaffPositions, Status, is_inactive_status
+from rsc.enums import ACTIVE_STATUSES, INACTIVE_STATUSES, PlayerType, StaffPositions, Status, is_inactive_status
 from rsc.transactions import TransactionMixIn
 from rsc.views import ConfirmLayoutView
 
@@ -525,7 +526,7 @@ def _ban_mixin(**attrs):
     transactions_channel = MagicMock(spec=discord.TextChannel)
     transactions_channel.send = AsyncMock()
     defaults = {
-        "_league": {GUILD_ID: THREES.id},
+        "bot": api_bot(GUILD_ID, url=None, league=THREES.id),
         "timezone": AsyncMock(return_value=EASTERN),
         "ban_member": AsyncMock(return_value=_banned()),
         "unban_member": AsyncMock(return_value=_ban(state=BanStateEnum.LIFTED)),
@@ -836,3 +837,27 @@ class TestAdminBanCommands:
         [(view, ephemeral)] = admin.shown
         assert _texts(view) == ["## Ban History", f"<@{PLAYER_ID}> has never been banned."]
         assert ephemeral is True
+
+
+class TestAdminSignupDevLeagueRole:
+    """`/admin members signup` records a Dev League grant only when the new row's status gives the role."""
+
+    @staticmethod
+    async def _signup(store, guild, member, status):
+        row = LeaguePlayer.model_construct(status=LeaguePlayerStatusEnum(status.value))
+        mixin = _create_mixin(store=store, signup=AsyncMock(return_value=row))
+        interaction = _mock_interaction(guild)
+        interaction.user = MagicMock(spec=discord.Member)
+        update = AsyncMock()
+        with patch("rsc.admin.members.update_league_player_discord", update):
+            await command_callback(AdminMembersMixIn._admin_member_signup_cmd)(mixin, interaction, PlayerType.NEW, member)
+        (synced,) = update.await_args_list
+        return synced.kwargs["devleague"]
+
+    async def test_a_draft_eligible_sign_up_is_granted_once(self, store, mock_guild, mock_member):
+        assert await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE) is True
+        assert await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE) is False
+
+    async def test_a_permfa_in_waiting_sign_up_records_no_grant(self, store, mock_guild, mock_member):
+        assert await self._signup(store, mock_guild, mock_member, Status.PERMFA_W) is False
+        assert not await store.devleague_roles.contains(mock_guild.id, mock_member.id)

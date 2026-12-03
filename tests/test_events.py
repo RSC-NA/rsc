@@ -4,6 +4,7 @@ import discord
 import pytest
 from rscapi.models.league_event_list import LeagueEventList
 
+from rsc.db import EventSettings
 from rsc.embeds import BlueEmbed, EmbedLimits
 from rsc.enums import EventAction, EventCategory
 from rsc.events.events import EventMixIn
@@ -80,7 +81,7 @@ class TestPlanBatchDeduplication:
         assert result.seen_ids == {6, 7}
 
     def test_restart_does_not_replay_the_lag_window(self):
-        """SeenIds is persisted precisely so a reload does not re-post."""
+        """`seen_ids` is persisted precisely so a restart does not re-post."""
         first = plan([evt(1), evt(2), evt(3)])
         # Same response again on the next tick, watermark not yet matured.
         second = plan(
@@ -476,12 +477,12 @@ class TestFilters:
     def check(event: LeagueEventData, categories=None, actions=None, severities=None, include_private=False) -> bool:
         return EventMixIn._passes_filter(
             event,
-            {
-                "CategoryFilter": categories or [],
-                "ActionFilter": actions or [],
-                "SeverityFilter": severities or [],
-                "IncludePrivate": include_private,
-            },
+            EventSettings(
+                category_filter=categories or (),
+                action_filter=actions or (),
+                severity_filter=severities or (),
+                include_private=include_private,
+            ),
         )
 
     def test_empty_filters_allow_everything(self):

@@ -24,11 +24,11 @@ This package defines no commands of its own. [commands.py](../../rsc/lobbies/com
 | `/combinemanager teardown [lobby_id]` | Manage Server | Ends one open combine lobby, or all of them, without the 30 second grace period. |
 | `/devleaguemanager teardown [match_id]` | Manage Server | The same for Dev League matches. |
 
-A lobby counts as open if it is queued or being created, still has a saved card in `LobbyMessages`, or has a voice channel named for it in the category or its overflow categories. Ending a queued lobby stops it from being created. Asking for an ID that is neither, or running it with no ID when nothing is open, gives an error. Replies are private. The reply lists what was ended and which IDs failed (usually missing permissions), green if all ended and orange otherwise.
+A lobby counts as open if it is queued or being created, still has a saved card, or has a voice channel named for it in the category or its overflow categories. Ending a queued lobby stops it from being created. Asking for an ID that is neither, or running it with no ID when nothing is open, gives an error. Replies are private. The reply lists what was ended and which IDs failed (usually missing permissions), green if all ended and orange otherwise.
 
 ## Configuration
 
-None of its own. The runner reads and writes each system's `LobbyMessages` key (in the `Combines` or `DevLeague` Config group) and reads that system's active flag, category and announcement channel through its `LobbyLeague`. See the [combines](./combines.md#configuration) and [Dev League](./devleague.md#configuration) pages.
+None of its own. The runner reads and writes each system's saved lobby cards through `LobbyLeague.book`, the system's `LobbyBook` in the `lobbies` and `lobby_dms` tables ([lobbies.py](../../rsc/db/state/lobbies.py)), and reads that system's active flag, category and announcement channel through its `LobbyLeague`. See the [combines](./combines.md#configuration) and [Dev League](./devleague.md#configuration) pages.
 
 ## Background work
 
@@ -43,6 +43,7 @@ None of its own. The runner reads and writes each system's `LobbyMessages` key (
 | `GET /combines_open?guild_id=<id>` | combines `LobbyRunner.list_open` |
 | `GET /devleague_open?guild_id=<id>` | Dev League `LobbyRunner.list_open` |
 | `POST /league_player_update` | `league_player_update_handler` in [leagues](./leagues.md) (returns 501) |
+| `GET /healthz` | `healthz` in [rsc/health.py](../../rsc/health.py). See [Architecture: web server](../architecture.md#web-server) |
 
 The server starts once in `setup()` (re-running on reconnect is a no-op) and is cleaned up in `cog_unload()`. If the port cannot be bound the bot logs "Unable to bind web app to localhost:8008" and carries on without webhooks.
 
@@ -60,9 +61,9 @@ The server starts once in `setup()` (re-running on reconnect is a no-op) and is 
 
 **Starting one lobby** (`create_channels`). Brings the lobby fully up and keeps any part already there, so a lobby left half made, or sent again after a restart, is finished instead of duplicated. If both voice channels exist and its card is saved, it logs a warning (`... is already up. Skipping.`) and leaves it alone, still claimed so later presses skip it. Otherwise it skips the lobby, logging why, if: the system was turned off meanwhile, no category is set, none of the players are in the server, or there is no `League` role. Then it creates whichever voice channel is missing in the target category (the configured one, or the first overflow category `<name>-2` to `<name>-4` with room, creating it if needed, once the configured one has more than 40 channels; user limit 5; everyone can view; League can connect, speak, stream and chat; plus the system's extra overwrites), posts the card if there isn't one and the system has an announcement channel, and logs `Started <lobby>` at INFO.
 
-**Card and DMs** ([rsc/combines/lobby.py](../../rsc/combines/lobby.py)). The card is sent with mentions limited to users, so every player named on it is pinged. The card and its message IDs are saved under `LobbyMessages[<lobby id>]`. Each player in the server is then queued an urgent DM through the shared DM queue, with a line saying their team and whether they make the lobby. A precheck drops any DM still queued when the match has already ended. Each DM that is sent has its message ID appended to the saved entry; one sent after teardown already ran is edited to Final on the spot.
+**Card and DMs** ([rsc/combines/lobby.py](../../rsc/combines/lobby.py)). The card is sent with mentions limited to users, so every player named on it is pinged. The card and its message IDs are saved after the card is sent, one row per lobby. Each player in the server is then queued an urgent DM through the shared DM queue, with a line saying their team and whether they make the lobby. A precheck drops any DM still queued when the match has already ended. Each DM that is sent has its message ID recorded with the lobby. One sent after teardown already ran is edited to Final on the spot. The database decides that race: recording takes a shared lock on the lobby's row and teardown takes an exclusive one, so a DM is either recorded before teardown reads the list or finds the lobby gone, never lost between them.
 
-**Teardown** (`teardown`). Removes the lobby from the in-memory active set, loads its saved entry, asks the system for a final score, and redraws the channel post and every DM as Final (then forgets the entry). Then, after a 30 second sleep unless called with `delay=False`, deletes every voice channel in the category and overflow categories whose name parses to that lobby ID. A channel that is already gone (a second teardown of the same match, or staff deleting it by hand) counts as deleted. A teardown started by the event route that fails anyway is logged as `Error tearing down <lobby>` with its traceback. `end_now` runs teardown with no delay for a list of IDs and returns the ones that failed.
+**Teardown** (`teardown`). Removes the lobby from the in-memory active set, loads its saved entry, asks the system for a final score, forgets the entry (which returns every DM recorded up to that moment), and redraws the channel post and every DM as Final. No database transaction is open during the Discord edits. Then, after a 30 second sleep unless called with `delay=False`, deletes every voice channel in the category and overflow categories whose name parses to that lobby ID. A channel that is already gone (a second teardown of the same match, or staff deleting it by hand) counts as deleted. A teardown started by the event route that fails anyway is logged as `Error tearing down <lobby>` with its traceback. `end_now` runs teardown with no delay for a list of IDs and returns the ones that failed.
 
 ## How it works
 
@@ -75,8 +76,8 @@ The two implementations:
 
 | | Combines (`CombinesLeague`, [rsc/combines/runner.py](../../rsc/combines/runner.py)) | Dev League (`DevLeague`, [rsc/devleague/runner.py](../../rsc/devleague/runner.py)) |
 |---|---|---|
-| Config group | `Combines` | `DevLeague` |
-| Announcement channel | any channel named `combines-announcements` | `DevLeagueAnnounceChannel` setting |
+| Lobby book (`LobbyKind`) | `COMBINE` | `DEV_LEAGUE` |
+| Announcement channel | any channel named `combines-announcements` | `announce_channel` setting |
 | Channel name tier | as sent (`veteran-81-home`) | slug (`splus-101-home`) |
 | Match link | `https://devleague.rscna.com/combine/<id>` | `https://devleague.rscna.com/match/<id>` |
 | Extra overwrites | `Muted` role: view, no connect/speak | none |

@@ -107,8 +107,7 @@ class TestBotAuthors:
         message = MagicMock(spec=discord.Message)
         message.author.bot = True
         cog = MagicMock()
-        cog._get_llm_status = AsyncMock(return_value=True)
 
         await LLMMixIn.llm_reply_to_mention(cog, message)
 
-        cog._get_llm_status.assert_not_awaited()
+        cog.store.settings.get.assert_not_called()

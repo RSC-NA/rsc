@@ -1,6 +1,7 @@
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from tests.memory_store import api_bot
 from tests.utils import api_exception
 
 from rsc.enums import Status
@@ -28,9 +29,9 @@ def _create_mixin(**attrs):
 class TestLeaguesApi:
     async def test_returns_leagues(self, mock_guild):
         leagues = [MagicMock(), MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_list.return_value = leagues
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -41,9 +42,9 @@ class TestLeaguesApi:
         assert len(result) == 2
 
     async def test_raises_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -59,11 +60,10 @@ class TestLeagueApi:
     async def test_returns_league(self, mock_guild):
         league = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_retrieve.return_value = league
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -80,9 +80,9 @@ class TestLeagueApi:
 class TestLeagueByIdApi:
     async def test_returns_league(self, mock_guild):
         league = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_retrieve.return_value = league
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -100,11 +100,10 @@ class TestCurrentSeasonApi:
     async def test_returns_season(self, mock_guild):
         season = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_current_season_retrieve.return_value = season
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -122,11 +121,10 @@ class TestLeagueSeasonsApi:
     async def test_returns_seasons(self, mock_guild):
         seasons = [MagicMock(), MagicMock()]
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.leagues_seasons_list.return_value = seasons
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -145,11 +143,10 @@ class TestPlayersApi:
         resp = MagicMock()
         resp.results = [MagicMock()]
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -161,11 +158,10 @@ class TestPlayersApi:
 
     async def test_raises_rsc_exception(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -177,11 +173,10 @@ class TestPlayersApi:
         resp = MagicMock()
         resp.results = []
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -201,11 +196,10 @@ class TestTotalPlayersApi:
         resp = MagicMock()
         resp.count = 42
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -223,11 +217,10 @@ class TestUpdateLeaguePlayer:
     async def test_updates_player(self, mock_guild, mock_executor):
         updated = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_partial_update.return_value = updated
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -245,8 +238,7 @@ class TestUpdateLeaguePlayer:
 
     async def test_raises_on_invalid_contract_length(self, mock_guild, mock_executor):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
         with pytest.raises(ValueError, match="Contract Length"):
@@ -259,11 +251,10 @@ class TestUpdateLeaguePlayer:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild, mock_executor):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_partial_update.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -279,11 +270,10 @@ class TestUpdateLeaguePlayer:
     async def test_sets_status(self, mock_guild, mock_executor):
         updated = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.league_players_partial_update.return_value = updated
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())

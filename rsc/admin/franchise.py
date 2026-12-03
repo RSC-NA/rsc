@@ -3,7 +3,7 @@ import tempfile
 from typing import TYPE_CHECKING, cast
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.franchise_rebrand import FranchiseRebrand
 from rscapi.models.team_rebrand import TeamRebrand
 
@@ -40,7 +40,7 @@ if TYPE_CHECKING:
     from rscapi.models.franchise import Franchise
     from rscapi.models.franchise_gm import FranchiseGM
 
-logger = logging.getLogger("red.rsc.admin.franchise")
+logger = logging.getLogger("rsc.admin.franchise")
 log = GuildLogAdapter(logger)
 
 # The website's franchise endpoint leaves out DELETE, so `/admin franchise delete` only

@@ -12,7 +12,7 @@ import discord
 
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.transactions.writer")
+logger = logging.getLogger("rsc.transactions.writer")
 log = GuildLogAdapter(logger)
 
 T = TypeVar("T")

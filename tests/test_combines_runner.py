@@ -7,10 +7,12 @@ import pytest
 
 from rsc import const
 from rsc.combines import models
-from rsc.combines.lobby import LobbyMessages
 from rsc.combines.runner import ANNOUNCE_CHANNEL, CombinesLeague
-from rsc.combines.views import LobbyCard, LobbyKind, LobbyScore
+from rsc.combines.views import LobbyCard, LobbyScore
+from rsc.db import CombinesSettings
+from rsc.db.state.lobbies import LobbyKind, LobbyRecord
 from rsc.exceptions import SiteUnavailable
+from tests.memory_store import MemoryStore
 
 GUILD_ID = 395806681994493964
 
@@ -63,15 +65,18 @@ class TestCombinesLeague:
     def test_card_links_to_the_combine(self):
         assert _league().match_url(models.CombinesLobby(**_lobby_payload())) == "https://devleague.rscna.com/combine/101"
 
-    def test_cards_are_kept_under_the_combines_config_group(self):
+    async def test_cards_are_kept_in_the_combines_book(self, store):
         cog = MagicMock()
-        assert CombinesLeague(cog).store(_guild()) is cog.config.custom.return_value
-        cog.config.custom.assert_called_once_with("Combines", str(GUILD_ID))
+        cog.store = store
+        await CombinesLeague(cog).book.save(GUILD_ID, _entry())
+
+        assert await store.lobby_book(LobbyKind.COMBINE, LobbyCard).open_ids(GUILD_ID) == [101]
+        assert await store.lobby_book(LobbyKind.DEV_LEAGUE, LobbyCard).open_ids(GUILD_ID) == []
 
     async def test_settings_come_from_the_combines_getters(self):
         league = _league()
         category = MagicMock(spec=discord.CategoryChannel)
-        league.cog._get_combines_active = AsyncMock(return_value=True)
+        league.cog.store = MemoryStore(GUILD_ID, CombinesSettings(active=True))
         league.cog._get_combines_category = AsyncMock(return_value=category)
 
         assert await league.active(_guild()) is True
@@ -95,7 +100,7 @@ class TestCombinesLeague:
         assert _league().extra_overwrites(_guild(roles=[const.LEAGUE_ROLE])) == {}
 
 
-def _entry(executor_id: int | None = 1) -> LobbyMessages:
+def _entry(executor_id: int | None = 1) -> LobbyRecord[LobbyCard]:
     card = LobbyCard(
         kind=LobbyKind.COMBINE,
         lobby_id=101,
@@ -110,17 +115,17 @@ def _entry(executor_id: int | None = 1) -> LobbyMessages:
         match_url="https://devleague.rscna.com/combine/101",
         started_at=discord.utils.utcnow(),
     )
-    return LobbyMessages(card=card, channel_id=1, message_id=2, executor_id=executor_id)
+    return LobbyRecord(card, 1, 2, executor_id)
 
 
 class TestCombineFinalScore:
     def _league(self) -> CombinesLeague:
         league = _league()
-        league.cog._get_combines_api = AsyncMock(return_value="https://combines.example/api/")
+        league.cog.store = MemoryStore(GUILD_ID, CombinesSettings(api_url="https://combines.example/api/"))
         return league
 
     def _guild(self) -> MagicMock:
-        guild = MagicMock()
+        guild = MagicMock(id=GUILD_ID)
         guild.get_member.return_value = MagicMock(spec=discord.Member)
         return guild
 

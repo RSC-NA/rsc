@@ -6,9 +6,12 @@ from datetime import datetime, timedelta
 from math import ceil
 
 import discord
-from redbot.core import app_commands, commands
+from discord import app_commands
+from discord.ext import commands
 
 from rsc.abc import RSCMixIn
+from rsc.db import LLMSettings
+from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.embeds import BetterEmbed, BlueEmbed, ErrorEmbed, GreenEmbed, SuccessEmbed, YellowEmbed
 from rsc.llm.agent import AgentError, CooldownTracker, ToolCache, run_agent
 from rsc.llm.agent.service import (
@@ -16,30 +19,18 @@ from rsc.llm.agent.service import (
     build_agent_context,
     check_budget,
     is_budget_exempt,
-    record_usage,
+    record_tokens,
+    release_usage,
     usage_today,
 )
 from rsc.llm.summarize import summarize_ticket_messages
 from rsc.logs import GuildLogAdapter
-from rsc.types import LLMSettings, LLMUsageRecord
 from rsc.utils.pagify import Pagify
 from rsc.utils.utils import rsc_name_from_member
 
-logger = logging.getLogger("red.rsc.llm")
+logger = logging.getLogger("rsc.llm")
 log = GuildLogAdapter(logger)
 
-defaults_guild = LLMSettings(
-    LLMActive=False,
-    LLMBlacklist=None,
-    OpenAIKey=None,
-    OpenAIOrg=None,
-    LLMUserCooldown=20,
-    LLMUserDailyCap=15,
-    LLMGuildDailyCap=400,
-    LLMPublicAsk=True,
-)
-
-defaults_usage = LLMUsageRecord(day=None, count=0, tokens=0)
 
 LLM_SUMMARY_MAX_MESSAGES = 200
 LLM_SUMMARY_HARD_CHANNEL_CAP = 300
@@ -69,15 +60,10 @@ NO_MENTIONS = discord.AllowedMentions.none()
 class LLMMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing LLMMixIn")
-        self.config.init_custom("LLM", 1)
-        self.config.register_custom("LLM", **defaults_guild)
-        # Two identifiers: guild id, then user id (0 for the guild-wide total).
-        self.config.init_custom("LLMUsage", 2)
-        self.config.register_custom("LLMUsage", **defaults_usage)
 
         # Cooldowns live for seconds, so memory is the right store; the daily
-        # caps in Config are what must survive a reload.
-        self._llm_cooldown = CooldownTracker(seconds=defaults_guild["LLMUserCooldown"])
+        # caps in the database are what must survive a reload.
+        self._llm_cooldown = CooldownTracker(seconds=LLMSettings().user_cooldown)
         self._llm_tool_cache = ToolCache()
         super().__init__()
 
@@ -95,7 +81,7 @@ class LLMMixIn(RSCMixIn):
             return
 
         # Check if LLM active
-        if not await self._get_llm_status(guild):
+        if not self.store.settings.get(LLMSettings, guild.id).active:
             return
 
         # Ignore @everyone
@@ -115,7 +101,7 @@ class LLMMixIn(RSCMixIn):
             return
 
         # Check if channel in blacklist
-        if message.channel.id in await self._get_llm_channel_blacklist(guild):
+        if message.channel.id in self.store.settings.get(LLMSettings, guild.id).blacklist:
             return
 
         log.debug("Received mention, generating LLM response.")
@@ -194,17 +180,17 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        if not await self._get_llm_status(guild):
+        if not self.store.settings.get(LLMSettings, guild.id).active:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The RSC AI is not currently enabled."),
                 ephemeral=True,
             )
-        if not await self._get_llm_public_ask(guild):
+        if not self.store.settings.get(LLMSettings, guild.id).public_ask:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="`/ask` is disabled on this server."),
                 ephemeral=True,
             )
-        if interaction.channel_id in await self._get_llm_channel_blacklist(guild):
+        if interaction.channel_id in self.store.settings.get(LLMSettings, guild.id).blacklist:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The RSC AI is not available in this channel."),
                 ephemeral=True,
@@ -269,18 +255,11 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        active = await self._get_llm_status(guild)
-        openai_key = await self._get_openai_key(guild)
-        openai_org = await self._get_openai_org(guild)
-        cooldown = await self._get_llm_cooldown(guild)
-        user_cap = await self._get_llm_user_daily_cap(guild)
-        guild_cap = await self._get_llm_guild_daily_cap(guild)
-        public_ask = await self._get_llm_public_ask(guild)
+        llm = self.store.settings.get(LLMSettings, guild.id)
 
         # Format blacklist
-        blacklist = await self._get_llm_channel_blacklist(guild)
         blacklist_channels = []
-        for b in blacklist:
+        for b in llm.blacklist:
             c = guild.get_channel(b)
             if c:
                 blacklist_channels.append(c)
@@ -294,17 +273,17 @@ class LLMMixIn(RSCMixIn):
             title="LLM Settings",
             description="Displaying configured settings for RSC LLM",
         )
-        settings_embed.add_field(name="Enabled", value=str(active), inline=False)
-        settings_embed.add_field(name="OpenAI Organization", value=openai_org, inline=False)
+        settings_embed.add_field(name="Enabled", value=str(llm.active), inline=False)
+        settings_embed.add_field(name="OpenAI Organization", value=llm.openai_org, inline=False)
         settings_embed.add_field(
             name="OpenAI API Key",
-            value="Configured" if openai_key else "Not Configured",
+            value="Configured" if llm.openai_key else "Not Configured",
             inline=False,
         )
-        settings_embed.add_field(name="/ask enabled", value=str(public_ask), inline=False)
-        settings_embed.add_field(name="User Cooldown", value=f"{cooldown}s", inline=True)
-        settings_embed.add_field(name="Daily Cap (user)", value=str(user_cap or "unlimited"), inline=True)
-        settings_embed.add_field(name="Daily Cap (server)", value=str(guild_cap or "unlimited"), inline=True)
+        settings_embed.add_field(name="/ask enabled", value=str(llm.public_ask), inline=False)
+        settings_embed.add_field(name="User Cooldown", value=f"{llm.user_cooldown}s", inline=True)
+        settings_embed.add_field(name="Daily Cap (user)", value=str(llm.user_daily_cap or "unlimited"), inline=True)
+        settings_embed.add_field(name="Daily Cap (server)", value=str(llm.guild_daily_cap or "unlimited"), inline=True)
         settings_embed.add_field(name="LLM Channel Blacklist", value=blacklist_fmt, inline=False)
 
         await interaction.response.send_message(embed=settings_embed, ephemeral=True)
@@ -316,11 +295,11 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_llm_status(guild)
+        status = self.store.settings.get(LLMSettings, guild.id).active
         log.debug(f"Current LLM Status: {status}", guild=guild)
         status ^= True  # Flip boolean with xor
         log.debug(f"New LLM Status: {status}", guild=guild)
-        await self._set_llm_status(guild, status)
+        await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(active=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=discord.Embed(
@@ -339,7 +318,7 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_openai_org(guild, name.strip())
+        await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(openai_org=name.strip()))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -357,7 +336,7 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_openai_key(guild, key.strip())
+        await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(openai_key=key.strip()))
         await interaction.response.send_message(
             embed=discord.Embed(
                 title="Success",
@@ -374,7 +353,7 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_llm_cooldown(guild, seconds)
+        await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(user_cooldown=seconds))
         self._llm_cooldown.seconds = seconds
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"AI cooldown set to **{seconds}** seconds."),
@@ -397,15 +376,15 @@ class LLMMixIn(RSCMixIn):
             return
 
         if per_user is not None:
-            await self._set_llm_user_daily_cap(guild, per_user)
+            await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(user_daily_cap=per_user))
         if per_guild is not None:
-            await self._set_llm_guild_daily_cap(guild, per_guild)
+            await self.store.settings.update(LLMSettings, guild.id, lambda s: s.replace(guild_daily_cap=per_guild))
 
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description=(
-                    f"Per user: **{await self._get_llm_user_daily_cap(guild)}**\n"
-                    f"Per server: **{await self._get_llm_guild_daily_cap(guild)}**\n\n"
+                    f"Per user: **{self.store.settings.get(LLMSettings, guild.id).user_daily_cap}**\n"
+                    f"Per server: **{self.store.settings.get(LLMSettings, guild.id).guild_daily_cap}**\n\n"
                     "Members with an elevated role are exempt from the per user cap.\n"
                     "Members with Manage Server are exempt from all limits."
                 )
@@ -422,10 +401,10 @@ class LLMMixIn(RSCMixIn):
 
         tz = await self.timezone(guild)
         now = datetime.now(tz)
-        # User id 0 is the guild-wide bucket.
-        scope_id = member.id if member else 0
+        scope_id = member.id if member else GUILD_BUCKET
         count, tokens = await usage_today(self, guild, scope_id, now)
-        cap = await self._get_llm_user_daily_cap(guild) if member else await self._get_llm_guild_daily_cap(guild)
+        llm = self.store.settings.get(LLMSettings, guild.id)
+        cap = llm.user_daily_cap if member else llm.guild_daily_cap
 
         embed = BlueEmbed(title="RSC AI Usage")
         embed.add_field(name="Scope", value=member.mention if member else guild.name, inline=True)
@@ -568,10 +547,8 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        blacklist = await self._get_llm_channel_blacklist(guild)
-
         channels = []
-        for b in blacklist:
+        for b in self.store.settings.get(LLMSettings, guild.id).blacklist:
             c = guild.get_channel(b)
             if c:
                 channels.append(c)
@@ -596,7 +573,11 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._add_llm_channel_blacklist(guild, channel)
+        await self.store.settings.update(
+            LLMSettings,
+            guild.id,
+            lambda s: s if channel.id in s.blacklist else s.replace(blacklist=(*s.blacklist, channel.id)),
+        )
         embed = GreenEmbed(
             title="LLM Channel Blacklisted",
             description=f"{channel.mention} has been added to the LLM channel blacklist.",
@@ -611,7 +592,17 @@ class LLMMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._rm_llm_channel_blacklist(guild, channel)
+        if channel.id not in self.store.settings.get(LLMSettings, guild.id).blacklist:
+            return await interaction.response.send_message(
+                embed=ErrorEmbed(description=f"{channel.mention} is not on the LLM channel blacklist."),
+                ephemeral=True,
+            )
+
+        await self.store.settings.update(
+            LLMSettings,
+            guild.id,
+            lambda s: s.replace(blacklist=tuple(c for c in s.blacklist if c != channel.id)),
+        )
         embed = GreenEmbed(
             title="LLM Blacklist Removed",
             description=f"{channel.mention} has been removed from the LLM channel blacklist.",
@@ -798,9 +789,8 @@ class LLMMixIn(RSCMixIn):
         return "application/octet-stream"
 
     async def get_llm_credentials(self, guild: discord.Guild) -> tuple[str | None, str | None]:
-        org = await self._get_openai_org(guild)
-        key = await self._get_openai_key(guild)
-        return (org, key)
+        llm = self.store.settings.get(LLMSettings, guild.id)
+        return (llm.openai_org, llm.openai_key.get_secret_value() if llm.openai_key else None)
 
     # Agent
 
@@ -829,8 +819,8 @@ class LLMMixIn(RSCMixIn):
             guild,
             member,
             cooldown=self._llm_cooldown,
-            user_cap=await self._get_llm_user_daily_cap(guild),
-            guild_cap=await self._get_llm_guild_daily_cap(guild),
+            user_cap=self.store.settings.get(LLMSettings, guild.id).user_daily_cap,
+            guild_cap=self.store.settings.get(LLMSettings, guild.id).guild_daily_cap,
             now=now,
         )
         if not verdict.allowed:
@@ -841,7 +831,7 @@ class LLMMixIn(RSCMixIn):
         # cooldown at all.
         exempt = is_budget_exempt(member)
         if not exempt:
-            self._llm_cooldown.seconds = await self._get_llm_cooldown(guild)
+            self._llm_cooldown.seconds = self.store.settings.get(LLMSettings, guild.id).user_cooldown
             self._llm_cooldown.start(guild.id, member.id)
 
         ctx = await build_agent_context(
@@ -859,87 +849,15 @@ class LLMMixIn(RSCMixIn):
             result = await run_agent(ctx, question)
         except AgentError:
             # The question never completed, so it should not burn the asker's
-            # cooldown.
+            # cooldown or count toward the daily caps.
             if not exempt:
                 self._llm_cooldown.clear(guild.id, member.id)
+            try:
+                await release_usage(self, guild, member.id, now=now)
+            except Exception as exc:
+                # The asker is still owed the agent's own message.
+                log.exception("Could not release a reserved AI question.", guild=guild, exc_info=exc)
             raise
 
-        await record_usage(self, guild, member.id, tokens=ctx.usage.total, now=now)
+        await record_tokens(self, guild, member.id, tokens=ctx.usage.total, now=now)
         return result.answer
-
-    # Config
-
-    async def _get_llm_status(self, guild: discord.Guild) -> bool:
-        """Get LLM active status"""
-        return await self.config.custom("LLM", str(guild.id)).LLMActive()
-
-    async def _set_llm_status(self, guild: discord.Guild, status: bool):
-        """Enable or disable LLM"""
-        await self.config.custom("LLM", str(guild.id)).LLMActive.set(status)
-
-    async def _get_openai_key(self, guild: discord.Guild) -> str | None:
-        """Get OpenAI API Key"""
-        return await self.config.custom("LLM", str(guild.id)).OpenAIKey()
-
-    async def _set_openai_key(self, guild: discord.Guild, key: str | None):
-        """Set OpenAI API Key"""
-        await self.config.custom("LLM", str(guild.id)).OpenAIKey.set(key)
-
-    async def _get_openai_org(self, guild: discord.Guild) -> str | None:
-        """Get OpenAI organization name"""
-        return await self.config.custom("LLM", str(guild.id)).OpenAIOrg()
-
-    async def _set_openai_org(self, guild: discord.Guild, org: str | None):
-        """Set OpenAI organization name"""
-        await self.config.custom("LLM", str(guild.id)).OpenAIOrg.set(org)
-
-    async def _get_llm_cooldown(self, guild: discord.Guild) -> int:
-        """Seconds a user must wait between questions"""
-        return await self.config.custom("LLM", str(guild.id)).LLMUserCooldown()
-
-    async def _set_llm_cooldown(self, guild: discord.Guild, seconds: int):
-        await self.config.custom("LLM", str(guild.id)).LLMUserCooldown.set(seconds)
-
-    async def _get_llm_user_daily_cap(self, guild: discord.Guild) -> int:
-        """Questions per user per day. 0 disables the cap."""
-        return await self.config.custom("LLM", str(guild.id)).LLMUserDailyCap()
-
-    async def _set_llm_user_daily_cap(self, guild: discord.Guild, cap: int):
-        await self.config.custom("LLM", str(guild.id)).LLMUserDailyCap.set(cap)
-
-    async def _get_llm_guild_daily_cap(self, guild: discord.Guild) -> int:
-        """Questions across the whole guild per day. 0 disables the cap."""
-        return await self.config.custom("LLM", str(guild.id)).LLMGuildDailyCap()
-
-    async def _set_llm_guild_daily_cap(self, guild: discord.Guild, cap: int):
-        await self.config.custom("LLM", str(guild.id)).LLMGuildDailyCap.set(cap)
-
-    async def _get_llm_public_ask(self, guild: discord.Guild) -> bool:
-        """Whether /ask is available to everyone"""
-        return await self.config.custom("LLM", str(guild.id)).LLMPublicAsk()
-
-    async def _set_llm_public_ask(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("LLM", str(guild.id)).LLMPublicAsk.set(enabled)
-
-    async def _get_llm_channel_blacklist(self, guild: discord.Guild) -> list[int]:
-        """Get channel blacklist for LLM responses"""
-        blacklist = await self.config.custom("LLM", str(guild.id)).LLMBlacklist()
-        if blacklist is None:
-            return []
-        return blacklist
-
-    async def _set_llm_channel_blacklist(self, guild: discord.Guild, channels: list[discord.TextChannel]):
-        """Set channel blacklist for LLM responses"""
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set([c.id for c in channels])
-
-    async def _add_llm_channel_blacklist(self, guild: discord.Guild, channel: discord.TextChannel):
-        """Set channel blacklist for LLM responses"""
-        blacklist: list[int] = await self._get_llm_channel_blacklist(guild)
-        blacklist.append(channel.id)
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set(blacklist)
-
-    async def _rm_llm_channel_blacklist(self, guild: discord.Guild, channel: discord.TextChannel):
-        """Set channel blacklist for LLM responses"""
-        blacklist: list[int] = await self._get_llm_channel_blacklist(guild)
-        blacklist.remove(channel.id)
-        await self.config.custom("LLM", str(guild.id)).LLMBlacklist.set(blacklist)

@@ -1,0 +1,9 @@
+{
+  "channel": 1101,
+  "message": "Welcome {member.mention}",
+  "roles": [
+    1103,
+    1102
+  ],
+  "status": false
+}

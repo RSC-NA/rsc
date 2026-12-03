@@ -8,4 +8,4 @@ Free agent related commands
 - `/checkin` - Check in as an available free agent for current match day
 - `/checkout` - Check out as an available free agent for current match day
 - `/availability` - List available free agents by tier for finding current match day subs
-- `/clearallavailability` - Clear all available free agents **(Admin Only)**
+- `/clearallavailability` - Clear all available free agents **(Admin Only, not registered with Discord)**

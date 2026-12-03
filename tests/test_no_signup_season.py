@@ -4,6 +4,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import discord
 
+from tests.memory_store import api_bot
 from rsc.admin.intents import AdminIntentsMixIn
 from rsc.admin.stats import AdminStatsMixIn
 from rsc.members.members import MemberMixIn
@@ -89,8 +90,7 @@ class TestAdminCommands:
         mixin = _mixin(
             AdminIntentsMixIn,
             next_signup_season=no_signup_season_lookup,
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
         interaction = _interaction(mock_guild, mock_member)
 

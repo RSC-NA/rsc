@@ -7,12 +7,14 @@ from datetime import UTC, datetime
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import IntegrationsApi
 
 from rsc.abc import RSCMixIn
 from rsc.checks import bot_owner_required
 from rsc.const import API_TIMEOUT
+from rsc.db import EventSettings
+from rsc.db.state.event_cursor import Cursor
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, EmbedLimits, ErrorEmbed, SuccessEmbed
 from rsc.enums import EventAction, EventCategory
 from rsc.events.formatters import (
@@ -31,6 +33,7 @@ from rsc.events.models import (
     MAX_EVENTS_PER_TICK,
     MAX_WINDOW_LIMIT,
     SUPPRESSED_ACTIONS,
+    BatchPlan,
     EventPage,
     EventPollState,
     LeagueEventData,
@@ -40,9 +43,8 @@ from rsc.events.views import ConfirmCursorView, EventFilterView
 from rsc.exceptions import RscException
 from rsc.logs import GuildLogAdapter
 from rsc.settings import RSCSettingsMixIn
-from rsc.types import EventSettings
 
-logger = logging.getLogger("red.rsc.events")
+logger = logging.getLogger("rsc.events")
 log = GuildLogAdapter(logger)
 
 MIN_INTERVAL = 30
@@ -50,21 +52,6 @@ MAX_INTERVAL = 3600
 SEND_PACING_DELAY = 1.0
 
 EventChannel = discord.TextChannel | discord.Thread
-
-defaults_guild = EventSettings(
-    EventsEnabled=False,
-    EventChannel=None,
-    EventInterval=60,
-    ConfirmedId=0,
-    ConfirmedCreatedAt=None,
-    SeenIds=[],
-    CategoryFilter=[],
-    ActionFilter=[],
-    SeverityFilter=[],
-    IncludePrivate=False,
-    IncludeGlobal=True,
-    TotalProcessed=0,
-)
 
 
 class PermanentSendError(Exception):
@@ -81,8 +68,6 @@ class EventMixIn(RSCMixIn):
 
     def __init__(self):
         log.debug("Initializing EventMixIn")
-        self.config.init_custom("Events", 1)
-        self.config.register_custom("Events", **defaults_guild)
         self._event_state: dict[int, EventPollState] = {}
         super().__init__()
 
@@ -109,7 +94,7 @@ class EventMixIn(RSCMixIn):
                 # from so one bad guild cannot kill the loop.
                 await self._record_failure(guild, state, exc)
             finally:
-                interval = await self._get_event_interval(guild)
+                interval = self.store.settings.get(EventSettings, guild.id).interval
                 state.next_due = time.monotonic() + interval
 
     @rsc_events_loop.before_loop
@@ -117,7 +102,7 @@ class EventMixIn(RSCMixIn):
         await self.bot.wait_until_ready()
         # Stagger guilds so a reload does not fire every unbounded fetch at once.
         for guild in list(self.bot.guilds):
-            interval = await self._get_event_interval(guild)
+            interval = self.store.settings.get(EventSettings, guild.id).interval
             state = self._event_state.setdefault(guild.id, EventPollState())
             state.next_due = time.monotonic() + random.uniform(0, interval)  # noqa: S311
 
@@ -131,25 +116,22 @@ class EventMixIn(RSCMixIn):
 
     async def poll_league_events(self, guild: discord.Guild, state: EventPollState):
         """Fetch, process, and persist one poll for a single guild."""
-        if not await self._get_events_enabled(guild):
+        cfg = self.store.settings.get(EventSettings, guild.id)
+        if not cfg.enabled:
             return
-        # Both are plain dicts only populated on successful setup.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             return
 
         state.last_poll = datetime.now(UTC)
-        settings = await self.config.custom("Events", str(guild.id)).all()
-
-        confirmed_id: int = settings["ConfirmedId"]
-        confirmed_at = self._parse_dt(settings["ConfirmedCreatedAt"])
-
-        if not confirmed_id and confirmed_at is None:
+        cursor = await self.store.event_cursors.get(guild.id)
+        if cursor is None:
             await self._bootstrap_cursor(guild)
             state.consecutive_failures = 0
             state.last_success = datetime.now(UTC)
             return
 
-        seen_ids = set(settings["SeenIds"])
+        confirmed_id = cursor.confirmed_id
+        seen_ids = set(cursor.seen_ids)
 
         # The window starts at the lagged watermark, so its oldest entries are
         # the ids already handled and awaiting confirmation. Ask for enough rows
@@ -160,11 +142,11 @@ class EventMixIn(RSCMixIn):
             guild,
             id__gt=confirmed_id,
             limit=limit,
-            include_global=settings["IncludeGlobal"],
+            include_global=cfg.include_global,
         )
 
         if page.count > MAX_BACKLOG:
-            await self._skip_backlog(guild, state, page.count, settings)
+            await self._skip_backlog(guild, state, page.count, cursor)
             return
 
         plan = plan_batch(
@@ -177,7 +159,7 @@ class EventMixIn(RSCMixIn):
         )
         state.watermark_history = plan.watermark_history
 
-        league = self._league.get(guild.id)
+        league = self.bot.api.find_league_id(guild.id)
 
         processed = 0
         in_scope = []
@@ -195,20 +177,19 @@ class EventMixIn(RSCMixIn):
             self.bot.dispatch("rsc_league_event", guild, event)
             await self._run_handler(guild, event)
 
-        embeds = [build_event_embed(e) for e in in_scope if EventMixIn._passes_filter(e, settings)]
+        embeds = [build_event_embed(e) for e in in_scope if EventMixIn._passes_filter(e, cfg)]
         if embeds:
             await self._try_post_embeds(guild, embeds)
 
-        # One write per tick, and only when something actually moved. Red's JSON
-        # driver rewrites the whole cog file per set(), so an idle guild polling
-        # every 60s must not keep rewriting it.
+        # One write per tick, and only when something actually moved, so an idle
+        # guild polling every 60s does not write at all.
         #
         # Note this persists AFTER the whole batch, so a crash or cog reload
         # partway through re-runs every handler in the batch on restart. Handlers
-        # are expected to be idempotent for that reason - see the AnnouncedTrades
-        # dedup in rsc.transactions.trade_announce.
-        if plan.confirmed_id != confirmed_id or set(settings["SeenIds"]) != plan.seen_ids or processed:
-            await self._persist_poll(guild, plan, processed, confirmed_at)
+        # are expected to be idempotent for that reason - see the announced trades
+        # claim in rsc.transactions.trade_announce.
+        if plan.confirmed_id != confirmed_id or cursor.seen_ids != plan.seen_ids or processed:
+            await self._persist_poll(guild, cursor, plan, processed)
 
         state.processed_since_start += processed
         state.consecutive_failures = 0
@@ -222,15 +203,16 @@ class EventMixIn(RSCMixIn):
         if plan.remaining:
             log.debug("%d events remain queued for next tick", plan.remaining, guild=guild)
 
-    async def _skip_backlog(self, guild: discord.Guild, state: EventPollState, count: int, settings: dict):
+    async def _skip_backlog(self, guild: discord.Guild, state: EventPollState, count: int, cursor: Cursor):
         """Jump the cursor past an oversized backlog instead of draining it.
 
         Deliberately lossy, and the same decision bootstrap makes: posting
         hundreds of embeds would rate limit the channel for an hour and bury
         anything useful. The events remain retrievable via `/rsc events replay`.
         """
-        low = settings["ConfirmedId"]
-        newest = await self.newest_league_event(guild, include_global=settings["IncludeGlobal"])
+        low = cursor.confirmed_id
+        cfg = self.store.settings.get(EventSettings, guild.id)
+        newest = await self.newest_league_event(guild, include_global=cfg.include_global)
         if newest is None:
             # count said there was a backlog, so an empty feed means the window
             # moved underneath us. Leave the cursor alone and retry next tick.
@@ -244,11 +226,11 @@ class EventMixIn(RSCMixIn):
             guild=guild,
         )
 
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(newest.id)
-        await conf.SeenIds.set([])
-        if newest.created_at:
-            await conf.ConfirmedCreatedAt.set(newest.created_at.isoformat())
+        await self.store.event_cursors.move(
+            guild.id,
+            confirmed_id=newest.id,
+            confirmed_created_at=newest.created_at or cursor.confirmed_created_at,
+        )
         state.watermark_history.clear()
 
         await self._try_post_embeds(guild, [backlog_summary_embed(count, low, newest.id)])
@@ -263,36 +245,39 @@ class EventMixIn(RSCMixIn):
         A single `ordering=-id&limit=1` lookup, so it costs the same whether the
         feed holds ten events or a million.
         """
-        newest = await self.newest_league_event(guild, include_global=await self._get_include_global(guild))
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(newest.id if newest else 0)
-        # Recorded even on an empty feed, so bootstrap does not run again.
-        await conf.ConfirmedCreatedAt.set((newest.created_at or datetime.now(UTC)).isoformat() if newest else datetime.now(UTC).isoformat())
-        await conf.SeenIds.set([])
+        newest = await self.newest_league_event(
+            guild,
+            include_global=self.store.settings.get(EventSettings, guild.id).include_global,
+        )
+        # The cursor row is stored even on an empty feed, so bootstrap does not run again.
+        await self.store.event_cursors.move(
+            guild.id,
+            confirmed_id=newest.id if newest else 0,
+            confirmed_created_at=(newest.created_at if newest else None) or datetime.now(UTC),
+        )
         log.info(
             "Bootstrapped league event cursor at id %d (skipped backlog)",
             newest.id if newest else 0,
             guild=guild,
         )
 
-    async def _persist_poll(
-        self,
-        guild: discord.Guild,
-        plan,  # noqa: ANN001 - BatchPlan
-        processed: int,
-        previous_confirmed_at: datetime | None,
-    ):
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(plan.confirmed_id)
-        await conf.SeenIds.set(sorted(plan.seen_ids))
-
+    async def _persist_poll(self, guild: discord.Guild, cursor: Cursor, plan: BatchPlan, processed: int):
+        """Save the poll's result in one statement, unless the cursor moved since it was read."""
+        confirmed_at = cursor.confirmed_created_at
         newest_at = max((e.created_at for e in plan.to_process if e.created_at), default=None)
-        if newest_at and (previous_confirmed_at is None or newest_at > previous_confirmed_at):
-            await conf.ConfirmedCreatedAt.set(newest_at.isoformat())
+        if newest_at and (confirmed_at is None or newest_at > confirmed_at):
+            confirmed_at = newest_at
 
-        if processed:
-            total = await conf.TotalProcessed()
-            await conf.TotalProcessed.set(total + processed)
+        saved = await self.store.event_cursors.advance(
+            guild.id,
+            expect=cursor,
+            confirmed_id=plan.confirmed_id,
+            confirmed_created_at=confirmed_at,
+            seen_ids=frozenset(plan.seen_ids),
+            processed=processed,
+        )
+        if saved is None:
+            log.info("League event cursor moved during the poll. The next tick replays the batch.", guild=guild)
 
     async def _run_handler(self, guild: discord.Guild, event: LeagueEventData):
         action = event.event_action
@@ -331,7 +316,7 @@ class EventMixIn(RSCMixIn):
     def _in_scope(event: LeagueEventData, league: int | None) -> bool:
         """Whether this guild should act on `event` at all.
 
-        Distinct from `_passes_filter`, which is display only. `IncludeGlobal`
+        Distinct from `_passes_filter`, which is display only. `include_global`
         widens the query from `league=<id>` to `guild_id=<guild>`, and that is an
         inner join on `league.guild_id` - so any *other* league sharing this
         guild comes back too. Those events must not reach dispatch or a handler:
@@ -339,10 +324,10 @@ class EventMixIn(RSCMixIn):
         this guild's transaction channel.
 
         Global events (`league is None`) are in scope by definition. They are the
-        reason `IncludeGlobal` exists.
+        reason `include_global` exists.
 
         `league is None` means the guild has no league configured, which is a
-        setup error already logged by `prepare_league`. Scope everything in
+        setup error already logged by `_setup_guild`. Scope everything in
         rather than silently dropping the whole feed.
         """
         if league is None or event.league is None:
@@ -350,7 +335,7 @@ class EventMixIn(RSCMixIn):
         return event.league == league
 
     @staticmethod
-    def _passes_filter(event: LeagueEventData, settings: dict) -> bool:
+    def _passes_filter(event: LeagueEventData, settings: EventSettings) -> bool:
         """Client side only. Never push these to the API.
 
         `category`/`action` accept a single value server side, and filtering
@@ -359,12 +344,10 @@ class EventMixIn(RSCMixIn):
         """
         if event.event_action in SUPPRESSED_ACTIONS:
             return False
-        if not event.is_public and not settings.get("IncludePrivate"):
+        if not event.is_public and not settings.include_private:
             return False
 
-        categories: list[str] = settings.get("CategoryFilter") or []
-        actions: list[str] = settings.get("ActionFilter") or []
-        severities: list[str] = settings.get("SeverityFilter") or []
+        categories, actions, severities = settings.category_filter, settings.action_filter, settings.severity_filter
 
         if categories and event.category not in categories:
             return False
@@ -402,11 +385,11 @@ class EventMixIn(RSCMixIn):
                 )
             except discord.Forbidden:
                 log.error("Missing permissions in event log channel. Clearing configuration.", guild=guild)
-                await self._set_event_channel(guild, None)
+                await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(channel=None))
                 raise PermanentSendError("Missing permissions in event log channel") from None
             except discord.NotFound:
                 log.error("Event log channel no longer exists. Clearing configuration.", guild=guild)
-                await self._set_event_channel(guild, None)
+                await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(channel=None))
                 raise PermanentSendError("Event log channel no longer exists") from None
 
             # Pace multi-message batches. The per channel send bucket is roughly
@@ -440,16 +423,6 @@ class EventMixIn(RSCMixIn):
             chunks.append(current)
         return chunks
 
-    @staticmethod
-    def _parse_dt(value: str | None) -> datetime | None:
-        if not value:
-            return None
-        try:
-            parsed = datetime.fromisoformat(value)
-        except ValueError:
-            return None
-        return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
     # Group
 
     _rsc_events = app_commands.Group(
@@ -465,21 +438,21 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        settings = await self.config.custom("Events", str(guild.id)).all()
+        cfg = self.store.settings.get(EventSettings, guild.id)
         channel = await self._get_event_channel(guild)
 
         embed = BlueEmbed(
             title="League Event Settings",
             description="Configuration for the RSC API league event poller.",
         )
-        embed.add_field(name="Enabled", value=str(settings["EventsEnabled"]), inline=True)
-        embed.add_field(name="Interval", value=f"{settings['EventInterval']}s", inline=True)
-        embed.add_field(name="Post Private", value=str(settings["IncludePrivate"]), inline=True)
-        embed.add_field(name="Include Global", value=str(settings["IncludeGlobal"]), inline=True)
+        embed.add_field(name="Enabled", value=str(cfg.enabled), inline=True)
+        embed.add_field(name="Interval", value=f"{cfg.interval}s", inline=True)
+        embed.add_field(name="Post Private", value=str(cfg.include_private), inline=True)
+        embed.add_field(name="Include Global", value=str(cfg.include_global), inline=True)
         embed.add_field(name="Log Channel", value=channel.mention if channel else "None", inline=False)
-        embed.add_field(name="Categories", value=EventFilterView.summary(settings["CategoryFilter"]), inline=False)
-        embed.add_field(name="Actions", value=EventFilterView.summary(settings["ActionFilter"]), inline=False)
-        embed.add_field(name="Severities", value=EventFilterView.summary(settings["SeverityFilter"]), inline=False)
+        embed.add_field(name="Categories", value=EventFilterView.summary(sorted(cfg.category_filter)), inline=False)
+        embed.add_field(name="Actions", value=EventFilterView.summary(sorted(cfg.action_filter)), inline=False)
+        embed.add_field(name="Severities", value=EventFilterView.summary(sorted(cfg.severity_filter)), inline=False)
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
     @_rsc_events.command(name="status", description="Display league event poller health and cursor position.")
@@ -488,22 +461,22 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        settings = await self.config.custom("Events", str(guild.id)).all()
+        cursor = await self.store.event_cursors.get(guild.id)
         state = self._event_state.get(guild.id)
 
         embed = BlueEmbed(title="League Event Poller Status")
         embed.add_field(name="Loop Running", value=str(self.rsc_events_loop.is_running()), inline=True)
-        embed.add_field(name="Enabled", value=str(settings["EventsEnabled"]), inline=True)
-        embed.add_field(name="Confirmed Event ID", value=str(settings["ConfirmedId"]), inline=True)
+        embed.add_field(name="Enabled", value=str(self.store.settings.get(EventSettings, guild.id).enabled), inline=True)
+        embed.add_field(name="Confirmed Event ID", value=str(cursor.confirmed_id if cursor else 0), inline=True)
 
-        confirmed_at = self._parse_dt(settings["ConfirmedCreatedAt"])
+        confirmed_at = cursor.confirmed_created_at if cursor else None
         embed.add_field(
             name="Latest Event Time",
             value=discord.utils.format_dt(confirmed_at, style="R") if confirmed_at else "Never",
             inline=True,
         )
-        embed.add_field(name="Pending Dedup IDs", value=str(len(settings["SeenIds"])), inline=True)
-        embed.add_field(name="Lifetime Processed", value=str(settings["TotalProcessed"]), inline=True)
+        embed.add_field(name="Pending Dedup IDs", value=str(len(cursor.seen_ids) if cursor else 0), inline=True)
+        embed.add_field(name="Lifetime Processed", value=str(cursor.total_processed if cursor else 0), inline=True)
 
         if state:
             embed.add_field(
@@ -578,9 +551,9 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_events_enabled(guild)
+        status = self.store.settings.get(EventSettings, guild.id).enabled
         status ^= True
-        await self.config.custom("Events", str(guild.id)).EventsEnabled.set(status)
+        await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(enabled=status))
         result = "**enabled**" if status else "**disabled**"
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"League event polling has been {result}."),
@@ -595,7 +568,7 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_event_channel(guild, channel)
+        await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(channel=channel.id if channel else None))
 
         embed = SuccessEmbed(description=f"League event log channel set to {channel.mention}")
         perms = channel.permissions_for(guild.me)
@@ -617,7 +590,7 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self.config.custom("Events", str(guild.id)).EventInterval.set(seconds)
+        await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(interval=seconds))
         if state := self._event_state.get(guild.id):
             state.next_due = time.monotonic() + seconds
 
@@ -633,9 +606,9 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_include_private(guild)
+        status = self.store.settings.get(EventSettings, guild.id).include_private
         status ^= True
-        await self.config.custom("Events", str(guild.id)).IncludePrivate.set(status)
+        await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(include_private=status))
         result = "**posted**" if status else "**not posted**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -655,9 +628,9 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        status = await self._get_include_global(guild)
+        status = self.store.settings.get(EventSettings, guild.id).include_global
         status ^= True
-        await self.config.custom("Events", str(guild.id)).IncludeGlobal.set(status)
+        await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(include_global=status))
         result = "**included**" if status else "**excluded**"
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -679,19 +652,17 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        current = await self.config.custom("Events", str(guild.id)).ConfirmedId()
+        cursor = await self.store.event_cursors.get(guild.id)
 
-        view = ConfirmCursorView(interaction=interaction, current=current, target=id)
+        view = ConfirmCursorView(interaction=interaction, current=cursor.confirmed_id if cursor else 0, target=id)
         await view.prompt()
         await view.wait()
 
         if not view.result:
             return
 
-        conf = self.config.custom("Events", str(guild.id))
-        await conf.ConfirmedId.set(id)
-        await conf.SeenIds.set([])
-        await conf.ConfirmedCreatedAt.set(datetime.now(UTC).isoformat())
+        # Unconditional, so a poll in flight loses its persist instead of undoing this move.
+        await self.store.event_cursors.move(guild.id, confirmed_id=id, confirmed_created_at=datetime.now(UTC))
         if state := self._event_state.get(guild.id):
             state.watermark_history.clear()
 
@@ -707,48 +678,34 @@ class EventMixIn(RSCMixIn):
         if not guild:
             return
 
-        settings = await self.config.custom("Events", str(guild.id)).all()
+        cfg = self.store.settings.get(EventSettings, guild.id)
 
         async def save(categories: list[str], actions: list[str], severities: list[str]):
-            conf = self.config.custom("Events", str(guild.id))
-            await conf.CategoryFilter.set(categories)
-            await conf.ActionFilter.set(actions)
-            await conf.SeverityFilter.set(severities)
+            await self.store.settings.update(
+                EventSettings,
+                guild.id,
+                lambda s: s.replace(category_filter=categories, action_filter=actions, severity_filter=severities),
+            )
 
         view = EventFilterView(
             interaction=interaction,
-            categories=settings["CategoryFilter"],
-            actions=settings["ActionFilter"],
-            severities=settings["SeverityFilter"],
+            categories=sorted(cfg.category_filter),
+            actions=sorted(cfg.action_filter),
+            severities=sorted(cfg.severity_filter),
             on_save=save,
         )
         await view.prompt()
 
-    # Config
-
-    async def _get_events_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Events", str(guild.id)).EventsEnabled()
-
-    async def _get_event_interval(self, guild: discord.Guild) -> int:
-        return await self.config.custom("Events", str(guild.id)).EventInterval()
-
-    async def _get_include_private(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Events", str(guild.id)).IncludePrivate()
-
-    async def _get_include_global(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Events", str(guild.id)).IncludeGlobal()
+    # Settings
 
     async def _get_event_channel(self, guild: discord.Guild) -> EventChannel | None:
-        cid = await self.config.custom("Events", str(guild.id)).EventChannel()
+        cid = self.store.settings.get(EventSettings, guild.id).channel
         if not cid:
             return None
         channel = guild.get_channel_or_thread(cid)
         if not isinstance(channel, discord.TextChannel | discord.Thread):
             return None
         return channel
-
-    async def _set_event_channel(self, guild: discord.Guild, channel: EventChannel | None):
-        await self.config.custom("Events", str(guild.id)).EventChannel.set(channel.id if channel else None)
 
     # API
 
@@ -834,9 +791,9 @@ class EventMixIn(RSCMixIn):
             guild_id = guild.id
             global_scope = True
         else:
-            league = self._league[guild.id]
+            league = self.bot.api.league_id(guild.id)
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = IntegrationsApi(client)
             page = await api.integrations_events_list(
                 ordering=ordering,
@@ -862,7 +819,7 @@ class EventMixIn(RSCMixIn):
 
     async def league_event(self, guild: discord.Guild, event_id: int) -> LeagueEventData | None:
         """Fetch a single league event by id."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = IntegrationsApi(client)
             event = await api.integrations_events_retrieve(id=event_id, _request_timeout=API_TIMEOUT)
         return LeagueEventData.from_api(event)

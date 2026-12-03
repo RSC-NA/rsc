@@ -44,7 +44,7 @@ The rest of the package is code other modules call: the bot's single rate-limite
 | `/getmassid <members>` | anyone | The same for a space-separated list of names or IDs. |
 | `/getreactlist <channel> <message_id> [filter] [by_tier]` | anyone | Lists `ID:display name` of users who reacted to a message, per emoji, privately. `filter` limits to one emoji; `by_tier` groups by tier role, with a "No Tier" group last. |
 | `/getallwithrole <role> [role2] [role3] [role4]` | anyone | Lists members who have all the given roles, privately. Falls back to plain text pages when the list is too long for an embed. |
-| `/userinfo [member]` | anyone | Posts a public embed with status, Discord and server join dates, roles and current voice channel. |
+| `/userinfo [member]` | anyone | Posts a public embed with status and activity, Discord and server join dates, roles and current voice channel. |
 | `/serverinfo [details]` | anyone | Posts a public embed about the server; `details` adds more. |
 | `/addrole <role> <member>` | Manage Roles (and the bot needs Manage Roles) | Adds a role to one member. Refused if the role has permissions you lack or sits at or above the `Admin` role. |
 | `/removerole <role> <member>` | Manage Roles (bot too) | Removes a role from one member, same limits. |
@@ -109,6 +109,6 @@ Nothing in this package calls the RSC API except `/getreactlist` with `by_tier`,
 - In `/bulkaddrole` and `/bulkremoverole`, the "role too high" and "role at or above Admin" refusals try to answer an interaction that the confirm prompt already answered, so the user sees a failed command rather than the message.
 - `/getallwithrole` ignores `role4` unless `role2` or `role3` is also given.
 - `/userinfo` and `/serverinfo` post publicly in the channel, unlike the other lookup commands.
-- Scheduled and queued DMs live only in memory. A cog reload or restart discards them without sending.
+- Scheduled and queued DMs live only in memory. A restart discards them without sending.
 - `failed_members` covers every feature sharing the queue, not one batch.
 - `get_*_role` helpers raise `ValueError` when the role is missing, and some callers (for example `/devleague optin` and `/combinemanager start`) do not catch it.

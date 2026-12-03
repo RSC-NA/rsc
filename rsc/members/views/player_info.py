@@ -12,7 +12,7 @@ from rsc.exceptions import RscException
 from rsc.trackers.views import tracker_accounts_card
 from rsc.views import ready_cog
 
-log = logging.getLogger("red.rsc.members.views.player_info")
+log = logging.getLogger("rsc.members.views.player_info")
 
 
 class PlayerInfoKind(StrEnum):

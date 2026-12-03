@@ -9,7 +9,7 @@ from typing import Any
 import discord
 from discord import app_commands, ui
 
-log = logging.getLogger("red.rsc.combines.guide")
+log = logging.getLogger("rsc.combines.guide")
 
 GUIDE_IMAGES = Path(__file__).parent.parent / "resources" / "combines"
 DEV_LEAGUE_URL = "https://devleague.rscna.com"

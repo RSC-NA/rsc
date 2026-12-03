@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 
 from aiohttp import web
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import LeaguePlayersApi, LeaguesApi
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.league import League
@@ -16,6 +16,7 @@ from rscapi.models.patched_league_player_patch import PatchedLeaguePlayerPatch
 from rscapi.models.season import Season
 
 from rsc.abc import RSCMixIn
+from rsc.db import AdminSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.enums import Status
 from rsc.exceptions import NotFoundError
@@ -25,7 +26,7 @@ from rsc.utils import utils
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 from rsc.utils.pagify import Pagify
 
-log = logging.getLogger("red.rsc.leagues")
+log = logging.getLogger("rsc.leagues")
 
 
 class LeagueMixIn(RSCMixIn):
@@ -200,7 +201,7 @@ class LeagueMixIn(RSCMixIn):
         if not guild:
             return
 
-        dates = await self._get_dates(guild)
+        dates = self.store.settings.get(AdminSettings, guild.id).dates
         if not dates:
             await interaction.response.send_message(embed=YellowEmbed(description="No league dates have been posted."))
             return
@@ -215,33 +216,33 @@ class LeagueMixIn(RSCMixIn):
 
     async def leagues(self, guild: discord.Guild) -> list[League]:
         """Get a list of leagues from the API"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguesApi(client)
             return await api.leagues_list()
 
     async def league(self, guild: discord.Guild) -> League | None:
         """Get data for the guilds configured league"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguesApi(client)
-            return await api.leagues_retrieve(self._league[guild.id])
+            return await api.leagues_retrieve(self.bot.api.league_id(guild.id))
 
     async def league_by_id(self, guild: discord.Guild, id: int) -> League | None:
         """Fetch a league from the API by ID"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguesApi(client)
             return await api.leagues_retrieve(id)
 
     async def current_season(self, guild: discord.Guild) -> Season | None:
         """Get current season of league from API"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguesApi(client)
-            return await api.leagues_current_season_retrieve(self._league[guild.id])
+            return await api.leagues_current_season_retrieve(self.bot.api.league_id(guild.id))
 
     async def league_seasons(self, guild: discord.Guild) -> list[Season]:
         """Get current season of league from API"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguesApi(client)
-            return await api.leagues_seasons_list(self._league[guild.id])
+            return await api.leagues_seasons_list(self.bot.api.league_id(guild.id))
 
     async def players(
         self,
@@ -267,7 +268,7 @@ class LeagueMixIn(RSCMixIn):
         use `paged_players` -- raising `limit` here will not help.
         """
         check_page_limit(limit, caller="players()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             players = await api.league_players_list(
                 status=str(status) if status else None,
@@ -276,7 +277,7 @@ class LeagueMixIn(RSCMixIn):
                 tier_name=tier_name,
                 season=season,
                 season_number=season_number,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team_name=team_name,
                 franchise=franchise,
                 discord_id=discord_id,
@@ -299,7 +300,7 @@ class LeagueMixIn(RSCMixIn):
         franchise: str | None = None,
         discord_id: int | None = None,
     ) -> int:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             # Get one player to get the count, we don't actually care about the data here
             players = await api.league_players_list(
@@ -309,7 +310,7 @@ class LeagueMixIn(RSCMixIn):
                 tier_name=tier_name,
                 season=season,
                 season_number=season_number,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team_name=team_name,
                 franchise=franchise,
                 discord_id=discord_id,
@@ -331,7 +332,7 @@ class LeagueMixIn(RSCMixIn):
         franchise: str | None = None,
         discord_id: int | None = None,
     ) -> int:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             players = await api.league_players_list(
                 status=str(status) if status else None,
@@ -340,7 +341,7 @@ class LeagueMixIn(RSCMixIn):
                 tier_name=tier_name,
                 season=season,
                 season_number=season_number,
-                league=self._league[guild.id],
+                league=self.bot.api.league_id(guild.id),
                 team_name=team_name,
                 franchise=franchise,
                 discord_id=discord_id,
@@ -365,7 +366,7 @@ class LeagueMixIn(RSCMixIn):
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[LeaguePlayer]:
         """Every league player matching the filters, paged so no API page cap can truncate it."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedLeaguePlayerList:
@@ -376,7 +377,7 @@ class LeagueMixIn(RSCMixIn):
                     tier_name=tier_name,
                     season=season,
                     season_number=season_number,
-                    league=self._league[guild.id],
+                    league=self.bot.api.league_id(guild.id),
                     team_name=team_name,
                     franchise=franchise,
                     discord_id=discord_id,
@@ -478,7 +479,7 @@ class LeagueMixIn(RSCMixIn):
                 waiver_period = waiver_period.replace(hour=12, minute=0, second=0, microsecond=0, tzinfo=tz)
             data.waiver_period = waiver_period
 
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = LeaguePlayersApi(client)
             log.debug(f"League Player Patch: {data}")
             result = await api.league_players_partial_update(

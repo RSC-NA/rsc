@@ -7,14 +7,14 @@ from datetime import UTC, datetime
 
 import aiofiles
 import discord
-from redbot.core import app_commands
-from redbot.logging import RotatingFileHandler
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.developer.recorder import ExceptionRecorder
 from rsc.embeds import BlueEmbed, ErrorEmbed
+from rsc.logsetup import SharedOutputFilter
 
-log = logging.getLogger("red.rsc.developer")
+log = logging.getLogger("rsc.developer")
 
 BUFMAX = 1984
 MESSAGE_MAX = 2000
@@ -50,9 +50,12 @@ def _age(seconds: float) -> str:
 class DeveloperMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing DeveloperMixIn")
-        # On the root logger, so it sees task loop, view and listener errors that
-        # Red's `[p]traceback` misses. Removed again in cog_unload().
+        # On the root logger, so it sees task loop, view and listener errors as well
+        # as command errors. Removed again in cog_unload().
         self._exception_recorder = ExceptionRecorder()
+        # A DEBUG record from an LLM logger can carry a traceback, such as a timeout the client retried.
+        # It is not an error to show staff, and its message can hold a member's question.
+        self._exception_recorder.addFilter(SharedOutputFilter())
         logging.getLogger().addHandler(self._exception_recorder)
         super().__init__()
 
@@ -182,16 +185,6 @@ class DeveloperMixIn(RSCMixIn):
     # Functions
 
     async def get_latest_log_file(self) -> str | None:
-        """Return path to latest log handler file"""
-        latest_log_path = None
-        root_logger = logging.getLogger()
-        for fh in root_logger.handlers:
-            # Red's subclass, not the stdlib one. Only it defines `baseStem`.
-            if not isinstance(fh, RotatingFileHandler):
-                continue
-            if fh.baseStem == "latest":
-                latest_log_path = fh.baseFilename
-                break
-
-        log.debug(f"Latest log file: {latest_log_path}")
-        return latest_log_path
+        """The path of the bot's own log file, or None when the process runs without one."""
+        log_files = self.bot.log_files
+        return log_files.main.baseFilename if log_files else None

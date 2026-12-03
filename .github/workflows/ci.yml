@@ -27,7 +27,7 @@ jobs:
       - run: uvx pre-commit run --all-files --show-diff-on-failure
         env:
           # ty has its own job, and the --locked syncs in the other jobs already catch a stale uv.lock.
-          SKIP: ty,uv-lock,uv-export
+          SKIP: ty,uv-lock
 
   typing:
     runs-on: ubuntu-latest
@@ -53,14 +53,44 @@ jobs:
         with:
           cache-suffix: runtime
       # Production installs only the runtime dependencies, so an import that only the
-      # dev group satisfies (Red's undeclared pip) has to fail here, not on the host.
+      # dev group satisfies has to fail here, not on the host. The preflight loads every
+      # command with no Discord login and no database.
       - run: uv sync --locked --no-dev
-      - run: uv run --no-sync python -c "import redbot.__main__, redbot.core.bot, rsc"
+      - run: uv run --no-sync python -m rsc --check
+
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      # Production runs the bot from the uv environment, so nothing else would notice a Dockerfile
+      # that stopped building. The check runs the preflight in the image and refuses a root user,
+      # the dev group and an image with no health check.
+      - run: docker build -t rsc-bot:ci .
+      - run: scripts/check_image.sh rsc-bot:ci
 
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.3.3
+      # The deployment tests use two programs from the runner. tests/test_deploy_unit.py runs
+      # `systemd-analyze verify` on deploy/rsc-bot.service, and tests/test_deploy_compose.py runs
+      # `docker compose config` on compose.yaml. With CI set, a missing program fails the test
+      # where a developer's machine would skip it.
       - run: uv run --locked pytest -n auto

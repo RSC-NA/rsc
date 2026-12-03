@@ -1,13 +1,14 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
+from rsc.db import DevLeagueSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, GreenEmbed, OrangeEmbed
 from rsc.lobbies.commands import ended_lines, teardown_command
 
-log = logging.getLogger("red.rsc.devleague.manager")
+log = logging.getLogger("rsc.devleague.manager")
 
 
 class DevLeagueManagerMixIn(RSCMixIn):
@@ -32,7 +33,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        active = await self._get_devleague_active(guild)
+        active = self.store.settings.get(DevLeagueSettings, guild.id).active
         category = await self._get_devleague_category(guild)
         announce_channel = await self._get_devleague_announce_channel(guild)
 
@@ -60,7 +61,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_devleague_category(guild, category)
+        await self.store.settings.update(DevLeagueSettings, guild.id, lambda s: s.replace(category=category.id))
         await interaction.response.send_message(
             embed=GreenEmbed(
                 title="Dev League Category",
@@ -76,7 +77,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_devleague_announce_channel(guild, channel)
+        await self.store.settings.update(DevLeagueSettings, guild.id, lambda s: s.replace(announce_channel=channel.id))
         await interaction.response.send_message(
             embed=GreenEmbed(
                 title="Dev League Announcements",
@@ -98,7 +99,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
             )
             return
 
-        await self._set_devleague_active(guild, True)
+        await self.store.settings.update(DevLeagueSettings, guild.id, lambda s: s.replace(active=True))
         await interaction.response.send_message(
             embed=GreenEmbed(
                 title="Dev League Enabled",
@@ -115,7 +116,7 @@ class DevLeagueManagerMixIn(RSCMixIn):
 
         await interaction.response.defer(ephemeral=True)
         # Off first, so no new match starts while the open ones are torn down
-        await self._set_devleague_active(guild, False)
+        await self.store.settings.update(DevLeagueSettings, guild.id, lambda s: s.replace(active=False))
 
         runner = self._devleague_runner
         lobby_ids = sorted(await runner.open_lobbies(guild))
@@ -132,16 +133,10 @@ class DevLeagueManagerMixIn(RSCMixIn):
     async def _devleague_teardown_cmd(self, interaction: discord.Interaction, match_id: int | None = None):
         await teardown_command(interaction, self._devleague_runner, match_id)
 
-    # Config
-
-    async def _get_devleague_active(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("DevLeague", str(guild.id)).Active()
-
-    async def _set_devleague_active(self, guild: discord.Guild, active: bool):
-        await self.config.custom("DevLeague", str(guild.id)).Active.set(active)
+    # Settings
 
     async def _get_devleague_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
-        cat_id = await self.config.custom("DevLeague", str(guild.id)).DevLeagueCategory()
+        cat_id = self.store.settings.get(DevLeagueSettings, guild.id).category
         if not cat_id:
             return None
         category = guild.get_channel(cat_id)
@@ -149,17 +144,11 @@ class DevLeagueManagerMixIn(RSCMixIn):
             return None
         return category
 
-    async def _set_devleague_category(self, guild: discord.Guild, category: discord.CategoryChannel):
-        await self.config.custom("DevLeague", str(guild.id)).DevLeagueCategory.set(category.id)
-
     async def _get_devleague_announce_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        channel_id = await self.config.custom("DevLeague", str(guild.id)).DevLeagueAnnounceChannel()
+        channel_id = self.store.settings.get(DevLeagueSettings, guild.id).announce_channel
         if not channel_id:
             return None
         channel = guild.get_channel(channel_id)
         if not isinstance(channel, discord.TextChannel):
             return None
         return channel
-
-    async def _set_devleague_announce_channel(self, guild: discord.Guild, channel: discord.TextChannel):
-        await self.config.custom("DevLeague", str(guild.id)).DevLeagueAnnounceChannel.set(channel.id)

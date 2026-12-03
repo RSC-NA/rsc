@@ -1,25 +1,17 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.devleague import api
 from rsc.devleague.manager import DevLeagueManagerMixIn
 from rsc.embeds import BlueEmbed, ErrorEmbed, OrangeEmbed, SuccessEmbed
 from rsc.exceptions import SiteUnavailable
-from rsc.types import DevLeagueSettings
 from rsc.utils import utils
 
-log = logging.getLogger("red.rsc.devleague")
+log = logging.getLogger("rsc.devleague")
 
-defaults_guild = DevLeagueSettings(
-    DevLeagueRoleUsers=None,
-    Active=False,
-    DevLeagueCategory=None,
-    DevLeagueAnnounceChannel=None,
-    LobbyMessages={},
-)
 
 BUFMAX = 1984
 
@@ -30,8 +22,6 @@ class DevLeagueMixIn(DevLeagueManagerMixIn, RSCMixIn):
     def __init__(self):
         log.debug("Initializing DevLeagueMixIn")
 
-        self.config.init_custom("DevLeague", 1)
-        self.config.register_custom("DevLeague", **defaults_guild)
         super().__init__()
 
     # Groups
@@ -198,10 +188,7 @@ class DevLeagueMixIn(DevLeagueManagerMixIn, RSCMixIn):
         if devleague_role not in member.roles:
             await member.add_roles(devleague_role, reason="Player opted in to Dev League")
 
-        users = await self._get_devleague_role_users(member.guild) or []
-        if member.id not in users:
-            users.append(member.id)
-            await self._save_devleague_role_users(member.guild, value=users)
+        await self.store.devleague_roles.mark(member.guild.id, member.id)
 
     async def remove_devleague_role(self, member: discord.Member):
         """Remove Dev League role but keep in users list so they don't get it again automatically"""
@@ -210,19 +197,7 @@ class DevLeagueMixIn(DevLeagueManagerMixIn, RSCMixIn):
         if devleague_role in member.roles:
             await member.remove_roles(devleague_role, reason="Player opted out of Dev League")
 
-        users = await self._get_devleague_role_users(member.guild) or []
-        if member.id not in users:
-            users.append(member.id)
-            await self._save_devleague_role_users(member.guild, value=users)
+        await self.store.devleague_roles.mark(member.guild.id, member.id)
 
     async def should_get_devleague_role(self, member: discord.Member) -> bool:
-        users = await self._get_devleague_role_users(member.guild) or []
-        return member.id not in users
-
-    # region Config
-
-    async def _save_devleague_role_users(self, guild: discord.Guild, value: list[int]):
-        await self.config.custom("DevLeague", str(guild.id)).DevLeagueRoleUsers.set(value)
-
-    async def _get_devleague_role_users(self, guild: discord.Guild):
-        return await self.config.custom("DevLeague", str(guild.id)).DevLeagueRoleUsers()
+        return not await self.store.devleague_roles.contains(member.guild.id, member.id)

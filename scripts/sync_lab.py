@@ -3,7 +3,8 @@
 
 The lab logs in over HTTP only. It opens no gateway connection, so no cog runs
 and the test bot never shows as online. It builds the league player row itself
-and never calls the RSC API. Stop the dev bot first.
+and never calls the RSC API. Stop the dev bot first. The lab refuses to run
+while a `redbot` or `python -m rsc` process is up.
 
     export RSC_LAB_BOT_TOKEN=... RSC_LAB_GUILD_ID=... RSC_LAB_MEMBER_ID=...
     uv run python scripts/sync_lab.py fresh-to-de
@@ -28,8 +29,10 @@ import argparse
 import asyncio
 import contextlib
 import importlib
+import itertools
 import logging
 import os
+import re
 import statistics
 import sys
 import time
@@ -60,6 +63,7 @@ from rsc.utils import utils
 PRODUCTION_GUILD_ID = 395806681994493964
 ENV = ("RSC_LAB_BOT_TOKEN", "RSC_LAB_GUILD_ID", "RSC_LAB_MEMBER_ID")
 LAB_PREFIX = "LAB"
+PYTHON = re.compile(r"python[\d.]*")
 STATUS_ROLES = frozenset(
     {
         const.LEAGUE_ROLE,
@@ -90,11 +94,18 @@ def refusal(env: Mapping[str, str], bot_running: bool) -> str | None:
     if int(env["RSC_LAB_GUILD_ID"]) == PRODUCTION_GUILD_ID:
         return "RSC_LAB_GUILD_ID is the production server. The lab only runs on the test server."
     if bot_running:
-        return "A redbot process is running. Stop the dev bot, then run the lab."
+        return "A redbot or `python -m rsc` process is running. Stop the dev bot, then run the lab."
     return None
 
 
-def redbot_running(proc: Path = Path("/proc")) -> bool:
+def is_bot(argv: list[str]) -> bool:
+    """Whether a command line is a bot that holds the token: Red's `redbot`, or this bot's `python -m rsc`."""
+    if any(Path(arg).name == "redbot" for arg in argv):
+        return True
+    return bool(argv) and PYTHON.fullmatch(Path(argv[0]).name) is not None and ("-m", "rsc") in itertools.pairwise(argv)
+
+
+def dev_bot_running(proc: Path = Path("/proc")) -> bool:
     pids = [entry for entry in proc.iterdir() if entry.name.isdigit()] if proc.is_dir() else []
     if not pids:
         raise LabError(f"The process list at {proc} cannot be read, so the lab cannot tell whether the dev bot is running.")
@@ -103,7 +114,7 @@ def redbot_running(proc: Path = Path("/proc")) -> bool:
             argv = (pid / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
-        if any(Path(os.fsdecode(arg)).name == "redbot" for arg in argv):
+        if is_bot([os.fsdecode(arg) for arg in argv]):
             return True
     return False
 
@@ -394,7 +405,7 @@ def main() -> int:
     args = parser.parse_args()
 
     try:
-        refused = refusal(os.environ, redbot_running())
+        refused = refusal(os.environ, dev_bot_running())
     except LabError as exc:
         refused = str(exc)
     if refused:

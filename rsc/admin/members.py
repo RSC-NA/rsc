@@ -2,9 +2,9 @@ import logging
 from datetime import UTC, datetime
 
 import discord
+from discord import app_commands
+from discord.app_commands import Transform
 from discord.ui import Container, Separator, TextDisplay
-from redbot.core import app_commands
-from redbot.core.app_commands import Transform
 from rscapi.models.league_player import LeaguePlayer
 from rscapi.models.member_ban import MemberBan
 from rscapi.models.name_change_history import NameChangeHistory
@@ -29,13 +29,13 @@ from rsc.exceptions import DiscordNameTooLong, LeagueNotConfigured, MalformedTra
 from rsc.logs import GuildLogAdapter
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
-from rsc.transactions.roles import update_league_player_discord
+from rsc.transactions.roles import claim_devleague_role, update_league_player_discord
 from rsc.transformers import DateTransformer, StatusTransformer
 from rsc.utils import utils
 from rsc.utils.pagify import Pagify
 from rsc.views import ConfirmLayoutView, ResultView, send_view
 
-logger = logging.getLogger("red.rsc.admin.members")
+logger = logging.getLogger("rsc.admin.members")
 log = GuildLogAdapter(logger)
 
 # Cache misses are confirmed over HTTP one at a time. The cap keeps a badly stale
@@ -438,7 +438,7 @@ class AdminMembersMixIn(AdminMixIn):
 
         released: list[str] = []
         failed: list[str] = []
-        league_id = self._league.get(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
         for release in result.transactions:
             update = _release_update(release, player.id)
             released.append(f"- {_release_tokens(release, update)}")
@@ -750,7 +750,7 @@ class AdminMembersMixIn(AdminMixIn):
             offset=offset,
         )
 
-        league_id = self._league[guild.id]
+        league_id = self.bot.api.league_id(guild.id)
         m_fmt = []
         for m in ml:
             player = None
@@ -833,8 +833,7 @@ class AdminMembersMixIn(AdminMixIn):
             await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
             return
 
-        # Check should get devleague role (only add to users one time in their career)
-        add_devleague_role = await self.should_get_devleague_role(member)
+        add_devleague_role = await claim_devleague_role(self.store, interaction.guild.id, member.id, lplayer)
         log.debug(f"Add Dev League Role: {add_devleague_role}")
 
         # Sync roles and name in discord.

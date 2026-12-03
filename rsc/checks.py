@@ -12,7 +12,7 @@ from rsc.exceptions import RscException
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-log = logging.getLogger("red.rsc.checks")
+log = logging.getLogger("rsc.checks")
 
 CogT = TypeVar("CogT")
 
@@ -29,8 +29,8 @@ def bot_owner_required():
 
     `manage_guild` controls whether a command is *visible*, but some settings
     (API credentials, the event cursor) are destructive enough that guild
-    managers should not be able to change them. This gates on Red's owner list,
-    which is the bot operator rather than any guild role.
+    managers should not be able to change them. This gates on the bot's owner list
+    (`OWNER_IDS`), which is the bot operator rather than any guild role.
     """
 
     def decorator(f):  # noqa: ANN001
@@ -45,7 +45,7 @@ def bot_owner_required():
 
         # Marker so the gate is introspectable. `wraps` copies `__name__` from the
         # wrapped command, so there is otherwise no way to tell a gated command apart.
-        bot_owner_wrapper.__rsc_owner_only__ = True  # ty: ignore[unresolved-attribute]
+        bot_owner_wrapper.__rsc_owner_only__ = True  # ty: ignore[missing-attribute]
         return bot_owner_wrapper
 
     return decorator
@@ -87,7 +87,7 @@ def elevated_role_required(*positions: StaffPositions):
 
         # Marker so the gate is introspectable. `wraps` copies `__name__` from the
         # wrapped command, so there is otherwise no way to tell a gated command apart.
-        elevated_role_wrapper.__rsc_elevated_positions__ = frozenset(allowed)  # ty: ignore[unresolved-attribute]
+        elevated_role_wrapper.__rsc_elevated_positions__ = frozenset(allowed)  # ty: ignore[missing-attribute]
         return elevated_role_wrapper
 
     return decorator
@@ -116,7 +116,7 @@ def configured_role_required(label: str, role: Callable[[CogT, discord.Guild], A
             return await f(cls, interaction, *args, **kwargs)
 
         # Marker so the command reference can show this gate.
-        configured_role_wrapper.__rsc_configured_role__ = label  # ty: ignore[unresolved-attribute]
+        configured_role_wrapper.__rsc_configured_role__ = label  # ty: ignore[missing-attribute]
         return configured_role_wrapper
 
     return decorator

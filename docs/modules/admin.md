@@ -72,7 +72,7 @@ Several commands reply **publicly** in the channel rather than ephemerally: `mem
 | `/admin members create member [rsc_name]` | Manage Server | Creates an RSC member in the API. If `rsc_name` is given, also sets it as their nickname. |
 | `/admin members delete member` | Manage Server | Permanently deletes the member from the API. |
 | `/admin members list [rsc_name] [discord_username] [discord_id] [limit] [offset]` | Manage Server | Searches API members (at least one filter is required). `limit` is 1 to 64. `offset` is 0 to 64. |
-| `/admin members signup player_type member [rsc_name] [tracker] [platform] [override]` | Manage Server | Signs a player up for the latest season. Region is fixed to East and referrer to Other. Then syncs their roles and nickname, adding the Dev League role if they qualify. |
+| `/admin members signup player_type member [rsc_name] [tracker] [platform] [override]` | Manage Server | Signs a player up for the latest season. Region is fixed to East and referrer to Other. Then syncs their roles and nickname, adding the Dev League role if their new status gives it and the bot has never recorded them in `devleague_role_users`. |
 | `/admin members signupstatus member [season]` | Manage Server | Shows whether the member is signed up for the signup season (or the current season if signups are closed). For returning players it shows their intent instead. The `season` option is accepted but not used. |
 | `/admin members notinserver [status]` | Manage Server | A read-only sweep of current-season league players who are not in the server. Each miss is checked over HTTP, up to 100 checks. Prints details, then the bare IDs ready for `/admin bulkretire`. `status` suggests the statuses as you type. Defaults to every status except Former, Banned and Dropped. |
 
@@ -162,22 +162,22 @@ Match types are `REG`, `PRE`, `PST`, `FNL` and `ANY`. Formats are `GMS`, `BO3`, 
 
 ## Configuration
 
-Per-guild settings are stored in Red `Config` under the custom group `"Admin"`, keyed by guild ID ([admin.py](../../rsc/admin/admin.py)):
+Per-guild settings are stored in PostgreSQL as the `AdminSettings` document ([docs.py](../../rsc/db/settings/docs.py)). The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `Dates` | `None` | `/admin dates` (read by `/dates` in the leagues module and by the LLM agent's league tool) |
-| `AgmMessage` | `None` | `/admin agm message` |
-| `IntentChannel` | `None` | `/admin intents missingchannel` |
-| `IntentMissingRole` | `None` | `/admin intents missingrole` |
-| `IntentMissingMsg` | `None` | `/admin intents missingmsg` |
-| `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` | `None` | Written by `/admin intents dm` when confirmed. Used for the "already sent this season" warning. |
-| `ActivityCheckMissingRole` | `None` | `/admin inactivecheck role` |
-| `ActivityCheckMsgId` | `None` | Set by `/admin inactivecheck start`, cleared by `stop`. Its presence means "an activity check is running". |
-| `ActivityCheckDmLastSeason`, `ActivityCheckDmLastRun`, `ActivityCheckDmLastExecutor` | `None` | Written by `/admin inactivecheck dm` when confirmed. |
-| `RetireAuditEnabled` | `True` | `/admin retire audit` (toggle) |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `dates` | `Dates` | `None` | `/admin dates` (read by `/dates` in the leagues module and by the LLM agent's league tool) |
+| `agm_message` | `AgmMessage` | `None` | `/admin agm message` |
+| `intent_channel` | `IntentChannel` | `None` | `/admin intents missingchannel` |
+| `intent_missing_role` | `IntentMissingRole` | `None` | `/admin intents missingrole` |
+| `intent_missing_msg` | `IntentMissingMsg` | `None` | `/admin intents missingmsg` |
+| `activity_check_missing_role` | `ActivityCheckMissingRole` | `None` | `/admin inactivecheck role` |
+| `activity_check_msg_id` | `ActivityCheckMsgId` | `None` | Set by `/admin inactivecheck start`, cleared by `stop`. Its presence means "an activity check is running". |
+| `retire_audit_enabled` | `RetireAuditEnabled` | `True` | `/admin retire audit` (toggle) |
 
-PermFA polls are stored in a second custom group, `"PermFAPoll"`, keyed by (guild ID, tier ID). Each tier keeps one record, with `PollId`, `TierId`, `TierName`, `Season`, `CreatedAt`, `ExpiresAt`, `CreatedBy`, `ClosedAt`, `ClosedBy`, `LastRemindAt`, `DmsCleaned` and `Recipients`. Each recipient has a name, MMR, delivery state, answer, answer time, and the DM message IDs kept until the poll is cleaned up. These records are written by the `/admin permfa` commands and by the DM buttons.
+The last run of `/admin intents dm` and of `/admin inactivecheck dm` is state, one row per (guild, kind) in the `dm_runs` table through `store.dm_runs` ([dm_runs.py](../../rsc/db/state/dm_runs.py)). It replaces the Red keys `IntentDmLastSeason`, `IntentDmLastRun`, `IntentDmLastExecutor` and the three `ActivityCheckDmLast*` keys. A confirm records the season, the time and the admin before any DM is queued, and the confirm prompt reads it for the "already sent this season" warning. The record only succeeds if the last run is still the one the admin was warned about. If another admin confirmed in between, nothing is queued and the reply names who just queued them.
+
+PermFA polls are state in three tables through `store.permfa_polls` ([permfa.py](../../rsc/db/state/permfa.py)). `permfa_polls` holds one poll per (guild, tier) with its tier name, season, start, deadline, who started it, when and by whom it closed, the last reminder and whether its DMs are cleaned up. `permfa_recipients` holds each recipient's name, MMR, delivery state, answer and answer time. `permfa_dm_messages` holds the DM message IDs until the poll is cleaned up. They replace the Red custom group `PermFAPoll`, keyed by (guild ID, tier ID). These rows are written by the `/admin permfa` commands, the DM queue's delivery callback and the DM buttons.
 
 The module also reads settings owned by other modules:
 
@@ -190,13 +190,13 @@ The module also reads settings owned by other modules:
 
 ## Background work
 
-- **Daily Discord role sync** (`sync_discord_roles`, [sync.py](../../rsc/admin/sync.py)). A `tasks.loop` at 07:00 UTC. For every member whose effective league player row counts as playing, it re-applies roles, nickname, Dev League role and AGM franchise state with `update_league_player_discord`, as a sync job with no progress message (see *Sync jobs* below). When the change fails for one member, the job logs a warning that names the member and goes on to the next. It ends with a `Sync summary. kind=nightly` log line (see *Sync summary line* below). Then, in the same run and with the same rows, it runs the `/admin sync nonplaying` job with no confirmation and no preview, and logs a `Sync summary. kind=nonplaying` line. That pass reads nothing more from the API, and it finds its members in the server's member cache. While sign-ups are open it resets only members who declared "not returning", members whose row is Dropped, Former or Banned, and members with league roles and no row at all. On the first night after sign-ups close it resets every member with league roles and no new-season row. When the player read holds no playing member, the pass logs a warning and changes nobody. When another sync is running in the guild at 07:00, it logs a warning and skips that night. **It only runs for guild `395806681994493964`, the `NIGHTLY_GUILD_ID` constant.** It restarts itself if it crashes.
-- **Daily departed-player audit** (`retire_audit_loop`, [retire.py](../../rsc/admin/retire.py)). A `tasks.loop` at 09:00 UTC. For every guild that has the audit on, the API configured and an events channel set, it posts a report of active league players who are no longer in the server. It only reports and never retires. It restarts itself if it crashes.
+- **Daily Discord role sync** (`sync_discord_roles`, [sync.py](../../rsc/admin/sync.py)). A `tasks.loop` at 07:00 UTC. For every member whose effective league player row counts as playing, it re-applies roles, nickname and AGM franchise state with `update_league_player_discord`, and adds the Dev League role to a member whose status gives it (Free Agent, PermFA, a waiver status or Draft Eligible) and whom the bot has never recorded in `devleague_role_users`, recording them so it is added only once. A member whose status gives no Dev League role is not recorded, so they still get it once their status does. It runs as a sync job with no progress message (see *Sync jobs* below). When the change fails for one member, the job logs a warning that names the member and goes on to the next. It ends with a `Sync summary. kind=nightly` log line (see *Sync summary line* below). Then, in the same run and with the same rows, it runs the `/admin sync nonplaying` job with no confirmation and no preview, and logs a `Sync summary. kind=nonplaying` line. That pass reads nothing more from the API, and it finds its members in the server's member cache. While sign-ups are open it resets only members who declared "not returning", members whose row is Dropped, Former or Banned, and members with league roles and no row at all. On the first night after sign-ups close it resets every member with league roles and no new-season row. When the player read holds no playing member, the pass logs a warning and changes nobody. When another sync is running in the guild at 07:00, it logs a warning and skips that night. **It only runs for guild `395806681994493964`, the `NIGHTLY_GUILD_ID` constant.** It restarts itself if it crashes.
+- **Daily departed-player audit** (`retire_audit_loop`, [retire.py](../../rsc/admin/retire.py)). A `tasks.loop` at 09:00 UTC. For every guild that has the audit on, the API configured and an events channel set, it posts a report of active league players who are no longer in the server. It only reports and never retires. For every guild, whether or not the audit is on, the same loop then deletes `llm_usage` rows older than 90 days (`prune_llm_usage`). A failure in one guild's audit or pruning is logged and the loop moves on to the next guild. It restarts itself if it crashes.
 - **PermFA poll close timers** ([permfa_poll.py](../../rsc/admin/permfa_poll.py)). These are one-off `asyncio` tasks rather than a loop: one per open poll, sleeping until the deadline. At expiry, or after `/admin permfa close`, a sweep edits every poll DM to show the final answer and remove the buttons, pausing 1 second between edits. `setup()` re-arms the timers on each start, and sweeps straight away any poll that expired while the bot was down. `cog_unload` cancels them.
-- **Persistent activity check view.** On startup, `setup_persistent_activity_check` re-attaches `InactiveCheckView` to the stored `ActivityCheckMsgId`, so the channel buttons keep working after a restart. If `#inactivity-check` no longer exists, it clears the stored ID instead.
+- **Persistent activity check view.** On startup, `setup_persistent_activity_check` re-attaches `InactiveCheckView` to the stored `activity_check_msg_id`, so the channel buttons keep working after a restart. If `#inactivity-check` no longer exists, it clears the stored ID instead.
 - **Dynamic DM buttons**, registered once at startup with `bot.add_dynamic_items()` in [core.py](../../rsc/core.py):
   - `IntentDMButton` (`intent_dm:<guild>:<season>:<yes|no>`) declares intent from a DM. It checks that signups are still open and that the season matches, and answers "out of date" otherwise.
-  - `ActivityCheckDMButton` (`activity_dm:<guild>:<season>:<yes|no>`) submits the activity check. It checks that the check is still running (`ActivityCheckMsgId`) and the season matches.
+  - `ActivityCheckDMButton` (`activity_dm:<guild>:<season>:<yes|no>`) submits the activity check. It checks that the check is still running (`activity_check_msg_id`) and the season matches.
   - `PermFAPollButton` (`pfa_poll:<guild>:<tier>:<poll>:<yes|no>`) records a poll answer. Poll ID `0` is the `dmtest` preview, which records nothing.
 - **DMs sent:**
   - Bulk intent, activity check and PermFA poll DMs and reminders are queued on the bot's single `DMHelper` (1.5 s base rate). Each carries a send-time precheck, so a player who answers while the batch is draining is skipped. PermFA DMs also report delivery back into the poll record.
@@ -208,7 +208,7 @@ The module also reads settings owned by other modules:
 
 **Files**
 
-- [admin.py](../../rsc/admin/admin.py): `AdminMixIn`, the root. It defines the top-level `/admin` group, registers the `"Admin"` Config group, and holds the base commands (`settings`, `dates`, `dmstatus`, `dmcancel`, `bulkretire`, `directmessage`). It also has the shared helpers used across the package:
+- [admin.py](../../rsc/admin/admin.py): `AdminMixIn`, the root. It defines the top-level `/admin` group and holds the base commands (`settings`, `dates`, `dmstatus`, `dmcancel`, `bulkretire`, `directmessage`). It also has the shared helpers used across the package:
   - `bulk_retire_players` and `build_bulk_retire_embed`.
   - `_ensure_chunked`, which chunks the guild member cache with a 30 s timeout.
   - `_resolve_members_by_id`, which splits IDs into members, left-the-guild and lookup-failed. It checks the cache first and falls back to `fetch_member`, capped at 25 lookups by default.
@@ -248,7 +248,7 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
   1. Get the missing set from the API.
   2. Resolve it to members with `_resolve_members_by_id`.
   3. Show a recipient list with `DMConfirmView`.
-  4. On confirm, record the run ("last run" Config, or the poll record) *before* queueing, so a second admin confirming at the same time sees the warning.
+  4. On confirm, record the run (the `dm_runs` row, or the poll) *before* queueing. The record only succeeds if nothing changed since the warning, so a second admin confirming at the same time is told who just queued them and nothing is queued twice.
   5. Enqueue one fresh view per DM, with a precheck.
 
   The missing activity check set is always `completed=False, missing=True` via `_fetch_missing_activity_checks`. The API keeps `missing=True` on records that are already completed, so filtering on `missing` alone would return the whole roster.
@@ -259,7 +259,7 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
   - more than 5% of active players appear to have left (and at least 10 do).
 
   A player only counts as departed when `fetch_member` returns NotFound, with up to 250 lookups. Every status except Former, Dropped and Banned counts as active. This sweep catches leavers that the `on_raw_member_remove` listener in [transactions](./transactions.md) missed because the bot was offline.
-- *PermFA poll state.* Each change to a poll record is a read-modify-write of the whole record under a per-(guild, tier) `asyncio.Lock`. `PermFAPoll.is_open()` alone decides whether answers are accepted. Pressing the same answer again keeps the original answer time, so the player keeps their first-come position. The close sweep edits DMs outside the lock and clears message refs as it goes, so an interrupted sweep resumes where it stopped. A new poll is blocked until `DmsCleaned` is true.
+- *PermFA poll state.* Each change to a poll is one short transaction that locks the poll's row, so clicks, delivery callbacks, reminders, closing and the sweep never overwrite each other, even across processes. `PermFAPoll.is_open()` alone decides whether answers are accepted. Pressing the same answer again keeps the original answer time, so the player keeps their first-come position. The close sweep closes the poll in one transaction, then edits the DMs with no transaction open and forgets each message ID as it goes, so an interrupted sweep resumes where it stopped. A new poll is blocked until the old one's DMs are cleaned up. When two admins start a poll for the same tier at once, one starts it and the other is told it is already open.
 - *Season-aware reads.* The daily role sync and `/admin sync players`, `nonplaying` and `member` read league players through `effective_players` and `effective_player` in [leagues](./leagues.md). The API's default listing holds one season, and around a season change a member who has not answered the intent prompt has a row only in the season that just ended. The rule picks one row for each member:
   1. A rostered row (Rostered, Renewed, IR, AGM IR, Unsigned GM) holds until its season's end date.
   2. Otherwise the row in the newest season applies.
@@ -272,7 +272,8 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
   - **A failure stays with its member.** When the API data or Discord refuses one member, the job records why and goes on to the next. A member whose nickname Discord would not let the bot write counts as a failure too, after their roles were written.
   - **Progress is one message in the channel the command ran in**, with a Cancel button. It is edited at most once every 15 seconds. The command's own reply only says the sync started, because a slash command reply cannot be edited after 15 minutes and a run can take longer. Cancel is open to the staff member who started the run and to anyone with Manage Server. The run stops before the next member.
   - **A summary card replaces the progress message at the end.** It shows how many members were checked, changed and failed, the Discord requests, the members not in the server and the time taken, and lists the first 20 failures. The stripe is red when a member failed or the run was cancelled, blue for a dry run, and green otherwise. Mentions on the card never ping. `/admin sync member` posts the card as its reply instead.
-  - **A dry run writes nothing.** The writer in [transactions](./transactions.md) records each member update it would send. The card is followed by a message that lists each member it would change, with the roles added and removed and the nickname, 10 members a page. The page buttons stop working after 15 minutes.
+  - **League players who are not in the server are listed in a file.** When the API lists playing members whose Discord account is not in the server, a second message follows the card with `not-in-server.txt` attached. It has one line a player, by name, with the Discord ID, the status and the name. A dry run and a live run both post it. The daily sync has no channel, so it only logs them, one WARNING line a player.
+  - **A dry run writes nothing.** The writer in [transactions](./transactions.md) records each member update it would send. The card says how many members a live run would change. Each change is written to the log at DEBUG, one line a member, with the roles added and removed and the nickname: `Dry run. Member <id>. Adds ... Removes ... Nickname '<old>' to '<new>'.` To see them, start the bot in debug mode or run `/rsc loglevel DEBUG` first. Nothing more is posted in the channel.
   - **Running a sync twice is safe.** Each member update is worked out from the member's roles at that moment, so a member already in step costs no request. A run that stopped half way is finished by running it again.
 - *Sync summary line.* The daily role sync and `/admin sync players`, `nonplaying`, `member`, `freeagent` and `drafteligible` each log one INFO line when they end, also when they end with an error. The daily role sync logs two, `kind=nightly` for its players and then `kind=nonplaying` for its non-playing pass. An example:
 
@@ -299,5 +300,5 @@ All role and nickname changes go through `rsc.transactions.roles` (`update_leagu
 - **`/admin matches fix` cannot undo a played next round.** When the old winner already played their next series, the API leaves it alone and the reply warns you to fix that round by hand.
 - **A regular season `/admin matches fix` can reshuffle a seeded bracket.** Seeds come from standings, so the API recomputes them after the corrected result and repoints any unplayed playoff match.
 - **`/admin dmcancel` drops everything** in the shared queue, including DMs from other features such as lobby notifications. There is no confirmation.
-- **The PermFA poll only collects answers.** It changes no player status. Its tier argument is matched by name (capitalised) against the poll records in Config.
+- **The PermFA poll only collects answers.** It changes no player status. Its tier argument is matched by name (capitalised) against the stored polls.
 - **`/admin bulkretire` and `/admin retire departed` retire with `admin_override=True`.**

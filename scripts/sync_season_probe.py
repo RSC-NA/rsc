@@ -20,20 +20,23 @@ import os
 import sys
 import time
 from collections import Counter
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import ModuleType
+from typing import TypeVar
 from unittest.mock import MagicMock
 
 import discord
+from pydantic import SecretStr
 from rscapi import ApiClient, Configuration
 from rscapi.api.franchises_api import FranchisesApi
 from rscapi.api.league_players_api import LeaguePlayersApi
 from rscapi.api.leagues_api import LeaguesApi
 from rscapi.api.seasons_api import SeasonsApi
-from rscapi.exceptions import NotFoundException
+from rscapi.exceptions import ApiException, NotFoundException
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.league_player import LeaguePlayer
 from rscapi.models.season import Season
@@ -41,8 +44,11 @@ from rscapi.rest import RESTResponse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from rsc.api import ApiService
 from rsc.core import RSC
-from rsc.exceptions import NotFoundError
+from rsc.db import GuildSettings
+from rsc.db.settings import Settings, SettingsStore
+from rsc.exceptions import ApiError, NotFoundError
 
 LEAGUE = 1
 UNKNOWN_LEAGUE = 999_999
@@ -51,6 +57,8 @@ HOST = "https://api.rscna.com/api/v1"
 ROSTERED = {"RO", "RN", "IR", "AR", "UG"}
 GONE = {"DR", "FR", "BN"}
 WAITING = {"FA", "PF", "PW", "DE", "WV", "WC", "WR"}
+
+S = TypeVar("S", bound=Settings)
 
 
 class GetOnlyClient(ApiClient):
@@ -76,10 +84,38 @@ class GetOnlyClient(ApiClient):
         return sum(path in url for url in self.requests)
 
 
+class ProbeSettings(SettingsStore):
+    """The probed guild's API settings, held in memory. The probe has no database."""
+
+    def __init__(self, guild: GuildSettings):
+        self._guild = guild
+
+    def get(self, kind: type[S], guild_id: int) -> S:
+        return self._guild if isinstance(self._guild, kind) and guild_id == GUILD_ID else kind()
+
+
+class ProbeApi(ApiService):
+    """`bot.api` for the probe. Every caller gets the one client, which refuses anything but GET."""
+
+    def __init__(self, client: GetOnlyClient):
+        configuration = client.configuration
+        super().__init__(
+            ProbeSettings(GuildSettings(api_url=configuration.host, api_key=SecretStr(configuration.api_key["Api-Key"]), league=LEAGUE))
+        )
+        self._read_only = client
+
+    @asynccontextmanager
+    async def client(self, guild_id: int) -> AsyncGenerator[ApiClient]:
+        try:
+            yield self._read_only
+        except ApiException as exc:
+            raise ApiError.from_exception(exc) from exc
+
+
 class ProbeCog(RSC):
     def __init__(self, client: GetOnlyClient):
-        self._league = {GUILD_ID: LEAGUE}
-        self._api_clients = {GUILD_ID: client}
+        self.bot = MagicMock(spec=["api"])
+        self.bot.api = ProbeApi(client)
 
 
 class ClosedSignupsCog(ProbeCog):
@@ -89,7 +125,7 @@ class ClosedSignupsCog(ProbeCog):
 
 class UnknownLeagueSignupCog(ProbeCog):
     async def next_signup_season(self, guild: discord.Guild) -> Season | None:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             return await SeasonsApi(client).seasons_signup_season_retrieve(league=UNKNOWN_LEAGUE)
 
 

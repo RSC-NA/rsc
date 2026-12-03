@@ -6,14 +6,13 @@ from zoneinfo import ZoneInfo
 
 import aiofiles
 from aiohttp import web
-from aiohttp_retry import ExponentialRetry
 import discord
 import pytz
 import validators
 from pydantic import ValidationError
-from redbot.core import Config, app_commands, commands
-from redbot.core.bot import Red
-from rscapi import ApiClient, Configuration
+from discord import app_commands
+from discord.ext import commands
+from rsc.bot import RSCBot
 
 from rsc.abc import CompositeMetaClass
 from rsc.exceptions import ApiError
@@ -37,20 +36,15 @@ from rsc.developer import DeveloperMixIn
 from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
-from rsc.const import (
-    API_RETRIES,
-    API_RETRY_EXCEPTIONS,
-    DEFAULT_MODMAIL_BOT_ID,
-    HIDDEN_COMMANDS,
-    LIVE_EMOJI_NAME,
-    MODAL_TIMEOUT,
-)
+from rsc.db import BallchasingSettings, GuildSettings
+from rsc.const import DEFAULT_MODMAIL_BOT_ID, HIDDEN_COMMANDS, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
 from rsc.events import EventMixIn
 from rsc.extras import ExtrasMixIn
 from rsc.franchises import FranchiseMixIn
 from rsc.freeagents import FreeAgentMixIn
+from rsc.health import HEALTH_PATH, QuietHealthAccessLogger, healthz
 from rsc.leagues import LeagueMixIn
 from rsc.llm import LLMMixIn
 from rsc.llm.rulebook import load_rulebooks
@@ -75,18 +69,10 @@ from rsc.utils.trophy import TrophyMixIn
 from rsc.views import LeagueSelectView, RSCSetupModal
 from rsc.welcome import WelcomeMixIn
 
-logger = logging.getLogger("red.rsc.core")
+logger = logging.getLogger("rsc.core")
 log = GuildLogAdapter(logger)
 
 LIVE_EMOJI_PATH = Path(__file__).parent / "resources" / "emoji" / "live.gif"
-
-defaults_guild = {
-    "ApiKey": None,
-    "ApiUrl": None,
-    "League": None,
-    "ModmailBot": None,
-    "TimeZone": "UTC",
-}
 
 
 # Persistent buttons, answered by custom_id template after a restart. Registered on the bot, not the cog.
@@ -141,18 +127,10 @@ class RSC(
     commands.Cog,
     metaclass=CompositeMetaClass,
 ):
-    def __init__(self, bot: Red):
+    def __init__(self, bot: RSCBot):
         self.bot = bot
-        self.config = Config.get_conf(self, identifier=6349109713, force_registration=True)
-
-        self.config.register_guild(**defaults_guild)
-
-        # Define state of API connection
-        self._api_conf: dict[int, Configuration] = {}
-        # Long lived API clients, keyed by guild. See api_client().
-        self._api_clients: dict[int, ApiClient] = {}
-        # Cache the league associated with each guild
-        self._league: dict[int, int] = {}
+        # The bot owns the store. It starts it before this cog loads and closes it after the cog unloads.
+        self.store = bot.store
 
         # Web runner state. Assigned by start_webapp(), which is idempotent.
         self._web_runner = None
@@ -180,8 +158,9 @@ class RSC(
     # Setup
 
     async def cog_load(self):
-        """Perform initial bot setup on Cog reload"""
+        """Follow settings changes and prepare the caches. The bot has already started the store."""
         log.debug("In cog_load()")
+        self.store.settings.subscribe(BallchasingSettings, self._ballchasing_settings_changed)
         try:
             await self.setup()
         except ExceptionGroup as eg:
@@ -199,7 +178,7 @@ class RSC(
         # the same cursor. Cancelling here is mandatory, not tidiness.
         self.rsc_events_loop.cancel()
         self.retire_audit_loop.cancel()
-        # One-shot close timers. Re-armed from Config by the next setup().
+        # One-shot close timers. Re-armed from the database by the next setup().
         self.cancel_permfa_poll_timers()
         # Registered on the bot, not the cog, so they outlive a reload. The next
         # setup() replaces them only if the template is unchanged. Remove them so an
@@ -215,7 +194,6 @@ class RSC(
         # second recorder beside the old one.
         logging.getLogger().removeHandler(self._exception_recorder)
         await self.close_ballchasing_sessions()
-        await self.close_api_clients()
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
@@ -302,29 +280,23 @@ class RSC(
     async def _setup_guild(self, guild: discord.Guild):
         """Prepare the API configuration and caches for a single guild."""
         log.debug("Preparing RSC API configuration", guild=guild)
-        await self.prepare_api(guild)
-
-        has_api = bool(self._api_conf.get(guild.id))
-        if has_api:
-            await self.prepare_league(guild)
-        else:
+        has_api = self.bot.api.has_api(guild.id)
+        if not has_api:
+            log.warning("RSC API key or url has not been configured!", guild=guild)
             log.debug("Guild has no API configuration. Skipping API caches.", guild=guild)
 
-        # tiers/franchises/teams/setup_persistent_activity_check index _league
-        # directly rather than using .get(), so a guild with no league must not
-        # reach them.
-        has_league = has_api and bool(self._league.get(guild.id))
+        # tiers/franchises/teams/setup_persistent_activity_check raise for a guild
+        # with no league, so such a guild must not reach them.
+        has_league = has_api and self.bot.api.has_league(guild.id)
         if has_api and not has_league:
+            log.warning("RSC API league has not been configured!", guild=guild)
             log.warning("Guild has no league configured. Skipping league caches.", guild=guild)
 
         log.debug("Preparing caches", guild=guild)
         try:
             async with asyncio.TaskGroup() as tg:
-                # Reads Config only, so it runs for every guild regardless of
-                # API configuration. This used to live in the FA loop's
-                # before_loop hook, which looped over all guilds unconditionally.
-                tg.create_task(self._populate_free_agent_cache(guild))
-                # Also Config only. Closes polls that expired while we were down.
+                # Reads the store only, so it runs for every guild regardless of
+                # API configuration. Closes polls that expired while we were down.
                 tg.create_task(self.setup_permfa_poll_timers(guild))
                 if has_api:
                     tg.create_task(self.prepare_ballchasing(guild))
@@ -343,55 +315,6 @@ class RSC(
         except* Exception as eg:
             for exc in eg.exceptions:
                 log.exception(f"Setup Error: {exc!r}", exc_info=exc, guild=guild)
-
-    async def prepare_league(self, guild: discord.Guild):
-        league = await self._get_league(guild)
-        if league:
-            self._league[guild.id] = league
-        else:
-            log.warning("RSC API league has not been configured!", guild=guild)
-
-    async def prepare_api(self, guild: discord.Guild):
-        url = await self._get_api_url(guild)
-        key = await self._get_api_key(guild)
-        if url and key:
-            # setup() re-runs on every on_ready(). Invalidating unconditionally
-            # closes the session under in-flight requests, and a caller already
-            # holding the popped client would lazily open a session that
-            # close_api_clients() can no longer reach.
-            current = self._api_conf.get(guild.id)
-            if current is not None and current.host == url and current.api_key.get("Api-Key") == key:
-                log.debug("RSC API already configured", guild=guild)
-                return
-
-            # The cached client is bound to the old Configuration. Both
-            # _set_api_key() and _set_api_url() funnel through here, so this is
-            # the only invalidation point required.
-            stale = self._api_clients.pop(guild.id, None)
-            if stale is not None:
-                try:
-                    await stale.close()
-                except Exception as exc:
-                    log.warning(f"Error closing stale API client: {exc}", guild=guild)
-
-            self._api_conf[guild.id] = Configuration(
-                host=url,
-                api_key={"Api-Key": key},
-                api_key_prefix={"Api-Key": "Api-Key"},
-                # Built explicitly rather than passing a bare int. rscapi's int
-                # path leaves `exceptions` empty, which retries 5xx responses
-                # but re-raises the stale-socket errors that connection reuse
-                # makes possible. retry_all_server_errors stays on by default.
-                #
-                # ALLOW_RETRY_METHODS excludes POST, so no transaction is ever
-                # replayed regardless of what is listed here.
-                retries=ExponentialRetry(
-                    attempts=API_RETRIES,
-                    exceptions=set(API_RETRY_EXCEPTIONS),
-                ),
-            )
-        else:
-            log.warning("RSC API key or url has not been configured!", guild=guild)
 
     # Listeners
 
@@ -434,10 +357,13 @@ class RSC(
 
         self._web_app.router.add_post("/league_player_update", self.league_player_update_handler)
 
+        self._web_app.router.add_get(HEALTH_PATH, healthz(self.bot.is_ready, self.bot.store.ping))
+
         # Runner and Site
-        runner = web.AppRunner(self._web_app)
+        runner = web.AppRunner(self._web_app, access_log_class=QuietHealthAccessLogger)
         await runner.setup()
-        site = web.TCPSite(runner, "localhost", 8008)
+        host, port = self.bot.settings.web_host, self.bot.settings.web_port
+        site = web.TCPSite(runner, host, port)
 
         try:
             # Awaited rather than fired into a task. A bind failure used to
@@ -446,7 +372,7 @@ class RSC(
         except OSError as exc:
             # Non-fatal. The webhook endpoints are dead, but the guild caches
             # below are what the bot needs to be usable in Discord.
-            log.error(f"Unable to bind web app to localhost:8008: {exc}")
+            log.error(f"Unable to bind web app to {host}:{port}: {exc}")
             await runner.cleanup()
             return
 
@@ -497,7 +423,7 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_api_key(interaction.guild, key)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_key=key))
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description="RSC API key has been successfully configured.",
@@ -512,7 +438,7 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_api_url(interaction.guild, url)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_url=url))
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description="RSC API url has been successfully configured.",
@@ -527,7 +453,9 @@ class RSC(
         if not interaction.guild:
             return
 
-        await self._set_modmail_bot(interaction.guild, member)
+        await self.store.settings.update(
+            GuildSettings, interaction.guild.id, lambda s: s.replace(modmail_bot=member.id if member else None)
+        )
         await interaction.response.send_message(
             embed=SuccessEmbed(
                 description=f"ModMail bot has been set to {member.mention}",
@@ -541,18 +469,19 @@ class RSC(
         if not guild:
             return
 
-        key = "Configured" if await self._get_api_key(guild) else "Not Configured"
-        url = await self._get_api_url(guild) or "Not Configured"
-        tz = await self._get_timezone(guild)
+        settings = self.store.settings.get(GuildSettings, guild.id)
+        key = "Configured" if settings.api_key else "Not Configured"
+        url = settings.api_url or "Not Configured"
+        tz = settings.time_zone.key
 
         modmail_id = await self._get_modmail_bot(guild)
         modmail_str = f"<@{modmail_id}>"
-        if not await self.config.guild(guild).ModmailBot():
+        if not settings.modmail_bot:
             modmail_str = f"{modmail_str} (default)"
 
         # Find league name if it is configured/exists
         league = None
-        if self._league[guild.id]:
+        if self.bot.api.league_id(guild.id):
             league = await self.league(guild)
 
         league_str = "Not Configured"
@@ -584,7 +513,7 @@ class RSC(
         await league_view.wait()
 
         if league_view.result:
-            await self._set_league(interaction.guild, league_view.result)
+            await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(league=league_view.result))
             league_name = next(x.name for x in leagues if x.id == league_view.result)
             await interaction.edit_original_response(
                 embed=SuccessEmbed(description=f"Configured the server league to **{league_name}**"),
@@ -619,8 +548,8 @@ class RSC(
             )
             return
 
-        await self._set_api_url(interaction.guild, setup_modal.url.value)
-        await self._set_api_key(interaction.guild, setup_modal.key.value)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_url=setup_modal.url.value))
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_key=setup_modal.key.value))
         await interaction.followup.send(embed=SuccessEmbed(description="Successfully configured RSC API key and url"))
 
     @RSCSettingsMixIn.rsc_settings.command(name="timezone", description="Set the desired time zone for the guild")
@@ -638,7 +567,7 @@ class RSC(
             )
             return
 
-        await self._set_timezone(interaction.guild, timezone)
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(time_zone=timezone))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Time zone set to **{timezone}**"),
             ephemeral=True,
@@ -651,8 +580,20 @@ class RSC(
     @bot_owner_required()
     @app_commands.describe(level="Log level to set")
     async def _rsc_dev_loglevel(self, interaction: discord.Interaction, level: LogLevel):
-        logging.getLogger("red.rsc").setLevel(level)
+        rsc_logger = logging.getLogger("rsc")
+        old, new = rsc_logger.getEffectiveLevel(), logging.getLevelNamesMapping()[level]
+
+        def record() -> None:
+            text = f"Log level changed from {logging.getLevelName(old)} to {level} by user {interaction.user.id}."
+            log.log(max(logging.INFO, min(old, new)), text)
+
+        # Written while the more talkative of the two levels is in force, at a level it lets through, so the change is always on record.
+        if old <= new:
+            record()
+        rsc_logger.setLevel(level)
         logging.getLogger("ballchasing").setLevel(level)
+        if old > new:
+            record()
         await interaction.response.send_message(f"Logging level is now **{level}**", ephemeral=True)
 
     # Non-Group Commands
@@ -767,43 +708,8 @@ class RSC(
 
     async def timezone(self, guild: discord.Guild) -> ZoneInfo:
         """Returns server timezone as ZoneInfo object for use in datetime objects"""
-        return ZoneInfo(await self._get_timezone(guild))
-
-    # Config
-
-    async def _set_api_key(self, guild: discord.Guild, key: str):
-        await self.config.guild(guild).ApiKey.set(key)
-        if await self._get_api_url(guild):
-            await self.prepare_api(guild)
-
-    async def _get_api_key(self, guild: discord.Guild) -> str | None:
-        return await self.config.guild(guild).ApiKey()
-
-    async def _set_api_url(self, guild: discord.Guild, url: str):
-        await self.config.guild(guild).ApiUrl.set(url)
-        if await self._get_api_key(guild):
-            await self.prepare_api(guild)
-
-    async def _get_api_url(self, guild: discord.Guild) -> str | None:
-        return await self.config.guild(guild).ApiUrl()
-
-    async def _set_league(self, guild: discord.Guild, league: int):
-        await self.config.guild(guild).League.set(league)
-        self._league[guild.id] = league
-
-    async def _get_league(self, guild: discord.Guild) -> int | None:
-        return await self.config.guild(guild).League()
-
-    async def _set_timezone(self, guild: discord.Guild, tz: str):
-        await self.config.guild(guild).TimeZone.set(tz)
-
-    async def _get_timezone(self, guild: discord.Guild) -> str:
-        """Default: UTC"""
-        return await self.config.guild(guild).TimeZone()
-
-    async def _set_modmail_bot(self, guild: discord.Guild, member: discord.Member | discord.User | None):
-        await self.config.guild(guild).ModmailBot.set(member.id if member else None)
+        return self.store.settings.get(GuildSettings, guild.id).time_zone
 
     async def _get_modmail_bot(self, guild: discord.Guild) -> int:
         """ModMail bot discord ID. Falls back to `DEFAULT_MODMAIL_BOT_ID` if unconfigured."""
-        return await self.config.guild(guild).ModmailBot() or DEFAULT_MODMAIL_BOT_ID
+        return self.store.settings.get(GuildSettings, guild.id).modmail_bot or DEFAULT_MODMAIL_BOT_ID

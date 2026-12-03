@@ -3,11 +3,14 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.activity_check import ActivityCheck
 
 from rsc.admin import AdminMixIn
 from rsc.admin.views import DMConfirmView, InactiveCheckView, build_activity_check_dm_view
+from rsc.db import AdminSettings
+from rsc.db.state.dm_runs import DmRunKind, Superseded
+from rsc.api import NotConfiguredError
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -24,7 +27,7 @@ from rsc.utils import utils
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
 
-logger = logging.getLogger("red.rsc.admin.inactivity")
+logger = logging.getLogger("rsc.admin.inactivity")
 log = GuildLogAdapter(logger)
 
 
@@ -47,23 +50,23 @@ class AdminInactivityMixIn(AdminMixIn):
 
     async def setup_persistent_activity_check(self, guild: discord.Guild) -> None:
         # Check if inactivity check is present
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         log.debug(f"Inactive Message ID: {msg_id}")
         if not msg_id:
             return
 
-        if not self._api_conf.get(guild.id):
+        if not self.bot.api.has_api(guild.id):
             log.error(f"{guild.name} has an inactivity check but no API configuration")
             return
 
-        if not self._league.get(guild.id):
+        if not self.bot.api.has_league(guild.id):
             log.error(f"{guild.name} has an inactivity check but no league ID")
             return
 
         inactive_channel = discord.utils.get(guild.channels, name="inactivity-check")
         if not inactive_channel:
             log.warning("Inactive check channel does not exist but is turned on. Resetting...")
-            await self._set_actvity_check_msg_id(guild, None)
+            await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(activity_check_msg_id=None))
             return
 
         log.debug(f"[{guild.name}] Making activity check persistent: {msg_id}")
@@ -93,16 +96,11 @@ class AdminInactivityMixIn(AdminMixIn):
                 ephemeral=True,
             )
 
-        conf = self._api_conf[guild.id]
-        league_id = self._league[guild.id]
-
-        if not (conf and league_id):
-            return await interaction.response.send_message(
-                embed=ErrorEmbed(
-                    description="This guild does has not configured the API or set a league.",
-                ),
-                ephemeral=True,
-            )
+        # A guild with no API or no league has always got the generic command error here.
+        # The reply written for it could never be sent, because the lookups before it raised.
+        if not self.bot.api.has_api(guild.id):
+            raise NotConfiguredError(guild.id)
+        self.bot.api.league_id(guild.id)
 
         inactive_channel = discord.utils.get(category.channels, name="inactivity-check")
         if inactive_channel:
@@ -168,7 +166,7 @@ class AdminInactivityMixIn(AdminMixIn):
         log.debug(f"Saving inactive check message ID: {msg.id}")
 
         # Store message
-        await self._set_actvity_check_msg_id(guild, msg_id=msg.id)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(activity_check_msg_id=msg.id))
 
         # Make persistent
         self.bot.add_view(inactive_view, message_id=msg.id)
@@ -187,7 +185,7 @@ class AdminInactivityMixIn(AdminMixIn):
         if not guild:
             return
 
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         if not msg_id:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The activity check has not been started."),
@@ -200,7 +198,7 @@ class AdminInactivityMixIn(AdminMixIn):
             await inactive_channel.delete(reason="Activity check ended")
 
         # Reset message ID
-        await self._set_actvity_check_msg_id(guild, None)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(activity_check_msg_id=None))
 
         await interaction.response.send_message(
             embed=GreenEmbed(
@@ -283,7 +281,7 @@ class AdminInactivityMixIn(AdminMixIn):
         if not guild:
             return
 
-        await self._set_activity_check_missing_role(guild, role.id)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(activity_check_missing_role=role.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Activity check missing role set to {role.mention}"),
             ephemeral=True,
@@ -377,7 +375,7 @@ class AdminInactivityMixIn(AdminMixIn):
             return
 
         # Verify activity check is running
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         if not msg_id:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The activity check has not been started."),
@@ -424,7 +422,7 @@ class AdminInactivityMixIn(AdminMixIn):
             return
 
         # Verify activity check is running
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         if not msg_id:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The activity check has not been started."),
@@ -525,7 +523,7 @@ class AdminInactivityMixIn(AdminMixIn):
         if not guild or not isinstance(interaction.user, discord.Member):
             return
 
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         if not msg_id:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The activity check has not been started."),
@@ -586,7 +584,7 @@ class AdminInactivityMixIn(AdminMixIn):
             return
 
         # Verify activity check is running
-        msg_id = await self._get_activity_check_msg_id(guild)
+        msg_id = self.store.settings.get(AdminSettings, guild.id).activity_check_msg_id
         if not msg_id:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="The activity check has not been started."),
@@ -641,11 +639,12 @@ class AdminInactivityMixIn(AdminMixIn):
             f"Skipped (left the server): **{len(left_guild)}**\n"
             f"Skipped (lookup failed): **{len(lookup_failed)}**"
         )
-        last_season, last_run, last_executor = await self._get_activity_check_dm_last_run(guild)
-        if last_season == season.number and last_run:
+        last = await self.store.dm_runs.last(guild.id, DmRunKind.ACTIVITY_CHECK)
+        if last and last.season == season.number:
             # <t:...:F> renders in each admin's own timezone
-            by = f" by <@{last_executor}>" if last_executor else ""
-            desc += f"\n\n\N{WARNING SIGN} Activity check DMs were already sent for this season on <t:{last_run}:F>{by}."
+            by = f" by <@{last.executor_id}>" if last.executor_id else ""
+            when = discord.utils.format_dt(last.run_at, "F")
+            desc += f"\n\n\N{WARNING SIGN} Activity check DMs were already sent for this season on {when}{by}."
 
         confirm_embed = BlueEmbed(title="Confirm Activity Check DMs", description=desc)
         # Show who, not just how many. Truncates to the embed field limit.
@@ -662,9 +661,25 @@ class AdminInactivityMixIn(AdminMixIn):
         if not confirm_view.result:
             return
 
-        # Claim the run before queueing so a second admin confirming concurrently
-        # sees the warning rather than double DMing everyone.
-        await self._set_activity_check_dm_last_run(guild, season.number, int(datetime.now(UTC).timestamp()), interaction.user.id)
+        # Claim the run before queueing. If another admin claimed since this one saw the
+        # warning, the claim loses and nothing is queued twice.
+        claim = await self.store.dm_runs.claim(
+            guild.id,
+            DmRunKind.ACTIVITY_CHECK,
+            seen=last,
+            season=season.number,
+            executor_id=interaction.user.id,
+            now=datetime.now(UTC),
+        )
+        if isinstance(claim, Superseded):
+            return await interaction.edit_original_response(
+                embed=ErrorEmbed(
+                    description=(
+                        f"<@{claim.current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
+                    )
+                ),
+                view=None,
+            )
         log.info(f"{interaction.user} queued activity check DMs for {len(to_dm)} player(s) in S{season.number}", guild=guild)
 
         # Build embed for the DM

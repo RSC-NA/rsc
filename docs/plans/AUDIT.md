@@ -8,6 +8,7 @@
 ## Remediation status
 
 Work has started on three Criticals. Two are closed outright; one is only partly addressed.
+H-7 and H-17 were fixed on the `migrate-off-red` branch, when their state moved to PostgreSQL.
 Everything else in this document is untouched and still describes current behaviour.
 
 Status vocabulary used throughout:
@@ -22,7 +23,9 @@ Status vocabulary used throughout:
 |---|---|---|---|
 | C-2 | **Resolved** | `exc=` → `exc_info=` at `rsc/admin/sync.py:71, :80`; added the missing `continue` after the tiers handler | none |
 | C-4 | **Resolved** | Permission gates on `/assign`, `/unassign`, `/resolve`; new `is_modmail_channel()` guard on `/assign` | confirm the permission level matches your moderator roles (below) — a config question, not a code defect |
-| C-5 | **Mitigated** | `.error` handlers added to all three unprotected loops — 5 of 5 now covered | **yes** — loop bodies still have no per-guild `try/except`, so one bad guild aborts the tick for the rest. H-17 now recurs loudly instead of dying silently, but is not fixed. |
+| C-5 | **Mitigated** | `.error` handlers added to all three unprotected loops — 5 of 5 now covered | **yes** — loop bodies still have no per-guild `try/except`, so one bad guild aborts the tick for the rest. H-17 is fixed separately, see its row. |
+| H-7 | **Resolved** | `5b6681c` records opt-in and opt-out with an idempotent insert into `devleague_role_users`, so concurrent writers no longer drop entries. `6732269` makes sign-up, admin sign-up, the nightly sync and the single-member sync claim the grant with `devleague_roles.mark` and add the role only when that call recorded the member first. | none. The member is recorded before the role is added, so a failed role add is not retried automatically; `/devleague optin` covers it. |
+| H-17 | **Resolved** | `94707c8` moves check-ins to `fa_checkins` with primary key (guild, player). A second confirm stores nothing, the in-memory mirror is gone, and the expiry loop deletes old rows in one statement instead of `list.remove`. | none |
 | all others | **Open** | No source changes | — |
 
 Verification run after the fixes: `ruff check` → 4 findings (unchanged pre-existing `PLC0415`,

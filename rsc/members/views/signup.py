@@ -24,7 +24,7 @@ from rsc.members.tracker_links import TRACKER_EXAMPLE, TrackerLine, TrackerProbl
 from rsc.utils.images import SIGNUP_BANNER_FILENAME
 from rsc.views import AuthorOnlyLayoutView, ResultView, send_view
 
-log = logging.getLogger("red.rsc.members.views.signup")
+log = logging.getLogger("rsc.members.views.signup")
 
 # Guild ID for the 2v2 league
 _2V2_GUILD_ID = 809939294331994113

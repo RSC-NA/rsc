@@ -1,13 +1,14 @@
 import logging
-from datetime import time
+from datetime import datetime, time
 
 import discord
 from discord.ext import tasks
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.admin import AdminMixIn
 from rsc.admin.models import DepartedReport
 from rsc.admin.views import ConfirmRetireView
+from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -19,10 +20,11 @@ from rsc.embeds import (
 )
 from rsc.enums import Status
 from rsc.exceptions import RscException
+from rsc.llm.agent.budget import USAGE_RETENTION, usage_day
 from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
 
-logger = logging.getLogger("red.rsc.admin.retire")
+logger = logging.getLogger("rsc.admin.retire")
 log = GuildLogAdapter(logger)
 
 
@@ -78,13 +80,20 @@ class AdminRetireMixIn(AdminMixIn):
 
     @tasks.loop(time=RETIRE_AUDIT_TIME)
     async def retire_audit_loop(self):
-        """Report league players who are no longer in the server. Never writes."""
+        """Report league players who are no longer in the server. Never writes to the league.
+
+        Also deletes old AI usage rows, because this is the daily loop with the least to do.
+        """
         log.info("Departed player audit loop is running.")
         for guild in list(self.bot.guilds):
             try:
                 await self.run_retire_audit(guild)
             except Exception as exc:
                 log.exception("Error auditing departed players.", guild=guild, exc_info=exc)
+            try:
+                await self.prune_llm_usage(guild)
+            except Exception as exc:
+                log.exception("Error pruning AI usage.", guild=guild, exc_info=exc)
         log.info("Finished departed player audit loop.")
 
     @retire_audit_loop.before_loop
@@ -97,12 +106,17 @@ class AdminRetireMixIn(AdminMixIn):
         logger.error("Departed player audit loop crashed. Restarting.", exc_info=exc)
         self.retire_audit_loop.restart()
 
+    async def prune_llm_usage(self, guild: discord.Guild) -> int:
+        """Delete the guild's AI usage rows older than `USAGE_RETENTION`. Returns how many."""
+        today = usage_day(datetime.now(await self.timezone(guild)))
+        return await self.store.llm_usage.prune(guild.id, today - USAGE_RETENTION)
+
     async def run_retire_audit(self, guild: discord.Guild) -> DepartedReport | None:
         """Audit one guild and post the report to its league events channel."""
-        if not await self._get_retire_audit_enabled(guild):
+        if not self.store.settings.get(AdminSettings, guild.id).retire_audit_enabled:
             return None
 
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             log.debug("Guild is not prepared. Skipping departed player audit.", guild=guild)
             return None
 
@@ -321,8 +335,8 @@ class AdminRetireMixIn(AdminMixIn):
         if not guild:
             return
 
-        status = not await self._get_retire_audit_enabled(guild)
-        await self._set_retire_audit_enabled(guild, status)
+        status = not self.store.settings.get(AdminSettings, guild.id).retire_audit_enabled
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(retire_audit_enabled=status))
 
         channel = await self._get_event_channel(guild)
         embed = BlueEmbed(
@@ -337,10 +351,4 @@ class AdminRetireMixIn(AdminMixIn):
             )
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
-    # Config
-
-    async def _get_retire_audit_enabled(self, guild: discord.Guild) -> bool:
-        return await self.config.custom("Admin", str(guild.id)).RetireAuditEnabled()
-
-    async def _set_retire_audit_enabled(self, guild: discord.Guild, enabled: bool):
-        await self.config.custom("Admin", str(guild.id)).RetireAuditEnabled.set(enabled)
+    # Settings

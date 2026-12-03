@@ -36,8 +36,8 @@ The match start and finish come from website webhooks to the bot's local web ser
 | `/devleague status` | anyone | Shows whether you are checked in, plus your Dev League name and tier, from the Dev League API. |
 | `/devleague checkin` | anyone | Checks you in through the Dev League API. |
 | `/devleague checkout` | anyone | Checks you out through the Dev League API. |
-| `/devleague optin` | anyone | Gives you the `Dev League Interest` role and records you in `DevLeagueRoleUsers`. |
-| `/devleague optout` | anyone | Removes the `Dev League Interest` role and records you in `DevLeagueRoleUsers` so it is not added back automatically. |
+| `/devleague optin` | anyone | Gives you the `Dev League Interest` role and records you in `devleague_role_users`. |
+| `/devleague optout` | anyone | Removes the `Dev League Interest` role and records you in `devleague_role_users` so it is not added back automatically. |
 
 Every `/devleague` reply is private. `status`, `checkin` and `checkout` defer before they call the Dev League API, so Discord shows "thinking" while the bot waits. A failure to reach the site (no connection, more than 10 seconds, a 5xx, or a reply that isn't JSON or isn't the expected shape) gets one private red reply: "Couldn't reach the Dev League website. Try again in a moment." An error the site answers with, such as an unknown player, is shown in red with the site's own text.
 
@@ -58,15 +58,15 @@ Every `/devleaguemanager` reply is private. `disable` and `teardown` reply green
 
 ## Configuration
 
-Stored in the Red Config custom group `DevLeague`, keyed by guild ID.
+Settings are stored in PostgreSQL as the `DevLeagueSettings` document ([docs.py](../../rsc/db/settings/docs.py)), one per guild. The members the bot has recorded for the Dev League Interest role are state, one row per (guild, member) in the `devleague_role_users` table through `store.devleague_roles` ([devleague_roles.py](../../rsc/db/state/devleague_roles.py)). Each open match's card and message IDs are state in the `lobbies` and `lobby_dms` tables through `store.lobby_book(LobbyKind.DEV_LEAGUE, LobbyCard)` ([lobbies.py](../../rsc/db/state/lobbies.py)), replacing the Red key `LobbyMessages`. The Red key is the name the settings importer reads from Red's data.
 
-| Key | Default | Set by |
-|---|---|---|
-| `Active` | `False` | `/devleaguemanager enable` / `disable` |
-| `DevLeagueCategory` | `None` (category ID) | `/devleaguemanager category` |
-| `DevLeagueAnnounceChannel` | `None` (channel ID) | `/devleaguemanager announcements` |
-| `DevLeagueRoleUsers` | `None` (list of member IDs) | `/devleague optin` and `/devleague optout` |
-| `LobbyMessages` | `{}` | Written by the lobby runner: match ID to the card and its message IDs, kept until teardown. See [lobbies](./lobbies.md). |
+| Field | Red key | Default | Set by |
+|---|---|---|---|
+| `active` | `Active` | `False` | `/devleaguemanager enable` / `disable` |
+| `category` | `DevLeagueCategory` | `None` (category ID) | `/devleaguemanager category` |
+| `announce_channel` | `DevLeagueAnnounceChannel` | `None` (channel ID) | `/devleaguemanager announcements` |
+| `devleague_role_users` table | `DevLeagueRoleUsers` | no rows | `/devleague optin` and `/devleague optout`, and every automatic grant from sign-up and the daily role sync |
+| `lobbies` and `lobby_dms` tables | `LobbyMessages` | no rows | Written by the lobby runner: the card and its message IDs per match, kept until teardown. See [lobbies](./lobbies.md). |
 
 Roles found by name: `League` (who may join match voice channels) and `Dev League Interest` (the opt-in role). The Dev League API URL is fixed in code as `https://devleague.rscna.com`; there is no setting for it.
 
@@ -82,22 +82,22 @@ Roles found by name: `League` (who may join match voice channels) and `Dev Leagu
   Responses: `400` bad JSON, invalid payload, empty batch, or finished event with no `match_id`; `503` bot not in the guild, or (match route only) Dev League not enabled; `501` any other event type. See [lobbies](./lobbies.md) for the shared handling.
 - **Match voice channels** are named `<tier slug>-<match id>-home` / `-away`, where the slug is the tier lowercased with `+` spelled out (`S+` becomes `splus-101-home`, `B` becomes `b-102-away`). They are capped at 5 users, visible to everyone, joinable only by the League role, and moved into order by tier (S+, S, A, B, ... F, unknown tiers last), then match ID, Home before Away.
 - **Match card** in the configured announcement channel, pinging the players on it, plus an urgent DM per player through the shared DM queue (see [utils](./utils.md)). The Final card has no score: Dev League does not fetch one.
-- **Dev League Interest role elsewhere.** Sign-up, cut and role sync code in [members](./members.md), [transactions](./transactions.md) and [admin](./admin.md) calls `should_get_devleague_role` and adds the role to a player when they are not in `DevLeagueRoleUsers`.
+- **Dev League Interest role elsewhere.** `/signup`, `/permfa` and `/admin members signup` (in [members](./members.md) and [admin](./admin.md)) and the daily role sync ask `claim_devleague_role` in [roles.py](../../rsc/transactions/roles.py) whether to add the role. It reads the member's status from the role table, `planner.RULES` (see [transactions](./transactions.md)). For a status that gives the role (Free Agent, PermFA, a waiver status or Draft Eligible) it records the member in `devleague_role_users`, and the role is added only if that recorded them for the first time. For any other status, such as a rostered player or a PermFA in waiting, it records nothing, so the member still gets the role the first time one of these finds them in a status that gives it. So each member gets the role automatically at most once, and never after `optin` or `optout`. `/admin sync member`, `players`, `freeagent` and `drafteligible` never add the role and record nothing. The cut code in [transactions](./transactions.md) still calls `should_get_devleague_role`, but never adds the role.
 
 ## How it works
 
-- [devleague.py](../../rsc/devleague/devleague.py): `DevLeagueMixIn`, Config registration, the `/devleague` player commands, and the role helpers `add_devleague_role`, `remove_devleague_role` and `should_get_devleague_role`.
-- [manager.py](../../rsc/devleague/manager.py): `DevLeagueManagerMixIn`, the `/devleaguemanager` commands and Config getters/setters. `disable` turns creation off first, then ends open matches with the shared runner's `end_now`. `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py).
+- [devleague.py](../../rsc/devleague/devleague.py): `DevLeagueMixIn`, the `/devleague` player commands, and the role helpers `add_devleague_role`, `remove_devleague_role` and `should_get_devleague_role`.
+- [manager.py](../../rsc/devleague/manager.py): `DevLeagueManagerMixIn`, the `/devleaguemanager` commands and the category and announcement channel lookups. `disable` turns creation off first, then ends open matches with the shared runner's `end_now`. `teardown`'s body and the "Ended ..." reply lines come from [rsc/lobbies/commands.py](../../rsc/lobbies/commands.py).
 - [api.py](../../rsc/devleague/api.py): `GET https://devleague.rscna.com/api/status`, `/api/check_in` and `/api/check_out`, each with `discord_id` as a query parameter. All three go through the shared request helper in [rsc/lobbies/api.py](../../rsc/lobbies/api.py), which honours proxy environment variables, has a 10 second timeout, and turns every failure into `SiteUnavailable`.
 - [models.py](../../rsc/devleague/models.py): `DevLeagueStatus` and `DevLeagueCheckInOut` (an unknown player gets back only `error`), plus aliases showing that match webhooks reuse the combines models.
-- [runner.py](../../rsc/devleague/runner.py): `DevLeague`, the Dev League settings for the shared [`LobbyRunner`](./lobbies.md): Config group, configured announcement channel, slugged channel names, the match link (`https://devleague.rscna.com/match/<id>`), and `sort_key`, which orders the category's game channels by tier, then ID, home before away. The shared runner applies it in one position update once its queue empties.
+- [runner.py](../../rsc/devleague/runner.py): `DevLeague`, the Dev League settings for the shared [`LobbyRunner`](./lobbies.md): lobby kind, configured announcement channel, slugged channel names, the match link (`https://devleague.rscna.com/match/<id>`), and `sort_key`, which orders the category's game channels by tier, then ID, home before away. The shared runner applies it in one position update once its queue empties.
 - [tiers.py](../../rsc/devleague/tiers.py): tier slug, tier rank and channel sort key helpers.
 
 The match card itself and its storage live in [rsc/combines/views.py](../../rsc/combines/views.py) and [rsc/combines/lobby.py](../../rsc/combines/lobby.py), shared with combines. On a Dev League card the title reads "Dev League <tier> Match <id>", there is no "Uploads the replays" note for Away, and the footer has no `/combines lobbyinfo` hint.
 
 ## Gotchas
 
-- `DevLeagueRoleUsers` is only written by `optin` and `optout`. Automatic grants from sign-up, cuts and sync do not record the player, so the role keeps being re-added by those flows until the player runs one of the two commands.
+- The member is recorded before the role is added. If adding the role then fails, or the `Dev League Interest` role does not exist yet, the bot will not try again for that member. `/devleague optin` still works.
 - `optin` and `optout` fail with an unhandled error if no role named `Dev League Interest` exists.
 - Without an announcement channel, matches still get voice channels but no card and no DMs.
 - If the bot restarts during the 30 second grace period, the voice channels stay up. Use `/devleaguemanager teardown`.

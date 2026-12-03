@@ -8,7 +8,7 @@ Everything the bot talks to besides Discord, what it uses each one for, and wher
 | Dev League / Combines website | Combines check-in and lobby lookups; Dev League check-in and status; lobby webhooks into the bot | `/combinemanager api` per guild; Dev League URL hard-coded | [combines](modules/combines.md), [devleague](modules/devleague.md), [lobbies](modules/lobbies.md) |
 | ballchasing.com | Uploading match replays into groups, deduplicating them, linking results | `/ballchasing key`, `/ballchasing toplevelgroup` per guild | [ballchasing](modules/ballchasing.md) |
 | OpenAI | The rules assistant (`/ask`, mentions) and ticket summaries | `/llm apikey`, `/llm organization` per guild | [llm](modules/llm.md) |
-| Sentry | Error reporting from the production bot | `SENTRY_DSN` environment variable on the host | [rsc/\_\_init\_\_.py](../rsc/__init__.py) |
+| Sentry | Error reporting from the production bot | `SENTRY_DSN` environment variable on the host | [rsc/sentry.py](../rsc/sentry.py) |
 
 ## RSC website API
 
@@ -24,7 +24,7 @@ Everything the bot talks to besides Discord, what it uses each one for, and wher
 
 Combines and Dev League run on `devleague.rscna.com`, a separate site from the main RSC website.
 
-- **Into the bot:** when a lobby starts or a game finishes, the site posts to the bot's web server: `/combines_match`, `/combines_event`, `/devleague_match`, `/devleague_event` on `localhost:8008`. These routes have no authentication, so the port must not be exposed publicly. See [lobbies](modules/lobbies.md) and [Deployment: network](deployment.md#network-and-the-webhook-server).
+- **Into the bot:** when a lobby starts or a game finishes, the site posts to the bot's web server: `/combines_match`, `/combines_event`, `/devleague_match`, `/devleague_event` on `localhost:8008`. These routes have no authentication, so the port must not be exposed publicly. See [lobbies](modules/lobbies.md) and [Deployment: network](deployment.md#network).
 - **From the bot:** Combines calls `check_in`, `check_out`, `active` and `lobby/<id>` on the URL set with `/combinemanager api`. Dev League calls `/api/status`, `/api/check_in` and `/api/check_out` on the hard-coded `https://devleague.rscna.com`.
 - Sample webhook payloads for testing are in [data/combines/](../data/combines/) and [data/devleague/](../data/devleague/).
 
@@ -40,15 +40,15 @@ Combines and Dev League run on `devleague.rscna.com`, a separate site from the m
 - **Client:** the official `openai` Python SDK, default endpoint.
 - **Auth:** an API key per guild (`/llm apikey`), plus an organization (`/llm organization`) for ticket summaries.
 - **Calls:** the Responses API for the rules assistant and its rules sub-agent (`store=False`), Chat Completions for `/llm summarize`. Models are set in [rsc/llm/config.py](../rsc/llm/config.py).
-- **Data:** questions and the rule text and league data the assistant looks up are sent to OpenAI. This is stated in the cog's end-user data statement in [rsc/info.json](../rsc/info.json).
+- **Data:** questions and the rule text and league data the assistant looks up are sent to OpenAI.
 - **Cost control:** per-user cooldown and daily caps, a per-guild daily cap, and token ceilings per question. See [llm](modules/llm.md).
 
 ## Sentry
 
-- **Client:** the `sentry-sdk` Python package, started in `init_sentry()` in [rsc/\_\_init\_\_.py](../rsc/__init__.py) when the cog loads.
+- **Client:** the `sentry-sdk` Python package, started by `init_sentry()` in [rsc/sentry.py](../rsc/sentry.py) when the process starts.
 - **Project:** `rsc-discord-bot` in the `individual-s2` Sentry organization.
-- **Enabled by:** the `SENTRY_DSN` environment variable. Only the production host sets it, so dev instances report nothing. `SENTRY_ENVIRONMENT` overrides the environment tag (default `production`), and `SENTRY_RELEASE` sets the release if you want issues tied to a deploy.
-- **What it reports:** errors only, no tracing. Every error-level log record becomes an event, which covers command and slash command errors (Red logs them with `log.exception`), task loop failures and failures the cog logs itself. Info and warning lines go along as breadcrumbs. Debug lines, which carry full LLM payloads, are never sent.
+- **Enabled by:** the `SENTRY_DSN` process setting, from the environment or `.env`. Only the production host sets it, so dev instances report nothing. `SENTRY_ENVIRONMENT` overrides the environment tag (default `production`), and `SENTRY_RELEASE` sets the release if you want issues tied to a deploy.
+- **What it reports:** errors only, no tracing. Every error-level log record becomes an event, which covers slash command errors (the command tree in [rsc/tree.py](../rsc/tree.py) logs each one with its traceback), task loop failures and failures the bot logs itself. Info and warning lines go along as breadcrumbs. Debug lines, which carry full LLM payloads, are never sent.
 - **OpenAI integration:** turned off. It reports every failed OpenAI call as unhandled, even when the llm module catches it and answers the user.
 - **Data:** `send_default_pii` and `data_collection` are left unset, so Sentry doesn't attach user IPs or request bodies. Stack frame locals are sent, with the variables that hold API keys (`key`, `openai_key`, `auth_key`, plus Sentry's default list) replaced by `[Filtered]`. Exception messages and log lines are sent as written.
 

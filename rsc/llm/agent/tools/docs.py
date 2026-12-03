@@ -13,7 +13,7 @@ from rsc.llm.agent.context import AgentContext
 from rsc.llm.agent.format import clamp
 from rsc.llm.agent.registry import tool
 
-log = logging.getLogger("red.rsc.llm.agent.docs")
+log = logging.getLogger("rsc.llm.agent.docs")
 
 RESOURCES_PATH = Path(__file__).parent.parent.parent.parent / "resources"
 

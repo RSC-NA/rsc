@@ -1,5 +1,6 @@
 """Run a Discord sync as one job: one per guild at a time, a failure per member, progress in one message."""
 
+import io
 import logging
 import time
 from collections.abc import Awaitable, Callable, Generator, Sequence
@@ -17,7 +18,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.transactions.writer import PlannedEdit, SyncKind, SyncStats, dry_run, member_visited
 from rsc.utils.utils import NICKNAME_MAX_LENGTH
 
-logger = logging.getLogger("red.rsc.admin.sync_job")
+logger = logging.getLogger("rsc.admin.sync_job")
 log = GuildLogAdapter(logger)
 
 RowT = TypeVar("RowT")
@@ -26,9 +27,8 @@ PROGRESS_INTERVAL_S = 15.0
 FAILURES_SHOWN = 20
 # Keeps 20 failures and the rest of the card inside Discord's 4,000 characters of text per message.
 FAILURE_REASON_LIMIT = 120
-EDITS_PER_PAGE = 10
-PAGES_TIMEOUT_S = 900.0
 NO_PINGS = discord.AllowedMentions.none()
+MISSING_FILENAME = "not-in-server.txt"
 
 TITLES: dict[SyncKind, str] = {
     SyncKind.NIGHTLY: "Nightly Sync",
@@ -75,13 +75,22 @@ class Failure:
 
 
 @dataclass(frozen=True)
+class MissingPlayer:
+    """A league player the API lists whose Discord account is not in the server."""
+
+    discord_id: int | None
+    name: str
+    status: str
+
+
+@dataclass(frozen=True)
 class SyncReport:
     kind: SyncKind
     dry_run: bool
     cancelled: bool
     checked: int
     total: int
-    skipped: int
+    missing: tuple[MissingPlayer, ...]
     changed: int
     requests: int
     failures: tuple[Failure, ...]
@@ -108,7 +117,8 @@ class SyncJob(Generic[RowT]):
     """Sync each (member, row) pair in turn. A member who fails is recorded and the job goes on to the next.
 
     `sync_member` plans the member's roles and nickname and writes them through
-    the writer. In a dry run the writer records each write instead of sending it.
+    the writer. In a dry run the writer records each write instead of sending it, and the job
+    logs each one at DEBUG.
     """
 
     def __init__(
@@ -119,7 +129,7 @@ class SyncJob(Generic[RowT]):
         sync_member: Callable[[discord.Member, RowT], Awaitable[object]],
         *,
         dry_run: bool = False,
-        skipped: int = 0,
+        missing: Sequence[MissingPlayer] = (),
         clock: Callable[[], float] = time.monotonic,
     ):
         self.kind = kind
@@ -127,7 +137,7 @@ class SyncJob(Generic[RowT]):
         self.targets = targets
         self.sync_member = sync_member
         self.dry_run = dry_run
-        self.skipped = skipped
+        self.missing = tuple(missing)
         self.clock = clock
 
     async def run(self, stats: SyncStats, progress: "SyncProgress | None" = None) -> SyncReport:
@@ -157,6 +167,9 @@ class SyncJob(Generic[RowT]):
                 if progress:
                     await progress.update(checked, len(self.targets), len(failures))
 
+        for edit in planned:
+            log.debug("Dry run. %s", describe_edit(edit), guild=self.guild)
+
         # The writer counts a member whose nickname Discord refused, after their roles were written.
         for member_id in sorted(stats.failed - failures.keys()):
             failures[member_id] = Failure(member_id, NICKNAME_REFUSED)
@@ -167,7 +180,7 @@ class SyncJob(Generic[RowT]):
             cancelled=cancelled,
             checked=checked,
             total=len(self.targets),
-            skipped=self.skipped,
+            missing=self.missing,
             changed=len(stats.changed),
             requests=sum(stats.requests.values()),
             failures=tuple(failures.values()),
@@ -243,14 +256,13 @@ class SyncProgress(ui.LayoutView):
         await interaction.response.edit_message(view=self, allowed_mentions=NO_PINGS)
 
     async def finish(self, report: SyncReport) -> None:
-        """Turn the progress message into the summary card, then post a dry run's changes below it."""
+        """Turn the progress message into the summary card, then post the players who are not in the server as a file."""
         self.stop()
         card = summary_card(report, self.starter_mention)
         if not await self._edit(card) and self.message is not None:
             await self._send(self.message.channel, card)
-        if report.planned and self.message is not None:
-            pages = PlannedEditPages(report.planned, self.starter_id)
-            pages.message = await self._send(self.message.channel, pages)
+        if report.missing and self.message is not None:
+            await self._send(self.message.channel, missing_card(len(report.missing)), missing_file(report.missing))
 
     async def _edit(self, view: ui.LayoutView) -> bool:
         if self.message is None:
@@ -263,8 +275,10 @@ class SyncProgress(ui.LayoutView):
         return True
 
     @staticmethod
-    async def _send(channel: discord.abc.Messageable, view: ui.LayoutView) -> discord.Message | None:
+    async def _send(channel: discord.abc.Messageable, view: ui.LayoutView, file: discord.File | None = None) -> discord.Message | None:
         try:
+            if file is not None:
+                return await channel.send(view=view, files=[file], allowed_mentions=NO_PINGS)
             return await channel.send(view=view, allowed_mentions=NO_PINGS)
         except discord.HTTPException as exc:
             log.warning("Could not post a sync message: %s", exc)
@@ -295,8 +309,8 @@ def summary_card(report: SyncReport, started_by: str, *, subject: str | None = N
     else:
         counts = [f"**Changed** {report.changed}", f"**Discord requests** {report.requests}"]
     counts.append(f"**Failed** {len(report.failures)}")
-    if report.skipped:
-        counts.append(f"**Not in this server** {report.skipped}")
+    if report.missing:
+        counts.append(f"**Not in this server** {len(report.missing)}")
     counts.append(f"**Took** {_duration(report.elapsed_s)}")
 
     if report.failures or report.cancelled:
@@ -324,68 +338,41 @@ def summary_card(report: SyncReport, started_by: str, *, subject: str | None = N
     return view
 
 
+def missing_text(missing: Sequence[MissingPlayer]) -> str:
+    """The file's text. One line a player, by name, with the Discord ID first so a line can be found by it."""
+    rows = [(str(player.discord_id or "none"), player.status, player.name) for player in sorted(missing, key=lambda m: m.name.casefold())]
+    header = ("Discord ID", "Status", "Name")
+    id_width, status_width = (max(len(row[column]) for row in [header, *rows]) for column in (0, 1))
+    lines = [f"{discord_id:<{id_width}}  {status:<{status_width}}  {name}" for discord_id, status, name in [header, *rows]]
+    return "\n".join([f"League players not in this server: {len(rows)}", "", *lines, ""])
+
+
+def missing_file(missing: Sequence[MissingPlayer]) -> discord.File:
+    return discord.File(io.BytesIO(missing_text(missing).encode("utf-8")), filename=MISSING_FILENAME)
+
+
+def missing_card(count: int) -> ui.LayoutView:
+    """The message that carries the file. It is sent with `missing_file()` attached."""
+    view = ui.LayoutView(timeout=None)
+    view.add_item(
+        ui.Container(
+            ui.TextDisplay(f"### Not in this server ({count})\nLeague players whose Discord account is not in this server."),
+            ui.File(f"attachment://{MISSING_FILENAME}"),
+        )
+    )
+    return view
+
+
 def describe_edit(edit: PlannedEdit) -> str:
-    lines = [f"<@{edit.member_id}>"]
+    """One log line for a write a dry run recorded."""
+    parts = [f"Member {edit.member_id}."]
     if edit.added:
-        lines.append("Adds " + ", ".join(escape_markdown(name) for name in edit.added))
+        parts.append(f"Adds {', '.join(edit.added)}.")
     if edit.removed:
-        lines.append("Removes " + ", ".join(escape_markdown(name) for name in edit.removed))
+        parts.append(f"Removes {', '.join(edit.removed)}.")
     if edit.nick is not None:
-        lines.append(f"Nickname {escape_markdown(edit.old_nick)} → {escape_markdown(edit.nick)}")
-    return _clip("\n".join(lines), 340)
-
-
-class _PageButton(ui.Button["PlannedEditPages"]):
-    def __init__(self, label: str, step: int):
-        super().__init__(label=label, style=discord.ButtonStyle.secondary)
-        self.step = step
-
-    async def callback(self, interaction: discord.Interaction):
-        if self.view is not None:
-            await self.view.turn(interaction, self.step)
-
-
-class PlannedEditPages(ui.LayoutView):
-    """A dry run's changes, `EDITS_PER_PAGE` members a page."""
-
-    def __init__(self, planned: Sequence[PlannedEdit], starter_id: int, timeout: float = PAGES_TIMEOUT_S):
-        super().__init__(timeout=timeout)
-        self.pages = [planned[i : i + EDITS_PER_PAGE] for i in range(0, len(planned), EDITS_PER_PAGE)]
-        self.page = 0
-        self.starter_id = starter_id
-        self.message: discord.Message | None = None
-        self.body = ui.TextDisplay("")
-        self.previous = _PageButton("Previous", -1)
-        self.next = _PageButton("Next", 1)
-        self.buttons = ui.ActionRow(self.previous, self.next)
-        self.container = ui.Container(self.body, accent_colour=discord.Colour.blue())
-        if len(self.pages) > 1:
-            self.container.add_item(self.buttons)
-        self.add_item(self.container)
-        self._render()
-
-    def _render(self) -> None:
-        entries = "\n\n".join(describe_edit(edit) for edit in self.pages[self.page])
-        self.body.content = f"### What a live run would change\n{entries}\n-# Page {self.page + 1} of {len(self.pages)}"
-        self.previous.disabled = self.page == 0
-        self.next.disabled = self.page == len(self.pages) - 1
-
-    async def turn(self, interaction: discord.Interaction, step: int) -> None:
-        if not may_control(interaction, self.starter_id):
-            await interaction.response.send_message("Run the dry run yourself to page through it.", ephemeral=True)
-            return
-        self.page = max(0, min(self.page + step, len(self.pages) - 1))
-        self._render()
-        await interaction.response.edit_message(view=self, allowed_mentions=NO_PINGS)
-
-    async def on_timeout(self) -> None:
-        if self.message is None or len(self.pages) < 2:
-            return
-        self.container.remove_item(self.buttons)
-        try:
-            await self.message.edit(view=self, allowed_mentions=NO_PINGS)
-        except discord.HTTPException as exc:
-            log.debug("Could not remove the dry run page buttons: %s", exc)
+        parts.append(f"Nickname {edit.old_nick!r} to {edit.nick!r}.")
+    return " ".join(parts)
 
 
 def already_running_text(holder: SyncHolder) -> str:

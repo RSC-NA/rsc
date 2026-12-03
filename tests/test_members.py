@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
+from tests.memory_store import api_bot
 from rscapi.models.ban_kind_enum import BanKindEnum
 from rscapi.models.ban_state_enum import BanStateEnum
 from rscapi.models.error_code_enum import ErrorCodeEnum
@@ -61,7 +62,7 @@ class TestLeaguePlayerFromMember:
         lp.league.id = 1
         member = MagicMock(spec=Member)
         member.player_leagues = [lp]
-        mixin = _create_mixin(_league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, url=None, league=1))
 
         result = await mixin.league_player_from_member(mock_guild, member)
         assert result is lp
@@ -72,7 +73,7 @@ class TestLeaguePlayerFromMember:
         lp.league.id = 99
         member = MagicMock(spec=Member)
         member.player_leagues = [lp]
-        mixin = _create_mixin(_league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, url=None, league=1))
 
         result = await mixin.league_player_from_member(mock_guild, member)
         assert result is None
@@ -80,7 +81,7 @@ class TestLeaguePlayerFromMember:
     async def test_returns_none_when_no_player_leagues(self, mock_guild):
         member = MagicMock(spec=Member)
         member.player_leagues = None
-        mixin = _create_mixin(_league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, url=None, league=1))
 
         result = await mixin.league_player_from_member(mock_guild, member)
         assert result is None
@@ -88,7 +89,7 @@ class TestLeaguePlayerFromMember:
     async def test_returns_none_when_empty_leagues(self, mock_guild):
         member = MagicMock(spec=Member)
         member.player_leagues = []
-        mixin = _create_mixin(_league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, url=None, league=1))
 
         result = await mixin.league_player_from_member(mock_guild, member)
         assert result is None
@@ -101,9 +102,9 @@ class TestMembersApi:
     async def test_returns_members(self, mock_guild):
         resp = MagicMock()
         resp.results = [MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_list.return_value = resp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -114,9 +115,9 @@ class TestMembersApi:
         assert len(result) == 1
 
     async def test_raises_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -132,11 +133,10 @@ class TestSignupApi:
     async def test_signup_returns_league_player(self, mock_guild, mock_member):
         lp = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_signup_create.return_value = lp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -157,11 +157,10 @@ class TestSignupApi:
 
     async def test_signup_raises_rsc_exception(self, mock_guild, mock_member):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_signup_create.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -185,9 +184,9 @@ class TestSignupApi:
 class TestCreateMemberApi:
     async def test_creates_member(self, mock_guild, mock_member):
         created = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_create.return_value = created
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -198,9 +197,9 @@ class TestCreateMemberApi:
         assert result is created
 
     async def test_raises_rsc_exception(self, mock_guild, mock_member):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_create.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -214,9 +213,9 @@ class TestCreateMemberApi:
 
 class TestDeleteMemberApi:
     async def test_deletes_member(self, mock_guild, mock_member):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_destroy.return_value = None
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -227,9 +226,9 @@ class TestDeleteMemberApi:
         mock_api.members_destroy.assert_awaited_once_with(mock_member.id)
 
     async def test_raises_rsc_exception(self, mock_guild, mock_member):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_destroy.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -244,9 +243,9 @@ class TestDeleteMemberApi:
 class TestChangeMemberNameApi:
     async def test_changes_name(self, mock_guild):
         updated = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_name_change_partial_update.return_value = updated
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -257,9 +256,9 @@ class TestChangeMemberNameApi:
         assert result is updated
 
     async def test_raises_rsc_exception(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_name_change_partial_update.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -269,9 +268,9 @@ class TestChangeMemberNameApi:
 
     async def test_sends_executor_when_provided(self, mock_guild):
         """The admin who ran the command is attributed, not the bot's API key."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -286,9 +285,9 @@ class TestChangeMemberNameApi:
 
     async def test_omits_executor_when_absent(self, mock_guild):
         """An explicit null would override the API-side default of the caller."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -308,11 +307,10 @@ class TestPlayerStatsApi:
     async def test_returns_stats(self, mock_guild, mock_member):
         stats = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_stats_retrieve.return_value = stats
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -325,11 +323,10 @@ class TestPlayerStatsApi:
     async def test_postseason_stats(self, mock_guild, mock_member):
         stats = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_stats_retrieve.return_value = stats
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -351,11 +348,10 @@ class TestDeclareIntentApi:
     async def test_declares_intent(self, mock_guild, mock_member):
         deleted = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_intent_to_play_create.return_value = deleted
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -368,11 +364,10 @@ class TestDeclareIntentApi:
     async def test_declares_intent_with_int_member(self, mock_guild):
         deleted = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_intent_to_play_create.return_value = deleted
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -393,11 +388,10 @@ class TestActivityCheckApi:
     async def test_activity_check(self, mock_guild, mock_member, mock_executor):
         check = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_activity_check_create.return_value = check
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -419,9 +413,9 @@ class TestActivityCheckApi:
 class TestTransferMembershipApi:
     async def test_transfers(self, mock_guild, mock_member):
         transferred = MagicMock()
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_transfer_account_create.return_value = transferred
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -437,11 +431,11 @@ class TestTransferMembershipApi:
 
 def _members_api_mixin(mock_guild):
     """A mixin and the MembersApi double that records what each wrapper sends."""
-    return _create_mixin(_api_conf={mock_guild.id: MagicMock()}), AsyncMock()
+    return _create_mixin(bot=api_bot(mock_guild.id)), AsyncMock()
 
 
 async def _with_members_api(mock_api, call):
-    with patch("rsc.abc.ApiClient") as mock_client:
+    with patch("rsc.api.ApiClient") as mock_client:
         mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
         mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
         with patch("rsc.members.members.MembersApi", return_value=mock_api):
@@ -491,9 +485,9 @@ class TestBanApi:
 class TestNameHistoryApi:
     async def test_returns_history(self, mock_guild, mock_member):
         history = [MagicMock(), MagicMock()]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             resp = MagicMock()
             resp.results = history
@@ -513,11 +507,10 @@ class TestMakeLeaguePlayerApi:
     async def test_makes_player(self, mock_guild, mock_member):
         lp = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_make_player_create.return_value = lp
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -536,11 +529,10 @@ class TestMakeLeaguePlayerApi:
 
     async def test_raises_rsc_exception(self, mock_guild, mock_member):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_make_player_create.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -563,11 +555,10 @@ class TestDropPlayerFromLeagueApi:
     async def test_drops_player(self, mock_guild, mock_member):
         dropped = MagicMock()
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_member_league_drop_create.return_value = dropped
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -579,11 +570,10 @@ class TestDropPlayerFromLeagueApi:
 
     async def test_raises_rsc_exception(self, mock_guild, mock_member):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_member_league_drop_create.side_effect = api_exception(400, "Bad")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -609,9 +599,9 @@ class TestMemberElevatedRolesApi:
         name raises a pydantic ValidationError, not an ApiException, so it
         escapes the wrapper's error handling entirely."""
         roles = [_elevated_role(position="NUMS")]
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 42})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=42))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_elevated_roles_list.return_value = roles
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -627,15 +617,15 @@ class TestMemberElevatedRolesApi:
         server ignores unknown params and answers 200 with the *unfiltered*
         list, so a leftover caller would silently get every staff row back.
         Keeping the kwarg off the signature turns that into a TypeError here."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 42})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=42))
 
         with pytest.raises(TypeError):
             await mixin.member_elevated_roles(mock_guild, 1234, agm=True)
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _league={mock_guild.id: 42})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, league=42))
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_elevated_roles_list.side_effect = api_exception(500, "Error")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -650,12 +640,11 @@ class TestCreateElevatedRoleApi:
         that GM/AGM rows used to be."""
         created = MagicMock(spec=Member)
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _elevated_role_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_elevated_roles_create.return_value = created
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -677,7 +666,7 @@ class TestCreateElevatedRoleApi:
     async def test_rejects_removed_agm_arguments(self, mock_guild, mock_member, mock_executor):
         """Pydantic silently discards unknown kwargs on the input model, so an
         `agm=True` left behind would post a bare staff grant instead of failing."""
-        mixin = _create_mixin(_league={mock_guild.id: 1})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id, url=None, league=1))
 
         with pytest.raises(TypeError):
             await mixin.create_elevated_role(
@@ -686,12 +675,11 @@ class TestCreateElevatedRoleApi:
 
     async def test_sends_position_code_when_provided(self, mock_guild, mock_member, mock_executor):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _elevated_role_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -703,12 +691,11 @@ class TestCreateElevatedRoleApi:
 
     async def test_accepts_raw_discord_ids(self, mock_guild):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _elevated_role_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -722,12 +709,11 @@ class TestCreateElevatedRoleApi:
     async def test_invalidates_elevated_role_cache(self, mock_guild, mock_member, mock_executor):
         cache = {mock_guild.id: {mock_member.id: (9e9, frozenset({"NUMS"})), 999: (9e9, frozenset())}}
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _elevated_role_cache=cache,
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -739,12 +725,11 @@ class TestCreateElevatedRoleApi:
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild, mock_member, mock_executor):
         mixin = _create_mixin(
-            _api_conf={mock_guild.id: MagicMock()},
-            _league={mock_guild.id: 1},
+            bot=api_bot(mock_guild.id, league=1),
             _elevated_role_cache={},
         )
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_elevated_roles_create.side_effect = api_exception(403, "Forbidden")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -759,9 +744,9 @@ class TestDeleteElevatedRoleApi:
         backwards. Transposing them hits /members/<role_id>/elevated_roles/<discord_id>/,
         which the server answers with a 404 or a 500 rather than an error the
         bot can explain."""
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _elevated_role_cache={})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id), _elevated_role_cache={})
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -772,9 +757,9 @@ class TestDeleteElevatedRoleApi:
 
     async def test_invalidates_elevated_role_cache(self, mock_guild):
         cache = {mock_guild.id: {555: (9e9, frozenset({"NUMS"}))}}
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _elevated_role_cache=cache)
+        mixin = _create_mixin(bot=api_bot(mock_guild.id), _elevated_role_cache=cache)
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
@@ -784,9 +769,9 @@ class TestDeleteElevatedRoleApi:
         assert 555 not in cache[mock_guild.id]
 
     async def test_raises_rsc_exception_on_api_error(self, mock_guild):
-        mixin = _create_mixin(_api_conf={mock_guild.id: MagicMock()}, _elevated_role_cache={})
+        mixin = _create_mixin(bot=api_bot(mock_guild.id), _elevated_role_cache={})
 
-        with patch("rsc.abc.ApiClient") as mock_client:
+        with patch("rsc.api.ApiClient") as mock_client:
             mock_api = AsyncMock()
             mock_api.members_elevated_roles_destroy.side_effect = api_exception(404, "Not Found")
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
@@ -900,7 +885,7 @@ class TestIntentToPlayFlowSync:
         name = "a" * 30
         member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick=name)
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.members"):
+        with caplog.at_level(logging.WARNING, logger="rsc.members"):
             interaction = await _declare(_intent_mixin(league_player(Status.DRAFT_ELIGIBLE, name=name)), member, returning=True)
 
         assert const.DRAFT_ELIGIBLE in role_names(member)
@@ -931,7 +916,7 @@ class TestIntentToPlayFlowSync:
         member = sync_member(sync_guild(), held=ROSTERED_ROLES, nick="OCE | nickm")
         mixin = _intent_mixin(None, effective_player=AsyncMock(side_effect=ConnectionResetError("Connection reset by peer")))
 
-        with caplog.at_level(logging.WARNING, logger="red.rsc.members"):
+        with caplog.at_level(logging.WARNING, logger="rsc.members"):
             interaction = await _declare(mixin, member, returning=False)
 
         assert _reply_title(interaction) == "## Intent to Play Declared"
@@ -970,13 +955,13 @@ EPIC_TRACKER = "https://rocketleague.tracker.network/rocket-league/profile/epic/
 
 def _signup_mixin(**attrs):
     defaults = {
-        "_league": {GUILD_ID: 1},
+        "bot": api_bot(GUILD_ID, url=None, league=1),
         "members": AsyncMock(return_value=[]),
         "create_member": AsyncMock(),
         "trackers": AsyncMock(return_value=[]),
-        "signup": AsyncMock(return_value=MagicMock()),
-        "permfa_signup": AsyncMock(return_value=MagicMock()),
-        "should_get_devleague_role": AsyncMock(return_value=False),
+        "signup": AsyncMock(return_value=league_player(Status.DRAFT_ELIGIBLE)),
+        "permfa_signup": AsyncMock(return_value=league_player(Status.PERMFA_W)),
+        "store": MagicMock(devleague_roles=MagicMock(mark=AsyncMock(return_value=False))),
         "member_bans": AsyncMock(return_value=[]),
     }
     defaults.update(attrs)
@@ -1015,6 +1000,36 @@ async def _run_flow(mixin, mock_guild, mock_member, flow, banner=None, banner_er
 
 
 class TestSignupFlow:
+    async def test_grants_the_dev_league_role_once_per_career(self, store, mock_guild, mock_member):
+        """AUDIT H-7. The grant used to go unrecorded, so every later sync granted it again."""
+        mixin = _signup_mixin(store=store)
+        update = AsyncMock()
+
+        for _ in range(2):
+            with (
+                patch("rsc.members.members.SignupFlowView", return_value=_flow_mock(SignupKind.FREE_AGENT)),
+                patch("rsc.members.members.update_league_player_discord", update),
+                patch("rsc.members.members.signup_banner_file", AsyncMock(return_value=None)),
+            ):
+                await mixin._signup_flow(MagicMock(), mock_guild, mock_member, SignupContext(season_number=24))
+
+        assert [c.kwargs["devleague"] for c in update.await_args_list] == [True, False]
+
+    async def test_a_sign_up_whose_status_gives_no_dev_league_role_records_no_grant(self, store, mock_guild, mock_member):
+        """Recorded without the role, the member would not get it when they later become a PermFA."""
+        mixin = _signup_mixin(store=store)
+        update = AsyncMock()
+
+        with (
+            patch("rsc.members.members.SignupFlowView", return_value=_flow_mock(SignupKind.PERMFA)),
+            patch("rsc.members.members.update_league_player_discord", update),
+            patch("rsc.members.members.signup_banner_file", AsyncMock(return_value=None)),
+        ):
+            await mixin._signup_flow(MagicMock(), mock_guild, mock_member, SignupContext(season_number=24))
+
+        assert [c.kwargs["devleague"] for c in update.await_args_list] == [False]
+        assert not await store.devleague_roles.contains(mock_guild.id, mock_member.id)
+
     async def test_signup_sends_parsed_trackers_and_banner(self, mock_guild, mock_member):
         mixin = _signup_mixin()
         flow = _flow_mock(SignupKind.FREE_AGENT)

@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, cast
 import discord
 
 from rsc.const import DEFAULT_MODMAIL_BOT_ID, DEFAULT_TIMEOUT, RSC_COG_NAME
+from rsc.db import AdminSettings
+from rsc.db.state.permfa import PollResponse
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     GreenEmbed,
@@ -25,7 +27,7 @@ from rsc.views import (
 )
 
 if TYPE_CHECKING:
-    from redbot.core.bot import Red
+    from rsc.bot import RSCBot
 
     from rsc.abc import RSCMixIn
 
@@ -34,7 +36,7 @@ if TYPE_CHECKING:
     from rsc.admin.admin import AdminMixIn
     from rsc.admin.permfa_poll import AdminPermFAPollMixIn
 
-log = logging.getLogger("red.rsc.admin.views")
+log = logging.getLogger("rsc.admin.views")
 
 
 class CreateState(IntEnum):
@@ -162,7 +164,7 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
             returning=match["returning"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge before anything else. Every branch below hits the RSC API,
         # which can easily exceed the 3 second initial response deadline.
         await interaction.response.defer()
@@ -177,7 +179,7 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._late_error() if self.declared else self._player_error())
 
-    async def _declare(self, interaction: discord.Interaction["Red"]):
+    async def _declare(self, interaction: discord.Interaction["RSCBot"]):
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
         guild = bot.get_guild(self.guild_id)
@@ -189,10 +191,8 @@ class IntentDMButton(discord.ui.DynamicItem[discord.ui.Button], template=INTENT_
         # Reads config only, so it is safe before the API readiness check below
         modmail = modmail_reference(await cog._get_modmail_bot(guild))
 
-        # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
-        # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException. Same guard as `rsc.decorator.apicall`.
-        if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
+        # The API wrappers raise KeyError for an unconfigured guild, not RscException.
+        if not (cog.bot.api.has_api(guild.id) and cog.bot.api.has_league(guild.id)):
             log.warning(f"[{guild.name}] [Intent DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))
 
@@ -341,7 +341,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
     anything per message, and buttons survive a restart.
 
     The season in the custom_id does NOT decide whether the check is still
-    running - it only identifies which prompt was clicked. `ActivityCheckMsgId`
+    running - it only identifies which prompt was clicked. `activity_check_msg_id`
     is the authority on that.
     """
 
@@ -377,7 +377,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
             active=match["active"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge before anything else. Every branch below hits the RSC API,
         # which can easily exceed the 3 second initial response deadline.
         await interaction.response.defer()
@@ -392,7 +392,7 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._late_error() if self.submitted else self._player_error())
 
-    async def _submit(self, interaction: discord.Interaction["Red"]):
+    async def _submit(self, interaction: discord.Interaction["RSCBot"]):
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
         guild = bot.get_guild(self.guild_id)
@@ -404,16 +404,14 @@ class ActivityCheckDMButton(discord.ui.DynamicItem[discord.ui.Button], template=
         # Reads config only, so it is safe before the API readiness check below
         modmail = modmail_reference(await cog._get_modmail_bot(guild))
 
-        # The API wrappers index `_api_conf`/`_league` directly, so an unconfigured
-        # guild - or one clicked before `setup()` finished after a restart - would
-        # raise KeyError rather than RscException. Same guard as `rsc.decorator.apicall`.
-        if not (cog._api_conf.get(guild.id) and cog._league.get(guild.id)):
+        # The API wrappers raise KeyError for an unconfigured guild, not RscException.
+        if not (cog.bot.api.has_api(guild.id) and cog.bot.api.has_league(guild.id)):
             log.warning(f"[{guild.name}] [Activity DM] Guild is not configured for API access")
             return await self._retry(interaction, self._player_error(modmail))
 
         # An ended check clears the stored message id. That, not the season in the
         # custom_id, is what says whether submissions are still accepted.
-        if not await cog._get_activity_check_msg_id(guild):
+        if not cog.store.settings.get(AdminSettings, guild.id).activity_check_msg_id:
             return await self._finish(
                 interaction,
                 OrangeEmbed(
@@ -598,7 +596,7 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
             yes=match["choice"] == "yes",
         )
 
-    async def callback(self, interaction: discord.Interaction["Red"]):
+    async def callback(self, interaction: discord.Interaction["RSCBot"]):
         # Acknowledge first. Recording the answer takes a lock shared with the
         # DM queue and the close sweep, which may briefly hold it.
         await interaction.response.defer()
@@ -613,9 +611,9 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
             with contextlib.suppress(discord.HTTPException):
                 await self._retry(interaction, self._player_error())
 
-    async def _respond(self, interaction: discord.Interaction["Red"]):
+    async def _respond(self, interaction: discord.Interaction["RSCBot"]):
         # Runtime import: `rsc.admin.permfa_poll` imports this module
-        from rsc.admin.permfa_poll import PREVIEW_POLL_ID, PollResponse  # noqa: PLC0415
+        from rsc.admin.permfa_poll import PREVIEW_POLL_ID  # noqa: PLC0415
 
         bot = interaction.client
         raw_cog = bot.get_cog(RSC_COG_NAME)
@@ -637,7 +635,6 @@ class PermFAPollButton(discord.ui.DynamicItem[discord.ui.Button], template=PERMF
 
             result = await cog.permfa_poll_click(
                 guild,
-                tier_id=self.tier_id,
                 poll_id=self.poll_id,
                 user_id=interaction.user.id,
                 response=response,

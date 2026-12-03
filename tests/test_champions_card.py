@@ -5,6 +5,7 @@ import discord
 import pytest
 from discord import ui
 
+from tests.memory_store import api_bot
 from rsc.ballchasing import ballchasing as bc
 from rsc.ballchasing.ballchasing import BallchasingMixIn, PrerenderedBanner
 from rsc.ballchasing.views import ChampionsCard, MatchResultCard
@@ -86,8 +87,7 @@ def _mixin(**attrs) -> BallchasingMixIn:
     finally:
         BallchasingMixIn.__abstractmethods__ = saved
     defaults = {
-        "_api_conf": {GUILD_ID: MagicMock(host="https://www.rscna.com/api/v1")},
-        "_league": {GUILD_ID: LEAGUE_ID},
+        "bot": api_bot(GUILD_ID, url="https://www.rscna.com/api/v1", league=LEAGUE_ID),
         "season_id_for_number": AsyncMock(return_value=11),
         "franchises": AsyncMock(return_value=[MagicMock(id=5)]),
         "franchise_logo": AsyncMock(return_value="https://cdn.example/logo.png"),

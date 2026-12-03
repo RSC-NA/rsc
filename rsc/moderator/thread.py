@@ -1,25 +1,19 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
+from rsc.db import ThreadGroup, ThreadSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
-from rsc.types import ModThreadSettings, ThreadGroup
 
-log = logging.getLogger("red.rsc.moderator")
-
-
-defaults_guild = ModThreadSettings(PrimaryCategory=None, ManagementRole=None, Groups={})
+log = logging.getLogger("rsc.moderator")
 
 
 class ThreadMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing ThreadMixIn")
 
-        # Prepare configuration group
-        self.config.init_custom("Thread", 1)
-        self.config.register_custom("Thread", **defaults_guild)
         super().__init__()
 
     # Autocomplete
@@ -28,7 +22,7 @@ class ThreadMixIn(RSCMixIn):
         if not interaction.guild:
             return []
 
-        group_list = await self._get_groups(interaction.guild)
+        group_list = self.store.settings.get(ThreadSettings, interaction.guild.id).groups
         groups = list(group_list.keys())
 
         log.debug(f"Autocomplete Groups: {groups}")
@@ -90,16 +84,16 @@ class ThreadMixIn(RSCMixIn):
         guild = interaction.guild
         if not guild:
             return
-        groups = await self._get_groups(guild)
+        groups = self.store.settings.get(ThreadSettings, guild.id).groups
 
         name_fmt = "\n".join(groups.keys())
         role_fmt: list[str] = []
         category_fmt: list[str] = []
         for g in groups.values():
-            r = guild.get_role(g["role"])
-            c = guild.get_channel(g["category"])
-            role_fmt.append(r.mention if r else str(g["role"]))
-            category_fmt.append(c.mention if c else str(g["category"]))
+            r = guild.get_role(g.role)
+            c = guild.get_channel(g.category)
+            role_fmt.append(r.mention if r else str(g.role))
+            category_fmt.append(c.mention if c else str(g.category))
 
         embed = BlueEmbed(
             title="ModMail Thread Groups",
@@ -126,7 +120,8 @@ class ThreadMixIn(RSCMixIn):
     ):
         if not interaction.guild:
             return
-        await self._set_group(interaction.guild, name=name, category=category, role=role)
+        group = ThreadGroup(category=category.id, role=role.id)
+        await self.store.settings.update(ThreadSettings, interaction.guild.id, lambda s: s.replace(groups={**s.groups, name: group}))
 
         embed = SuccessEmbed(
             title="ModMail Group Added",
@@ -144,14 +139,15 @@ class ThreadMixIn(RSCMixIn):
     async def _thread_groups_rm(self, interaction: discord.Interaction, group: str):
         if not interaction.guild:
             return
-        groups = await self._get_groups(interaction.guild)
-        if group not in groups:
+        if group not in self.store.settings.get(ThreadSettings, interaction.guild.id).groups:
             await interaction.response.send_message(
                 embed=ErrorEmbed(description=f"**{group}** is not a valid assignable ModMail group."),
                 ephemeral=True,
             )
             return
-        await self._unset_group(interaction.guild, group)
+        await self.store.settings.update(
+            ThreadSettings, interaction.guild.id, lambda s: s.replace(groups={k: v for k, v in s.groups.items() if k != group})
+        )
 
         embed = SuccessEmbed(
             title="ModMail Group Removed",
@@ -164,7 +160,7 @@ class ThreadMixIn(RSCMixIn):
     async def _thread_category(self, interaction: discord.Interaction, category: discord.CategoryChannel):
         if not interaction.guild:
             return
-        await self._set_primary_category(interaction.guild, category)
+        await self.store.settings.update(ThreadSettings, interaction.guild.id, lambda s: s.replace(primary_category=category.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"ModMail primary category has been set to **{category.jump_url}**"),
             ephemeral=True,
@@ -175,7 +171,7 @@ class ThreadMixIn(RSCMixIn):
     async def _thread_management_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
             return
-        await self._set_management_role(interaction.guild, role)
+        await self.store.settings.update(ThreadSettings, interaction.guild.id, lambda s: s.replace(management_role=role.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Management role for ModMail threads has been set to {role.mention}"),
             ephemeral=True,
@@ -210,13 +206,13 @@ class ThreadMixIn(RSCMixIn):
             await interaction.response.send_message(f"**{group}** is not an assignable modmail group.", ephemeral=True)
             return
 
-        category = guild.get_channel(tgroup["category"])
+        category = guild.get_channel(tgroup.category)
         if not category:
-            await interaction.response.send_message(f"Category does not exist: **{tgroup['category']}**", ephemeral=True)
+            await interaction.response.send_message(f"Category does not exist: **{tgroup.category}**", ephemeral=True)
             return
 
-        role = guild.get_role(tgroup["role"])
-        role_fmt = role.mention if role else tgroup["role"]
+        role = guild.get_role(tgroup.role)
+        role_fmt = role.mention if role else tgroup.role
 
         await channel.move(end=True, category=category, sync_permissions=True)
         await channel.send(
@@ -286,9 +282,8 @@ class ThreadMixIn(RSCMixIn):
             return
 
         category = channel.category
-        groups = await self._get_groups(guild)
-        for g in groups.values():
-            if category.id == g["category"]:
+        for g in self.store.settings.get(ThreadSettings, guild.id).groups.values():
+            if category.id == g.category:
                 await interaction.response.send_message("```\nresolved\n```")
                 return
         await interaction.response.send_message("Must be used in a modmail thread.", ephemeral=True)
@@ -305,20 +300,14 @@ class ThreadMixIn(RSCMixIn):
     # Helpers
 
     async def get_thread_group(self, guild: discord.Guild, group: str) -> ThreadGroup | None:
-        groups = await self._get_groups(guild)
-        for k, v in groups.items():
-            if k == group:
-                log.debug(f"Found thread group: {k}")
-                return v
-        return None
+        return self.store.settings.get(ThreadSettings, guild.id).groups.get(group)
 
     async def is_modmail_thread(self, channel: discord.TextChannel) -> bool:
         if not channel.category_id:
             return False
 
-        groups = await self._get_groups(channel.guild)
-        for v in groups.values():
-            if v["category"] == channel.category_id:
+        for v in self.store.settings.get(ThreadSettings, channel.guild.id).groups.values():
+            if v.category == channel.category_id:
                 log.debug(f"Valid modmail thread: {channel}")
                 return True
         return False
@@ -341,44 +330,15 @@ class ThreadMixIn(RSCMixIn):
         return await self.is_modmail_thread(channel)
 
     # region jsondb
-    async def _unset_group(
-        self,
-        guild: discord.Guild,
-        group_name: str,
-    ):
-        groups = await self._get_groups(guild)
-        groups.pop(group_name)
-        await self.config.custom("Thread", str(guild.id)).Groups.set(groups)
-
-    async def _set_group(
-        self,
-        guild: discord.Guild,
-        name: str,
-        category: discord.CategoryChannel,
-        role: discord.Role,
-    ):
-        groups = await self._get_groups(guild)
-        group = ThreadGroup(category=category.id, role=role.id)
-        groups[name] = group
-        await self.config.custom("Thread", str(guild.id)).Groups.set(groups)
-
     async def _get_primary_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
         return discord.utils.get(
             guild.categories,
-            id=await self.config.custom("Thread", str(guild.id)).PrimaryCategory(),
+            id=self.store.settings.get(ThreadSettings, guild.id).primary_category,
         )
 
     async def _get_management_role(self, guild: discord.Guild) -> discord.Role | None:
-        return guild.get_role(await self.config.custom("Thread", str(guild.id)).ManagementRole())
-
-    async def _set_primary_category(self, guild: discord.Guild, category: discord.CategoryChannel):
-        await self.config.custom("Thread", str(guild.id)).PrimaryCategory.set(category.id)
-
-    async def _set_management_role(self, guild: discord.Guild, role: discord.Role):
-        await self.config.custom("Thread", str(guild.id)).ManagementRole.set(role.id)
-
-    async def _get_groups(self, guild: discord.Guild) -> dict[str, ThreadGroup]:
-        return await self.config.custom("Thread", str(guild.id)).Groups()
+        role_id = self.store.settings.get(ThreadSettings, guild.id).management_role
+        return guild.get_role(role_id) if role_id else None
 
 
 # endregion jsondb

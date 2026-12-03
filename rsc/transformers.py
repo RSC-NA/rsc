@@ -8,7 +8,7 @@ from discord.app_commands import Choice, Transformer, TransformerError
 
 from rsc.enums import Status
 
-log = logging.getLogger("red.rsc.transformers")
+log = logging.getLogger("rsc.transformers")
 
 _ID_REGEX = re.compile(r"([0-9]{15,20})$")
 

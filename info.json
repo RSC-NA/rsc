@@ -1,6 +1,0 @@
-{
-    "author": ["nickm"],
-    "description": "Red-DiscordBot cog repository for RSC (Rocket Soccar Confederation) league operations.",
-    "short": "RSC Discord Bot",
-    "install_msg": "Thanks for installing the RSC cog. Configure it with `/rsc key`, `/rsc url`, and `/rsc league` before use."
-}

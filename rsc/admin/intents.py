@@ -2,13 +2,15 @@ import logging
 from datetime import UTC, datetime
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.season import Season
 
 from rsc.admin import AdminMixIn
 from rsc.admin.modals import IntentMissingModal
 from rsc.admin.views import DMConfirmView, build_intent_dm_view
 from rsc.const import INTENT_MISSING_MSG_MAX_LENGTH, MESSAGE_CONTENT_MAX_LENGTH, MODAL_TIMEOUT
+from rsc.db import AdminSettings
+from rsc.db.state.dm_runs import DmRunKind, Superseded
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     BlueEmbed,
@@ -21,7 +23,7 @@ from rsc.embeds import (
 from rsc.exceptions import ConflictError, LeagueNotConfigured, RscException, SignupsClosedError
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.admin.intents")
+logger = logging.getLogger("rsc.admin.intents")
 log = GuildLogAdapter(logger)
 
 
@@ -139,7 +141,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        await self._set_intent_missing_role(guild, role)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_missing_role=role.id))
         await interaction.response.send_message(
             embed=BlueEmbed(
                 title="Intent Missing Role",
@@ -158,7 +160,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        await self._set_intent_channel(guild, channel)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_channel=channel.id))
         await interaction.response.send_message(
             embed=BlueEmbed(
                 title="Intent Missing Channel",
@@ -181,7 +183,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if await intent_modal.wait():
             return
 
-        await self._set_intent_missing_message(guild, intent_modal.intent_msg.value)
+        await self.store.settings.update(AdminSettings, guild.id, lambda s: s.replace(intent_missing_msg=intent_modal.intent_msg.value))
 
     @_intents.command(name="populate", description="Apply Intent Missing role to applicable players")
     async def _intents_populate_role_cmd(self, interaction: discord.Interaction):
@@ -290,10 +292,9 @@ class AdminIntentsMixIn(AdminMixIn):
         does. There is no point DMing players to declare intent once signups have
         closed, so a closed window aborts instead.
         """
-        # `next_signup_season` indexes `_api_conf`/`_league` directly, so an
-        # unconfigured guild raises KeyError rather than LeagueNotConfigured.
-        # Same guard as `rsc.decorator.apicall`.
-        if not (self._api_conf.get(guild.id) and self._league.get(guild.id)):
+        # `next_signup_season` raises KeyError for an unconfigured guild, not
+        # LeagueNotConfigured.
+        if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
             await interaction.followup.send(
                 embed=YellowEmbed(
                     title="Not Configured",
@@ -336,7 +337,7 @@ class AdminIntentsMixIn(AdminMixIn):
     async def _build_intent_dm_embed(self, guild: discord.Guild, season: Season, custom_message: str | None = None) -> discord.Embed:
         """Build the DM body sent to players with a missing intent.
 
-        Deliberately does not fall back to the configured `IntentMissingMsg`. That
+        Deliberately does not fall back to the configured `intent_missing_msg`. That
         string is written for `/admin intents ping`, where it is appended after a
         role mention in a channel, so it tends to read wrong as a standalone DM.
         Use the `message` parameter to override this body.
@@ -521,11 +522,12 @@ class AdminIntentsMixIn(AdminMixIn):
             f"Skipped (left the server): **{len(left_guild)}**\n"
             f"Skipped (lookup failed): **{len(lookup_failed)}**"
         )
-        last_season, last_run, last_executor = await self._get_intent_dm_last_run(guild)
-        if last_season == season.number and last_run:
+        last = await self.store.dm_runs.last(guild.id, DmRunKind.INTENT)
+        if last and last.season == season.number:
             # <t:...:F> renders in each admin's own timezone
-            by = f" by <@{last_executor}>" if last_executor else ""
-            desc += f"\n\n\N{WARNING SIGN} Intent DMs were already sent for this season on <t:{last_run}:F>{by}."
+            by = f" by <@{last.executor_id}>" if last.executor_id else ""
+            when = discord.utils.format_dt(last.run_at, "F")
+            desc += f"\n\n\N{WARNING SIGN} Intent DMs were already sent for this season on {when}{by}."
 
         confirm_embed = BlueEmbed(title="Confirm Intent DMs", description=desc)
         # Show who, not just how many. Truncates to the embed field limit.
@@ -542,9 +544,25 @@ class AdminIntentsMixIn(AdminMixIn):
         if not confirm_view.result:
             return
 
-        # Claim the run before queueing so a second admin confirming concurrently
-        # sees the warning rather than double DMing everyone.
-        await self._set_intent_dm_last_run(guild, season.number, int(datetime.now(UTC).timestamp()), interaction.user.id)
+        # Claim the run before queueing. If another admin claimed since this one saw the
+        # warning, the claim loses and nothing is queued twice.
+        claim = await self.store.dm_runs.claim(
+            guild.id,
+            DmRunKind.INTENT,
+            seen=last,
+            season=season.number,
+            executor_id=interaction.user.id,
+            now=datetime.now(UTC),
+        )
+        if isinstance(claim, Superseded):
+            return await interaction.edit_original_response(
+                embed=ErrorEmbed(
+                    description=(
+                        f"<@{claim.current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
+                    )
+                ),
+                view=None,
+            )
         log.info(f"{interaction.user} queued intent DMs for {len(to_dm)} player(s) in S{season.number}", guild=guild)
 
         dm_embed = await self._build_intent_dm_embed(guild, season, custom_message=message)
@@ -578,7 +596,7 @@ class AdminIntentsMixIn(AdminMixIn):
         if not guild:
             return
 
-        intent_msg = await self._get_intent_missing_message(guild)
+        intent_msg = self.store.settings.get(AdminSettings, guild.id).intent_missing_msg
         if not intent_msg:
             return await interaction.response.send_message(embed=ErrorEmbed(description="Intent missing message has not been configured."))
 

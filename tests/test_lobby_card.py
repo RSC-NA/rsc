@@ -6,11 +6,14 @@ from unittest.mock import AsyncMock, MagicMock
 import discord
 import pytest
 from discord import ui
+from pydantic import BaseModel
 
 from rsc.combines import lobby
-from rsc.combines.lobby import LobbyMessages, finish_lobby, lobby_card, lobby_messages, post_lobby
+from rsc.combines.lobby import finish_lobby, lobby_card, post_lobby
 from rsc.combines.models import CombinesLobby, CombinesPlayer
-from rsc.combines.views import FINAL_COLOUR, LIVE_COLOUR, LobbyCard, LobbyKind, LobbyScore, LobbyTeam
+from rsc.combines.views import FINAL_COLOUR, LIVE_COLOUR, LobbyCard, LobbyScore
+from rsc.db import Store
+from rsc.db.state.lobbies import LobbyBook, LobbyDm, LobbyKind, LobbyRecord, LobbyTeam
 from rsc.utils.dm import DMOutcome
 
 STARTED = datetime(2026, 10, 28, 22, 47, tzinfo=UTC)
@@ -153,10 +156,26 @@ class TestRenderFinal:
         assert _lines(_container(_card().render(viewer=LobbyTeam.AWAY, final=True)))[1] == "You were on **Away**"
 
 
+def _book(store: Store) -> LobbyBook[LobbyCard]:
+    return store.lobby_book(LobbyKind.COMBINE, LobbyCard)
+
+
+async def _saved(book: LobbyBook[LobbyCard], *dms: LobbyDm) -> LobbyRecord[LobbyCard]:
+    """Lobby 4812 in guild 1, posted to message 88 in channel 77, with `dms` delivered."""
+    await book.save(1, LobbyRecord(_card(), 77, 88, None))
+    for dm in dms:
+        await book.record_dm(1, 4812, dm)
+    entry = await book.get(1, 4812)
+    assert entry is not None
+    return entry
+
+
 class TestStorage:
-    def test_round_trips_through_json(self):
-        entry = LobbyMessages(card=_card(), channel_id=1, message_id=2, dms=[(3, 4, LobbyTeam.AWAY)], executor_id=1)
-        assert LobbyMessages.model_validate(entry.model_dump(mode="json")) == entry
+    async def test_round_trips_through_the_database(self, store):
+        book = _book(store)
+        await book.save(1, LobbyRecord(_card(), 1, 2, 1))
+        await book.record_dm(1, 4812, LobbyDm(3, 4, LobbyTeam.AWAY))
+        assert await book.get(1, 4812) == LobbyRecord(_card(), 1, 2, 1, (LobbyDm(3, 4, LobbyTeam.AWAY),))
 
 
 def _player(discord_id: int, name: str, team: str) -> CombinesPlayer:
@@ -195,49 +214,6 @@ def _guild(present: set[int]) -> MagicMock:
 
     guild.get_member.side_effect = member
     return guild
-
-
-class _Value:
-    """Red Config value: awaitable for a read, async context manager for an edit.
-
-    Like Red, the context manager holds the value's lock, so code that also takes
-    `get_lock()` around it deadlocks here just as it does in the bot.
-    """
-
-    def __init__(self, data: dict | None = None):
-        self.data = data or {}
-        self._lock = asyncio.Lock()
-
-    def get_lock(self) -> asyncio.Lock:
-        return self._lock
-
-    def __call__(self):
-        return _ValueCtx(self)
-
-
-class _ValueCtx:
-    def __init__(self, value: _Value):
-        self.value = value
-
-    def __await__(self):
-        async def read():
-            return self.value.data
-
-        return read().__await__()
-
-    async def __aenter__(self):
-        await self.value.get_lock().acquire()
-        return self.value.data
-
-    async def __aexit__(self, *exc):
-        self.value.get_lock().release()
-        return False
-
-
-def _store(data: dict | None = None) -> MagicMock:
-    store = MagicMock()
-    store.LobbyMessages = _Value(data)
-    return store
 
 
 def _channel(n: int, guild_id: int = 1) -> MagicMock:
@@ -286,7 +262,7 @@ class TestLobbyCardBuilder:
 
 
 class TestPostLobby:
-    async def test_posts_stores_and_dms_each_player(self):
+    async def test_posts_stores_and_dms_each_player(self, store):
         guild = _guild({1, 2, 4})
         channel = MagicMock(spec=discord.TextChannel)
         channel.id = 77
@@ -294,18 +270,19 @@ class TestPostLobby:
         cog = MagicMock()
         cog.live_emoji.return_value = LIVE
         cog._dm_helper.enqueue = AsyncMock()
-        store = _store()
+        book = _book(store)
         active = {(1, 4812)}
 
         card = _card(home=("<@1>", "<@2>"), away=("<@4>",))
-        await post_lobby(cog, guild, _lobby(), card, channel, store, active)
+        await post_lobby(cog, guild, _lobby(), card, channel, book, active)
 
         send = channel.send.await_args
         assert send is not None
         assert send.kwargs["allowed_mentions"] is lobby.LOBBY_MENTIONS
         assert "content" not in send.kwargs and "embed" not in send.kwargs
-        saved = LobbyMessages.model_validate(store.LobbyMessages.data["4812"])
-        assert (saved.channel_id, saved.message_id, saved.executor_id, saved.dms) == (77, 88, 1, [])
+        saved = await book.get(1, 4812)
+        assert saved is not None
+        assert (saved.card, saved.channel_id, saved.message_id, saved.executor_id, saved.dms) == (card, 77, 88, 1, ())
 
         dms = cog._dm_helper.enqueue.await_args_list
         assert [c.args[0].id for c in dms] == [1, 2, 4]
@@ -324,7 +301,7 @@ class TestPostLobby:
         active.clear()
         assert await precheck() is False
 
-    async def test_skips_players_without_a_discord_id(self):
+    async def test_skips_players_without_a_discord_id(self, store):
         guild = _guild({2, 4})
         channel = MagicMock(spec=discord.TextChannel)
         channel.id = 77
@@ -332,20 +309,21 @@ class TestPostLobby:
         cog = MagicMock()
         cog.live_emoji.return_value = LIVE
         cog._dm_helper.enqueue = AsyncMock()
-        store = _store()
+        book = _book(store)
         lobby_data = _lobby()
         lobby_data.home[0] = CombinesPlayer(discord_id=None, rsc_id="RSC9", match_id=4812, team="home", name=None)
 
-        await post_lobby(cog, guild, lobby_data, _card(), channel, store, set())
+        await post_lobby(cog, guild, lobby_data, _card(), channel, book, set())
 
         # The executor is the first player with a Discord ID, and only they get DMs
-        saved = LobbyMessages.model_validate(store.LobbyMessages.data["4812"])
+        saved = await book.get(1, 4812)
+        assert saved is not None
         assert saved.executor_id == 2
         assert [c.args[0].id for c in cog._dm_helper.enqueue.await_args_list] == [2, 4]
         assert all(c.args != (None,) for c in guild.get_member.call_args_list)
 
-    async def test_posts_one_lobby_after_another(self):
-        # Each post must release the store's lock, or every lobby after the first hangs
+    async def test_posts_one_lobby_after_another(self, store):
+        # Each post must finish saving, or every lobby after the first hangs
         guild = _guild({1, 2, 4})
         channel = MagicMock(spec=discord.TextChannel)
         channel.id = 77
@@ -353,28 +331,30 @@ class TestPostLobby:
         cog = MagicMock()
         cog.live_emoji.return_value = LIVE
         cog._dm_helper.enqueue = AsyncMock()
-        store = _store()
+        book = _book(store)
 
         for lobby_id in (4812, 4813):
             card = _card(lobby_id=lobby_id, home=("<@1>", "<@2>"), away=("<@4>",))
-            await asyncio.wait_for(post_lobby(cog, guild, _lobby(), card, channel, store, set()), timeout=1)
+            await asyncio.wait_for(post_lobby(cog, guild, _lobby(), card, channel, book, set()), timeout=1)
 
-        assert set(store.LobbyMessages.data) == {"4812", "4813"}
+        assert await book.open_ids(1) == [4812, 4813]
 
-    async def test_sent_dm_is_recorded_for_teardown(self):
-        store = _store({"4812": LobbyMessages(card=_card(), channel_id=77, message_id=88).model_dump(mode="json")})
-        record = lobby._record_dm(store, _card(), LobbyTeam.AWAY)
+    async def test_sent_dm_is_recorded_for_teardown(self, store):
+        book = _book(store)
+        await _saved(book)
+        record = lobby._record_dm(book, 1, _card(), LobbyTeam.AWAY)
         msg = MagicMock(spec=discord.Message)
         msg.id = 9
         msg.channel = MagicMock(id=5)
 
         await record(DMOutcome.SENT, msg)
 
-        assert store.LobbyMessages.data["4812"]["dms"] == [[5, 9, "Away"]]
+        saved = await book.get(1, 4812)
+        assert saved is not None
+        assert saved.dms == (LobbyDm(5, 9, LobbyTeam.AWAY),)
 
-    async def test_dm_sent_after_teardown_is_marked_final_at_once(self):
-        store = _store()
-        record = lobby._record_dm(store, _card(), LobbyTeam.HOME)
+    async def test_dm_sent_after_teardown_is_marked_final_at_once(self, store):
+        record = lobby._record_dm(_book(store), 1, _card(), LobbyTeam.HOME)
         msg = MagicMock(spec=discord.Message)
         msg.edit = AsyncMock()
 
@@ -384,8 +364,8 @@ class TestPostLobby:
         assert edit is not None
         assert _lines(_container(edit.kwargs["view"]))[:2] == ["## Final · Combine 4812", "You were on **Home**"]
 
-    async def test_late_dm_that_cannot_be_edited_is_left(self):
-        record = lobby._record_dm(_store(), _card(), LobbyTeam.HOME)
+    async def test_late_dm_that_cannot_be_edited_is_left(self, store):
+        record = lobby._record_dm(_book(store), 1, _card(), LobbyTeam.HOME)
         msg = MagicMock(spec=discord.Message)
         msg.edit = AsyncMock(side_effect=discord.HTTPException(MagicMock(status=404), "gone"))
 
@@ -393,16 +373,17 @@ class TestPostLobby:
 
         msg.edit.assert_awaited_once()
 
-    async def test_failed_dm_is_ignored(self):
-        store = _store({"4812": {}})
-        await lobby._record_dm(store, _card(), LobbyTeam.HOME)(DMOutcome.FAILED, None)
-        assert store.LobbyMessages.data == {"4812": {}}
+    async def test_failed_dm_is_ignored(self, store):
+        book = _book(store)
+        entry = await _saved(book)
+        await lobby._record_dm(book, 1, _card(), LobbyTeam.HOME)(DMOutcome.FAILED, None)
+        assert await book.get(1, 4812) == entry
 
 
 class TestFinishLobby:
-    async def test_edits_channel_post_and_dms_then_forgets(self):
-        entry = LobbyMessages(card=_card(), channel_id=77, message_id=88, dms=[(5, 9, LobbyTeam.AWAY)])
-        store = _store({"4812": entry.model_dump(mode="json")})
+    async def test_edits_channel_post_and_dms_then_forgets(self, store):
+        book = _book(store)
+        entry = await _saved(book, LobbyDm(5, 9, LobbyTeam.AWAY))
         partials: dict[int, MagicMock] = {}
 
         def messageable(channel_id, **_):
@@ -416,21 +397,19 @@ class TestFinishLobby:
         cog = MagicMock()
         cog.bot.get_partial_messageable.side_effect = messageable
 
-        stored = await lobby_messages(store, 4812)
-        assert stored == entry
-        await finish_lobby(cog, entry, store, LobbyScore(home_wins=3, away_wins=1))
+        await finish_lobby(cog, book, 1, entry, LobbyScore(home_wins=3, away_wins=1))
 
         post = partials[77].edit.await_args
         dm = partials[5].edit.await_args
         assert post is not None and dm is not None
         assert _texts(_container(post.kwargs["view"]))[:2] == ["## Final · Combine 4812", SCORE_LINE]
         assert _lines(_container(dm.kwargs["view"]))[1] == "You were on **Away**"
-        assert store.LobbyMessages.data == {}
+        assert await book.get(1, 4812) is None
 
-    async def test_deleted_messages_do_not_stop_the_rest(self):
+    async def test_deleted_messages_do_not_stop_the_rest(self, store):
         # The channel post and the first DM are gone, the second DM still turns Final
-        entry = LobbyMessages(card=_card(), channel_id=77, message_id=88, dms=[(5, 9, LobbyTeam.AWAY), (6, 10, LobbyTeam.HOME)])
-        store = _store({"4812": entry.model_dump(mode="json")})
+        book = _book(store)
+        entry = await _saved(book, LobbyDm(5, 9, LobbyTeam.AWAY), LobbyDm(6, 10, LobbyTeam.HOME))
         gone = discord.HTTPException(MagicMock(status=404), "Unknown Message")
         edits: dict[int, AsyncMock] = {77: AsyncMock(side_effect=gone), 5: AsyncMock(side_effect=gone), 6: AsyncMock()}
 
@@ -442,13 +421,56 @@ class TestFinishLobby:
         cog = MagicMock()
         cog.bot.get_partial_messageable.side_effect = messageable
 
-        await finish_lobby(cog, entry, store, None)
+        await finish_lobby(cog, book, 1, entry, None)
 
         assert all(edit.await_count == 1 for edit in edits.values())
-        assert store.LobbyMessages.data == {}
+        assert await book.get(1, 4812) is None
 
-    async def test_unreadable_record_is_skipped(self):
-        assert await lobby_messages(_store({"4812": {"card": "nope"}}), 4812) is None
+    async def test_dm_recorded_after_the_entry_was_read_is_edited_too(self, store):
+        book = _book(store)
+        entry = await _saved(book)
+        await book.record_dm(1, 4812, LobbyDm(5, 9, LobbyTeam.AWAY))
+        edit = AsyncMock()
+        cog = MagicMock()
+        cog.bot.get_partial_messageable.return_value.get_partial_message.return_value.edit = edit
+
+        await finish_lobby(cog, book, 1, entry, None)
+
+        assert edit.await_count == 2
+
+    async def test_dm_delivered_during_teardown_turns_final_exactly_once(self, store):
+        """A DM racing teardown is either recorded in time for teardown's edit or edits itself. Never neither, never both."""
+        book = _book(store)
+        for lobby_id in range(4812, 4832):
+            card = _card(lobby_id=lobby_id)
+            await book.save(1, LobbyRecord(card, 77, 88, None))
+            entry = await book.get(1, lobby_id)
+            assert entry is not None
+            teardown_edits = AsyncMock()
+            cog = MagicMock()
+            cog.bot.get_partial_messageable.return_value.get_partial_message.return_value.edit = teardown_edits
+            msg = MagicMock(spec=discord.Message)
+            msg.id = 9
+            msg.channel = MagicMock(id=5)
+            msg.edit = AsyncMock()
+
+            await asyncio.gather(
+                finish_lobby(cog, book, 1, entry, None),
+                lobby._record_dm(book, 1, card, LobbyTeam.AWAY)(DMOutcome.SENT, msg),
+            )
+
+            # Teardown always edits the channel post, plus the DM if it was recorded in time
+            by_teardown = teardown_edits.await_count - 1
+            assert by_teardown + msg.edit.await_count == 1
+            assert await book.get(1, lobby_id) is None
+
+    async def test_unreadable_record_is_skipped(self, store):
+        class Broken(BaseModel):
+            lobby_id: int
+            card: str = "nope"
+
+        await store.lobby_book(LobbyKind.COMBINE, Broken).save(1, LobbyRecord(Broken(lobby_id=4812), 77, 88, None))
+        assert await _book(store).get(1, 4812) is None
 
 
 class TestTeamSeparators:

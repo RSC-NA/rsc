@@ -44,7 +44,7 @@ The bubble margin is `BUBBLE_WINS = 2` in [playoffs.py](../../rsc/stats/playoffs
 
 ## Configuration
 
-None. The module has no Config keys or environment variables of its own. It relies on the guild's RSC API and league configuration (see [../configuration.md](../configuration.md)). Tier colours come from the tier's Discord role colour (`tier_color_by_name`). The image fonts are bundled in `rsc/resources/fonts/` (Apotek Black, Bold and Semibold).
+None. The module has no settings or environment variables of its own. It relies on the guild's RSC API and league configuration (see [../configuration.md](../configuration.md)). Tier colours come from the tier's Discord role colour (`tier_color_by_name`). The image fonts are bundled in `rsc/resources/fonts/` (Apotek Black, Bold and Semibold).
 
 ## Background work
 
@@ -86,4 +86,4 @@ The "Full standings" link is built by `standings_page_url()` in `rsc/utils/websi
 - The `postseason` option on `/teamstats` changes nothing: `team_stats()` is called without it, and the team embed always says "Displaying team stats for current season", even when `season:` is given.
 - `/playoffs` without `tier:` uses your player record's tier. Staff and anyone without a player record have to pass `tier:`.
 - `/playerstats` takes a Discord member, so it cannot look up players who have left the server.
-- The playoff image cache lives in process memory and is cleared on reload. An API change to the hunt or a tier colour change also invalidates an entry.
+- The playoff image cache lives in process memory and is cleared on restart. An API change to the hunt or a tier colour change also invalidates an entry.

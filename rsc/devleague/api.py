@@ -6,7 +6,7 @@ import discord
 from rsc.devleague import models
 from rsc.lobbies.api import get_json
 
-log = logging.getLogger("red.rsc.devleague.api")
+log = logging.getLogger("rsc.devleague.api")
 
 DEVLEAGUE_API_URL = "https://devleague.rscna.com"
 

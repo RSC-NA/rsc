@@ -34,7 +34,7 @@ from rsc.llm.rulebook import (
 )
 from rsc.logs import GuildLogAdapter
 
-logger = logging.getLogger("red.rsc.llm.agent.rules")
+logger = logging.getLogger("rsc.llm.agent.rules")
 log = GuildLogAdapter(logger)
 
 SUBAGENT_SYSTEM = """\

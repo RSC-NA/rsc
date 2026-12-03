@@ -21,14 +21,12 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/bulkaddrole](#bulkaddrole) | Add a role to a list of user(s) or another role | 1 |
 | [/bulkremoverole](#bulkremoverole) | Remove a role from a list of user(s) | 1 |
 | [/captains](#captains) | Get information on team captains | 3 |
-| [/clearallavailability](#clearallavailability) | Clear free agent availability for all tiers | 1 |
-| [/clearavailability](#clearavailability) | Clear free agent availability for a specified tier | 1 |
 | [/combinemanager](#combinemanager) | Manage combines | 7 |
 | [/combines](#combines) | Play in RSC Combines | 4 |
 | [/dates](#dates) | Display important RSC dates | 1 |
+| [/dev](#dev) | Bot maintenance for the bot owner | 2 |
 | [/devleague](#devleague) | RSC Dev league commands | 5 |
 | [/devleaguemanager](#devleaguemanager) | Manage dev league | 6 |
-| [/devtest](#devtest) | Test command for development purposes | 1 |
 | [/drafteligible](#drafteligible) | Display draft eligible players | 1 |
 | [/franchises](#franchises) | Get a list of all RSC franchises | 1 |
 | [/freeagent](#freeagent) | List of free agent commands for match check in | 3 |
@@ -39,12 +37,10 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/getreactlist](#getreactlist) | Get a list of users who reacted to a message | 1 |
 | [/help](#help) | Display help for RSC Bot or a specific command. | 1 |
 | [/intent](#intent) | Declare or check status of player intent to play | 3 |
-| [/leagueinfo](#leagueinfo) | Show league and current season information | 1 |
 | [/leagues](#leagues) | Show all RSC leagues | 1 |
 | [/llm](#llm) | Configure the RSC LLM | 11 |
 | [/logs](#logs) | Display information from bot log files | 2 |
 | [/match](#match) | Get information about your upcoming match | 1 |
-| [/mod](#mod) | Moderator commands and configuration | 8 |
 | [/numbers](#numbers) | Configuration and commands for Numbers Committee | 4 |
 | [/permfa](#permfa) | Sign up as a permanent free agent | 1 |
 | [/playerinfo](#playerinfo) | Display league information about a player | 1 |
@@ -63,7 +59,6 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/setchannelperm](#setchannelperm) | Modify channel permissions for a role or member | 1 |
 | [/signup](#signup) | Sign up for the next RSC season | 1 |
 | [/signupstatus](#signupstatus) | Check your status for the next RSC season | 1 |
-| [/staff](#staff) | Display RSC Committees and Staff | 1 |
 | [/standings](#standings) | Display standings across the league | 2 |
 | [/teams](#teams) | Get a list of teams in RSC | 2 |
 | [/teamstats](#teamstats) | Display RSC stats for an RSC team | 1 |
@@ -1014,22 +1009,6 @@ Display captains of all teams in a tier
 |---|---|---|---|
 | `tier` | Text | Yes | Tier to query. Suggestions as you type |
 
-## /clearallavailability
-
-Clear free agent availability for all tiers
-
-**Who can run it:** Manage Server
-
-## /clearavailability
-
-Clear free agent availability for a specified tier
-
-**Who can run it:** Manage Server
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `tier` | Text | Yes | Free agent tier (Ex: "Elite"). Suggestions as you type |
-
 ## /combinemanager
 
 Manage combines
@@ -1136,6 +1115,22 @@ Display important RSC dates
 
 **Who can run it:** Anyone
 
+## /dev
+
+Bot maintenance for the bot owner
+
+### /dev sync
+
+Register the bot's slash commands with Discord
+
+**Who can run it:** Bot owner only
+
+### /dev update
+
+Update the bot from git, check the new code, and restart
+
+**Who can run it:** Bot owner only
+
 ## /devleague
 
 RSC Dev league commands
@@ -1221,12 +1216,6 @@ End Dev League matches that are still up in Discord
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `match_id` | Whole number | No | Match to end. Leave empty to end every match. |
-
-## /devtest
-
-Test command for development purposes
-
-**Who can run it:** Manage Server
 
 ## /drafteligible
 
@@ -1365,12 +1354,6 @@ Search for intent to play status (Limit: 50)
 ### /intent status
 
 Display intent to play status for next season
-
-**Who can run it:** Anyone
-
-## /leagueinfo
-
-Show league and current season information
 
 **Who can run it:** Anyone
 
@@ -1514,98 +1497,6 @@ Get information about your upcoming match
 |---|---|---|---|
 | `team` | Text | No | Get match information for a specific team (Franchise Management Only). Suggestions as you type |
 | `day` | Whole number | No | Get match information for a specific match day |
-
-## /mod
-
-Moderator commands and configuration
-
-### /mod ban
-
-Ban a player from the RSC discord server
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to ban from server |
-| `days` | Whole number | No | Number of days. Default: 0 |
-| `hours` | Whole number | No | Number of hours. Default: 0 |
-| `minutes` | Whole number | No | Number of minutes. Default: 0 |
-
-### /mod history
-
-Display mod action history for a player (Default: Last 90 days)
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to fetch history for |
-| `days` | Whole number | No | Past number of days to display history for. Default: 90 |
-
-### /mod kick
-
-Kick a player from the RSC discord server
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to kick from server |
-
-### /mod mute
-
-Mute a player for a period of time (Default: 30 minutes)
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to mute |
-| `days` | Whole number | No | Number of days. Default: 0 |
-| `hours` | Whole number | No | Number of hours. Default: 0 |
-| `minutes` | Whole number | No | Number of minutes. Default: 0 |
-
-### /mod notify
-
-Notify a user via direct message
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to notify |
-
-### /mod recent
-
-Display all recent moderator actions (Default: Last 30 days)
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `days` | Whole number | No | Past number of days to display history for. Default: 30 |
-
-### /mod rules
-
-Display list of RSC rules
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-### /mod strike
-
-Issue a strike to a player
-
-**Who can run it:** Ban Members, Kick Members and Manage Roles
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `member` | Member | Yes | Discord member to strike |
-| `rule` | Text | Yes | Strike rule # |
-| `action` | Text | No | Perform an optional moderator action afterwards (Ex: Mute). One of: MUTE, KICK, BAN |
-| `days` | Whole number | No | Number of days. Default: 0 |
-| `hours` | Whole number | No | Number of hours. Default: 0 |
-| `minutes` | Whole number | No | Number of minutes. Default: 0 |
 
 ## /numbers
 
@@ -1947,12 +1838,6 @@ Sign up for the next RSC season
 ## /signupstatus
 
 Check your status for the next RSC season
-
-**Who can run it:** Anyone
-
-## /staff
-
-Display RSC Committees and Staff
 
 **Who can run it:** Anyone
 
@@ -2570,3 +2455,5 @@ What am I?
 **Who can run it:** Anyone
 
 Also works in direct messages with the bot.
+
+The code also defines `/clearallavailability`, `/clearavailability`, `/devtest`, `/leagueinfo`, `/mod` and `/staff`. They are not published to Discord, so nobody can run them. [Issue #30](https://github.com/RSC-NA/rsc/issues/30) tracks finishing or removing each one.

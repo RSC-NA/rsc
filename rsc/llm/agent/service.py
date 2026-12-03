@@ -23,7 +23,7 @@ from rsc.utils.utils import rsc_name_from_member
 if TYPE_CHECKING:
     from rsc.abc import RSCMixIn
 
-logger = logging.getLogger("red.rsc.llm.agent.service")
+logger = logging.getLogger("rsc.llm.agent.service")
 log = GuildLogAdapter(logger)
 
 
@@ -149,24 +149,26 @@ async def check_budget(
     guild_cap: int,
     now: datetime,
 ) -> BudgetVerdict:
-    """Apply the cooldown and daily caps.
+    """Apply the cooldown and daily caps, and reserve the question when it may proceed.
 
     Members with Manage Server bypass every control. Otherwise elevated members
     bypass the per-user cap but not the guild cap -- staff should not be
     throttled mid-investigation, but nor should they be able to exhaust the
     budget on their own.
+
+    The reservation counts the question against both caps before the agent runs,
+    so questions asked together cannot all pass a cap that has one slot left. It
+    is the last step, so a refused question reserves nothing. The caller gives it
+    back with `release_usage` when the agent fails.
     """
+    day = usage_day(now)
     if is_budget_exempt(member):
+        await cog.store.llm_usage.reserve(guild.id, member.id, day, guild_cap=None, user_cap=None)
         return BudgetVerdict(allowed=True)
 
     retry_after = cooldown.retry_after(guild.id, member.id)
     if retry_after > 0:
         return BudgetVerdict(allowed=False, reason="cooldown", retry_after=retry_after)
-
-    day = usage_day(now)
-    guild_used = await _usage_count(cog, guild.id, 0, day)
-    if guild_cap and guild_used >= guild_cap:
-        return BudgetVerdict(allowed=False, reason="guild_cap")
 
     privileged = False
     if isinstance(member, discord.Member):
@@ -175,47 +177,23 @@ async def check_budget(
         except Exception as exc:
             log.warning(f"Could not check elevated roles for {member.id}: {exc}", guild=guild)
 
-    if not privileged and user_cap:
-        used = await _usage_count(cog, guild.id, member.id, day)
-        if used >= user_cap:
-            return BudgetVerdict(allowed=False, reason="user_cap")
-
+    refused = await cog.store.llm_usage.reserve(guild.id, member.id, day, guild_cap=guild_cap, user_cap=None if privileged else user_cap)
+    if refused:
+        return BudgetVerdict(allowed=False, reason=refused.value)
     return BudgetVerdict(allowed=True)
 
 
-async def _usage_count(cog: "RSCMixIn", guild_id: int, user_id: int, day: str) -> int:
-    record = cog.config.custom("LLMUsage", str(guild_id), str(user_id))
-    if await record.day() != day:
-        return 0
-    return int(await record.count())
+async def release_usage(cog: "RSCMixIn", guild: discord.Guild, user_id: int, *, now: datetime) -> None:
+    """Give back the question `check_budget` reserved, for an answer that never arrived."""
+    await cog.store.llm_usage.release(guild.id, user_id, usage_day(now))
 
 
-async def record_usage(
-    cog: "RSCMixIn",
-    guild: discord.Guild,
-    user_id: int,
-    *,
-    tokens: int,
-    now: datetime,
-) -> None:
-    """Increment the per-user and per-guild counters for today.
-
-    User id 0 is the guild-wide bucket.
-    """
-    day = usage_day(now)
-    for scope in (user_id, 0):
-        record = cog.config.custom("LLMUsage", str(guild.id), str(scope))
-        if await record.day() != day:
-            await record.day.set(day)
-            await record.count.set(0)
-            await record.tokens.set(0)
-        await record.count.set(int(await record.count()) + 1)
-        await record.tokens.set(int(await record.tokens()) + tokens)
+async def record_tokens(cog: "RSCMixIn", guild: discord.Guild, user_id: int, *, tokens: int, now: datetime) -> None:
+    """Add an answer's tokens to the per-user and guild-wide rows of its reserved question."""
+    await cog.store.llm_usage.add_tokens(guild.id, user_id, usage_day(now), tokens)
 
 
 async def usage_today(cog: "RSCMixIn", guild: discord.Guild, user_id: int, now: datetime) -> tuple[int, int]:
-    """Questions asked and tokens spent today, for `/llm usage`."""
-    record = cog.config.custom("LLMUsage", str(guild.id), str(user_id))
-    if await record.day() != usage_day(now):
-        return (0, 0)
-    return (int(await record.count()), int(await record.tokens()))
+    """Questions asked and tokens spent today, for `/llm usage`. `GUILD_BUCKET` is the server total."""
+    usage = await cog.store.llm_usage.today(guild.id, user_id, usage_day(now))
+    return (usage.count, usage.tokens)

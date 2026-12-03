@@ -14,7 +14,7 @@ from rsc.abc import RSCMixIn
 from rsc.exceptions import LeagueNotConfigured, RscException
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
-log = logging.getLogger("red.rsc.seasons")
+log = logging.getLogger("rsc.seasons")
 
 
 class SeasonsMixIn(RSCMixIn):
@@ -62,7 +62,7 @@ class SeasonsMixIn(RSCMixIn):
     # Helper Functions
 
     async def next_season(self, guild: discord.Guild) -> Season | None:
-        league_id = self._league[guild.id]
+        league_id = self.bot.api.league_id(guild.id)
         if not league_id:
             raise LeagueNotConfigured("Guild does not have a league configured.")
 
@@ -83,22 +83,22 @@ class SeasonsMixIn(RSCMixIn):
     # API Commands
 
     async def seasons(self, guild: discord.Guild, number: int | None = None, current: bool | None = None) -> list[Season]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
-            league_id = self._league[guild.id]
+            league_id = self.bot.api.league_id(guild.id)
             season_list = await api.seasons_list(league=league_id, number=number, current=current)
             return season_list
 
     async def season_by_id(self, guild: discord.Guild, season_id: int) -> Season:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
             return await api.seasons_retrieve(season_id)
 
     async def next_signup_season(self, guild: discord.Guild) -> Season | None:
         """Query to API to find out if signups are open for any season"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
-            league_id = self._league[guild.id]
+            league_id = self.bot.api.league_id(guild.id)
             signup_season = await api.seasons_signup_season_retrieve(league=league_id)
             log.debug("Signup Season Number: %d", signup_season.number if signup_season else None)
             return signup_season
@@ -112,7 +112,7 @@ class SeasonsMixIn(RSCMixIn):
         missing: bool | None = None,
         discord_id: int | None = None,
     ) -> list[IntentToPlay]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
             if player:
                 discord_id = player.id
@@ -125,7 +125,7 @@ class SeasonsMixIn(RSCMixIn):
             )
 
     async def franchise_standings(self, guild: discord.Guild, season_id: int) -> list[FranchiseStandings]:
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
             return await api.seasons_franchise_standings_list(season_id)
 
@@ -142,7 +142,7 @@ class SeasonsMixIn(RSCMixIn):
         offset: int = 0,
     ) -> list[ActivityCheck]:
         check_page_limit(limit, caller="season_activity_checks()")
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
             resp = await api.seasons_activity_check_list(
                 season=season_id,
@@ -168,7 +168,7 @@ class SeasonsMixIn(RSCMixIn):
         per_page: int = API_MAX_PAGE_SIZE,
     ) -> AsyncIterator[ActivityCheck]:
         """Every activity check matching the filters. `season_activity_checks()` alone returns a single page."""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = SeasonsApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedActivityCheckList:

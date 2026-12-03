@@ -13,7 +13,7 @@ import aiohttp
 import ballchasing
 import discord
 from ballchasing.exceptions import BackoffLimitExceeded, BallchasingFault, DuplicateReplay, MissingAPIKey, UserFault
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_results import MatchResults
 from rscapi.models.match_team import MatchTeam
@@ -23,6 +23,7 @@ from rsc.ballchasing import groups, process, validation
 from rsc.ballchasing.modals import ReportMatchModal, score_error
 from rsc.ballchasing.views import ChampionsCard, MatchResultCard, ResultCard
 from rsc.const import MODAL_TIMEOUT
+from rsc.db import BallchasingSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     ErrorEmbed,
@@ -40,19 +41,12 @@ from rsc.utils import utils
 from rsc.utils.champions_banner import ChampionsBanner, champions_banner_bytes
 from rsc.utils.website import match_page_url, website_url
 
-logger = logging.getLogger("red.rsc.ballchasing")
+logger = logging.getLogger("rsc.ballchasing")
 log = GuildLogAdapter(logger)
 
 # Seconds /reportmatch waits for the match before opening the modal. Leaves room in the 3 second ack window.
 EARLY_MATCH_LOOKUP = 2.0
 
-defaults_guild = {
-    "AuthToken": None,
-    "TopLevelGroup": None,
-    "LogChannel": None,
-    "ManagerRole": None,
-    "ReportCategory": None,
-}
 
 BALLCHASING_URL = "https://ballchasing.com"
 
@@ -121,8 +115,6 @@ class BallchasingMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing BallchasingMixIn")
 
-        self.config.init_custom("Ballchasing", 1)
-        self.config.register_custom("Ballchasing", **defaults_guild)
         self._ballchasing_api: dict[int, ballchasing.Api] = {}
 
         # Serializes the whole read-dedup-upload-report sequence per match, and
@@ -141,11 +133,11 @@ class BallchasingMixIn(RSCMixIn):
     # Setup
 
     async def prepare_ballchasing(self, guild: discord.Guild):
-        token = await self._get_bc_auth_token(guild)
+        secret = self.store.settings.get(BallchasingSettings, guild.id).auth_token
         log.debug("Preparing ballchasing API for guild", guild=guild)
-        if not token:
+        if not secret:
             return
-        token = token.strip()
+        token = secret.get_secret_value().strip()
 
         # setup() re-runs on every on_ready(). Rebuilding unconditionally would
         # close the ClientSession out from under an in-flight /reportmatch, so
@@ -165,6 +157,12 @@ class BallchasingMixIn(RSCMixIn):
             return
 
         await self._install_ballchasing_api(guild, api)
+
+    async def _ballchasing_settings_changed(self, guild_id: int, settings: BallchasingSettings):
+        """Rebuild the client when the token changes, whether a command or a script changed it."""
+        guild = self.bot.get_guild(guild_id)
+        if guild is not None:
+            await self.prepare_ballchasing(guild)
 
     @staticmethod
     async def _open_ballchasing_api(token: str) -> ballchasing.Api:
@@ -272,11 +270,11 @@ class BallchasingMixIn(RSCMixIn):
             return
 
         url = BALLCHASING_URL
-        token = "Configured" if await self._get_bc_auth_token(guild) else "Not Configured"
+        token = "Configured" if self.store.settings.get(BallchasingSettings, guild.id).auth_token else "Not Configured"
         log_channel = await self._get_bc_log_channel(guild)
         score_category = await self._get_score_reporting_category(guild)
         role = await self._get_bc_manager_role(guild)
-        tlg = await self._get_top_level_group(guild)
+        tlg = self.store.settings.get(BallchasingSettings, guild.id).top_level_group
 
         if tlg:
             tlg_url = await self.bc_group_full_url(tlg)
@@ -340,9 +338,10 @@ class BallchasingMixIn(RSCMixIn):
             )
             return
 
-        await self._save_bc_auth_token(guild, key)
-        # Takes effect now rather than at the next restart.
+        # Installed before the save, so the settings subscription finds the token
+        # unchanged and does not open and ping a second client.
         await self._install_ballchasing_api(guild, api)
+        await self.store.settings.update(BallchasingSettings, guild.id, lambda s: s.replace(auth_token=key))
         await interaction.followup.send(
             embed=SuccessEmbed(description=f"Ballchasing API key saved. It belongs to **{api.steam_name}**."),
             ephemeral=True,
@@ -391,7 +390,7 @@ class BallchasingMixIn(RSCMixIn):
     async def _bc_management_role(self, interaction: discord.Interaction, role: discord.Role):
         if not interaction.guild:
             return
-        await self._save_bc_manager_role(interaction.guild, role)
+        await self.store.settings.update(BallchasingSettings, interaction.guild.id, lambda s: s.replace(manager_role=role.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Ballchasing management role set to {role.mention}"),
             ephemeral=True,
@@ -406,7 +405,7 @@ class BallchasingMixIn(RSCMixIn):
     async def _bc_log_channel(self, interaction: discord.Interaction, channel: discord.TextChannel):
         if not interaction.guild:
             return
-        await self._save_bc_log_channel(interaction.guild, channel)
+        await self.store.settings.update(BallchasingSettings, interaction.guild.id, lambda s: s.replace(log_channel=channel.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Ballchasing log channel set to {channel.mention}"),
             ephemeral=True,
@@ -422,7 +421,7 @@ class BallchasingMixIn(RSCMixIn):
         if not interaction.guild:
             return
 
-        await self._save_score_reporting_category(interaction.guild, category)
+        await self.store.settings.update(BallchasingSettings, interaction.guild.id, lambda s: s.replace(report_category=category.id))
         await interaction.response.send_message(
             embed=SuccessEmbed(description=f"Score reporting category set to **{category.name}**"),
             ephemeral=True,
@@ -437,7 +436,7 @@ class BallchasingMixIn(RSCMixIn):
     async def _bc_top_level_group_cmd(self, interaction: discord.Interaction, group: str):
         if not interaction.guild:
             return
-        await self._save_top_level_group(interaction.guild, group)
+        await self.store.settings.update(BallchasingSettings, interaction.guild.id, lambda s: s.replace(top_level_group=group))
         full_url = await self.bc_group_full_url(group)
         await interaction.response.send_message(
             embed=SuccessEmbed(
@@ -780,7 +779,7 @@ class BallchasingMixIn(RSCMixIn):
             match=match,
         )
         # Get BC top level group
-        tlg = await self._get_top_level_group(guild)
+        tlg = self.store.settings.get(BallchasingSettings, guild.id).top_level_group
         log.debug(f"Top Level Group: {tlg}", guild=guild, match=match)
         if not tlg:
             raise ValueError("Top level ballchasing group is not configured in guild.")
@@ -1026,9 +1025,9 @@ class BallchasingMixIn(RSCMixIn):
 
     async def match_page_link(self, guild: discord.Guild, match: Match) -> str | None:
         """The match's page on the league website, or None if it can't be built."""
-        conf = self._api_conf.get(guild.id)
-        league_id = self._league.get(guild.id)
-        site = website_url(conf.host) if conf else None
+        api_url = self.bot.api.base_url(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
+        site = website_url(api_url) if api_url else None
         if not (site and league_id and match.id):
             return None
         season_id = await self.season_id_for_number(guild, match.season_number) if match.season_number else None
@@ -1113,22 +1112,10 @@ class BallchasingMixIn(RSCMixIn):
             except Exception as exc:
                 log.warning(f"Error closing ballchasing session for guild {guild_id}: {exc}")
 
-    # Config
-
-    async def _get_bc_auth_token(self, guild: discord.Guild) -> str:
-        return await self.config.custom("Ballchasing", str(guild.id)).AuthToken()
-
-    async def _save_bc_auth_token(self, guild: discord.Guild, key: str):
-        await self.config.custom("Ballchasing", str(guild.id)).AuthToken.set(key)
-
-    async def _save_top_level_group(self, guild: discord.Guild, group_id: str):
-        await self.config.custom("Ballchasing", str(guild.id)).TopLevelGroup.set(group_id)
-
-    async def _get_top_level_group(self, guild: discord.Guild) -> str | None:
-        return await self.config.custom("Ballchasing", str(guild.id)).TopLevelGroup()
+    # Settings
 
     async def _get_bc_log_channel(self, guild: discord.Guild) -> discord.TextChannel | None:
-        id = await self.config.custom("Ballchasing", str(guild.id)).LogChannel()
+        id = self.store.settings.get(BallchasingSettings, guild.id).log_channel
         if not id:
             return None
         c = guild.get_channel(id)
@@ -1136,23 +1123,14 @@ class BallchasingMixIn(RSCMixIn):
             return None
         return c
 
-    async def _save_bc_log_channel(self, guild: discord.Guild, channel: discord.TextChannel):
-        await self.config.custom("Ballchasing", str(guild.id)).LogChannel.set(channel.id)
-
     async def _get_bc_manager_role(self, guild: discord.Guild) -> discord.Role | None:
-        r = await self.config.custom("Ballchasing", str(guild.id)).ManagerRole()
+        r = self.store.settings.get(BallchasingSettings, guild.id).manager_role
         if not r:
             return None
         return guild.get_role(r)
 
-    async def _save_bc_manager_role(self, guild: discord.Guild, role: discord.Role):
-        await self.config.custom("Ballchasing", str(guild.id)).ManagerRole.set(role.id)
-
-    async def _save_score_reporting_category(self, guild: discord.Guild, category: discord.CategoryChannel):
-        await self.config.custom("Ballchasing", str(guild.id)).ReportCategory.set(category.id)
-
     async def _get_score_reporting_category(self, guild: discord.Guild) -> discord.CategoryChannel | None:
-        c = await self.config.custom("Ballchasing", str(guild.id)).ReportCategory()
+        c = self.store.settings.get(BallchasingSettings, guild.id).report_category
         if not c:
             return None
 

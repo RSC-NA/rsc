@@ -1,6 +1,6 @@
 # RSC Bot documentation
 
-The RSC bot runs league operations for the [Rocket Soccar Confederation](https://www.rocketsoccarconfederation.com/) Discord servers: sign-ups, rosters and transactions, match reporting, stats, Combines and Dev League lobbies, and a rules assistant. It is a single [Red-DiscordBot](https://docs.discord.red/en/stable/) cog backed by the RSC website's API.
+The RSC bot runs league operations for the [Rocket Soccar Confederation](https://www.rocketsoccarconfederation.com/) Discord servers: sign-ups, rosters and transactions, match reporting, stats, Combines and Dev League lobbies, and a rules assistant. It is a [discord.py](https://discordpy.readthedocs.io/) bot that keeps its settings in PostgreSQL and is backed by the RSC website's API.
 
 ## Start here
 
@@ -9,6 +9,7 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 | League staff or a player wanting to know what the bot does | [Staff guide](staff-guide.md) |
 | Setting up the bot in a server | [Configuration](configuration.md) |
 | Running the production bot | [Deployment](deployment.md), then [Operations](operations.md) |
+| Moving production off Red-DiscordBot | [Move the production bot off Red-DiscordBot](migration-from-red.md) |
 | A developer new to the codebase | [Development](development.md), then [Architecture](architecture.md) |
 | Looking for one feature | [Modules](modules/README.md) |
 
@@ -22,8 +23,10 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 
 **Running the bot**
 
-- [Deployment](deployment.md): installing on the VPS, updating, the webhook server, secrets, backups, and the planned Docker move.
+- [Deployment](deployment.md): installing on the VPS, the systemd unit, updating, backups and restore, the bot in a container, the network, secrets, and what to check before a match night.
 - [Operations](operations.md): logs, health checks, and fixes for common problems.
+- [Move the production bot off Red-DiscordBot](migration-from-red.md): the one-time move of the production bot off Red-DiscordBot, the checks after it, and the rollback to Red.
+- [Member data](member-data.md): what the bot stores about members, where, and for how long.
 - [External services](external-services.md): the RSC API, the Dev League site, ballchasing.com and OpenAI.
 - [Scripts](scripts.md): the one-off utilities in `scripts/`.
 
@@ -40,6 +43,6 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 
 ## Conventions in these docs
 
-- Commands are written as Discord shows them, for example `/transactions sign`. `[p]` stands for the bot's text-command prefix, used for Red's own commands such as `[p]reload rsc`.
-- "Manage Server" and similar refer to Discord permissions. "Bot owner" means the bot's operator as configured in Red.
+- Commands are written as Discord shows them, for example `/transactions sign`. The bot has no text-prefix commands.
+- "Manage Server" and similar refer to Discord permissions. "Bot owner" means a user listed in the bot's `OWNER_IDS` setting.
 - Code links are relative to the repo. The code is the source of truth; if a page disagrees with it, fix the page.

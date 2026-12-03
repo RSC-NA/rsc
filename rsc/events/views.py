@@ -9,7 +9,7 @@ from rsc.enums import EventAction, EventCategory, EventSeverity
 from rsc.events.models import SUPPRESSED_ACTIONS
 from rsc.views import AuthorOnlyView, ConfirmButton, DeclineButton
 
-log = logging.getLogger("red.rsc.events.views")
+log = logging.getLogger("rsc.events.views")
 
 #: Called with (categories, actions, severities) whenever a selection changes.
 FilterSaveCallback = Callable[[list[str], list[str], list[str]], Awaitable[None]]

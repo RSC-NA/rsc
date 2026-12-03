@@ -4,42 +4,78 @@ Running the bot day to day: where to look when something breaks, and how to fix 
 
 ## Logs
 
-Red writes rotating logs to its data directory, under the instance's core data:
+The bot writes every record to stdout and to rotating files in `LOG_DIR`. The default is `logs/` in the folder the bot starts in. Under the production unit the folder is `/var/log/rsc-bot`, and stdout goes to the journal (`journalctl -u rsc-bot.service`). The folder holds these files:
 
 ```
-~/.local/share/Red-DiscordBot/data/<instance>/core/logs/
-    latest.log       current run
-    previous.log     the run before
-    red-part*.log    rotated parts
+logs/
+    rsc.log            current log
+    rsc.log.1 … .10    older parts, newest first. Each part is up to 5 MB
+    llm-debug.log      in debug mode only. Everything the rules assistant logs, DEBUG included
+    llm-debug.log.1 … .5   older parts. Each part is up to 10 MB
 ```
 
-Every cog line comes from a logger named `red.rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep red.rsc.transactions` narrows things quickly.
+When stdout is a terminal, [rich](https://rich.readthedocs.io/) draws the console lines. The time, a coloured level and the message sit in columns, the message starts with the logger name, and a traceback is boxed and leaves out local variables. When stdout is a pipe, a file or the journal of a service, the console lines are the same plain text as the lines in `rsc.log`. The files are always plain.
 
-Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `red.rsc` and `ballchasing`, and resets on restart. Starting Red with `--debug` sets DEBUG from the start.
+`rsc.log` keeps up to 55 MB, several times what the Red deployment kept (1 MB in each of 9 parts, about a month). Both files are created readable only by the user the bot runs as, because they can hold member messages. A restart does not start a new file.
 
-At **DEBUG**, the [LLM assistant](modules/llm.md) logs each full OpenAI request, including the user's question, tool call arguments and tool results. That's the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `red.rsc.llm.usage`), but it means DEBUG logs contain member messages: treat them as sensitive and don't leave DEBUG on longer than needed.
+Every line from the bot comes from a logger named `rsc.<module>` and starts with `[Guild Name]` when a guild is involved, so `grep '\[RSC 3v3\]'` or `grep rsc.transactions` narrows things quickly. Under Red these loggers were named `red.rsc.<module>`, so saved searches need the prefix dropped.
+
+`LOG_LEVEL` sets the level at startup (default `INFO`). `python -m rsc --debug` starts the bot at DEBUG whatever `LOG_LEVEL` says, and can be combined with `--sync`. Change the level at runtime with `/rsc loglevel <level>` (bot owner only). It sets both `rsc` and `ballchasing`, and resets on restart. `/logs tail` shows the end of `rsc.log` in Discord, and `/logs traceback` shows recent errors. Each change writes one line to the log, `Log level changed from <old> to <new> by user <id>.`, whichever way the level moves. At DEBUG the `discord` and `httpcore` libraries stay at INFO, because their DEBUG lines are raw gateway traffic and the steps and response headers of each HTTPS request.
+
+### Debug mode and the LLM payloads
+
+The bot is in debug mode when it starts at DEBUG, with `--debug` or with `LOG_LEVEL=DEBUG`. The mode is decided once, at startup, and lasts until the process ends.
+
+Only in debug mode does the [LLM assistant](modules/llm.md) write its DEBUG records, and it writes them to `llm-debug.log` and nowhere else. That file has each full OpenAI request, including the member's question, tool call arguments and tool results. It is the fastest way to see why an answer went wrong (grep `Original Question`, `'arguments':`, or `rsc.llm.usage`). Treat it as sensitive and keep it on the host.
+
+Without debug mode the bot creates no `llm-debug.log`, and the assistant's DEBUG records are written nowhere. `/rsc loglevel DEBUG` does not change that. It turns on the DEBUG lines of the rest of the bot, and the assistant's DEBUG records still reach no file, no console, no `/logs traceback` reply and no Sentry event. In debug mode, `/rsc loglevel` cannot stop the payload file either. The assistant's INFO lines and above, such as `rsc.llm.usage`, go to `rsc.log` in both modes like any other logger's.
+
+To capture the payloads on the production host:
+
+1. Add `LOG_LEVEL=DEBUG` to `.env` and restart the service.
+2. Reproduce the problem and read `llm-debug.log`.
+3. Remove the line from `.env` and restart the service again.
+
+`llm-debug.log` holds at most 60 MB on disk, which is the current part and five older parts of up to 10 MB each. When the current part is full, the bot deletes the oldest part. The limits are `LLM_MAX_BYTES` and `LLM_BACKUPS` in [rsc/logsetup.py](../rsc/logsetup.py). A start without debug mode does not delete the parts an earlier debug start left, so delete them by hand when you are done with them.
 
 ## Health checks
 
 | Check | How |
 |---|---|
-| Is the cog loaded? | `[p]cogs`, or run `/whatami` |
+| Is the cog loaded? | Run `/whatami`. If the cog failed to load, the log has `The RSC cog failed to load` and only `/dev` answers |
 | Is a guild configured? | `/rsc settings` in that guild: API key, URL, league, ModMail bot, time zone |
 | Did startup finish? | Log line `Finished preparing caches.` after each load or reconnect |
 | Did a guild fail setup? | Log lines `Setup Error`, `Unhandled error preparing guild`, or `has no league configured`, prefixed with the guild name |
-| Did a role sync run, and what did it do? | Log line `Sync summary.` from `red.rsc.transactions.writer`, one for each nightly run and each `/admin sync` member command. The [admin](modules/admin.md) page explains its fields |
-| Is the webhook server up? | `curl -s -o /dev/null -w '%{http_code}\n' -X POST localhost:8008/league_player_update` on the host should print `501` |
+| Did a role sync run, and what did it do? | Log line `Sync summary.` from `rsc.transactions.writer`, one for each nightly run and each `/admin sync` member command. The [admin](modules/admin.md) page explains its fields |
+| Is the bot connected, and can it reach its database? | `curl -s -w ' %{http_code}\n' localhost:8008/healthz` on the host prints `{"status": "ok", "failed": []} 200`. A `503` names the failed check, `gateway` or `database`. Use `WEB_HOST` and `WEB_PORT` if they are set |
+| Is the webhook server up? | An answer of any kind from `/healthz` means the listener is up. No answer means the port could not be bound or the cog did not load |
 | Is the events feed flowing? | See the [events](modules/events.md) page for its status command |
 
 ## Common problems
 
+### The bot stops and says to run `alembic upgrade head`
+
+The line begins `Cannot start the bot. The database schema is at`. The code has a migration that the database does not. This happens after a `git pull` by hand with no `alembic upgrade head`, or when `DATABASE_URL` points at a new, empty database. The bot checks at every start, prints that one line, and exits with code 2, so the service does not restart it. Run the migration from the checkout, then start the bot.
+
+```sh
+cd ~/repos/rsc
+env "$(grep '^DATABASE_URL=' .env)" .venv/bin/alembic upgrade head
+sudo systemctl start rsc-bot.service
+```
+
+`/dev update` runs the migration itself, so an update from Discord never ends here. If the first start after a `/dev update` does find the schema behind, the migration did not reach the database the bot uses, and the bot rolls the update back.
+
+The opposite case is not an error. After a rollback the database is newer than the code, and the bot starts and logs one line that begins `The database schema is at`. [Migrations must only expand](#migrations-must-only-expand), so the older code runs on the newer schema.
+
 ### Slash commands are missing or out of date
 
-The commands weren't synced after a change. Run `[p]slash sync`. If a whole group is missing, check it's enabled with `[p]slash list` and `[p]slash enablecog RSC`. Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
+The commands weren't synced after a change. Run `/dev sync` (bot owner only). It replies with a card that says how many commands Discord now lists and names the ones added and removed. Discord takes one sync a minute, so a sync sent sooner shows a "Waiting for Discord" card that counts down and then becomes the result. If `/dev` itself is missing, start the bot once with `python -m rsc --sync`. A command that still doesn't appear may be one the bot keeps out of Discord on purpose, listed in `UNPUBLISHED_COMMANDS` in [rsc/tree.py](../rsc/tree.py). Members only see commands their permissions allow; server admins can also hide commands per role in Discord's Server Settings > Integrations.
+
+A member who runs a command Discord still lists but the bot no longer has is told "Command not found." Sync to clear it.
 
 ### Every command in one server says the API isn't configured
 
-That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately; the league caches fill on the next reload.
+That guild has no API URL, key or league. Run `/rsc settings` there, then set whatever is missing with `/rsc url`, `/rsc key`, `/rsc league` (bot owner only). Setting the key or URL rebuilds the API client immediately; the league caches fill on the next restart or reconnect.
 
 ### Startup logs `401` / `403` from the RSC API
 
@@ -47,7 +83,7 @@ The guild's API key is wrong, expired or lacks permission for that league. Get a
 
 ### Startup logs `502` / `504` / timeouts
 
-The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, `[p]reload rsc` rebuilds them. API calls themselves retry server errors a few times before failing.
+The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, restart the bot to rebuild them. API calls themselves retry server errors a few times before failing.
 
 ### A transaction says "Missing Roles"
 
@@ -55,7 +91,7 @@ The move needs a role that doesn't exist in this server, such as `Subbed Out` or
 
 ### `Unable to bind web app to localhost:8008`
 
-Something else holds the port, most often a previous bot process that didn't exit. The bot keeps running without the Combines and Dev League webhooks. Find the process with `ss -ltnp 'sport = :8008'`, stop it, then `[p]reload rsc`.
+Something else holds the port, most often a previous bot process that didn't exit. The bot keeps running without the Combines and Dev League webhooks. Find the process with `ss -ltnp 'sport = :8008'`, stop it, then restart the bot.
 
 ### Combines or Dev League lobby channels didn't appear
 
@@ -73,16 +109,100 @@ All DMs go through one queue at about one every 1.5 seconds, so a large mass DM 
 
 Persistent buttons (Intent to Play, activity check, PermFA poll, player card) keep working across restarts. Ordinary buttons time out with their view; ask the member to run the command again.
 
-### A reload lost a DM batch
+### A restart lost a DM batch
 
-Expected: unloading discards the queue rather than draining it, so a reload doesn't stall for minutes. Avoid reloading during a large DM batch, or re-run the command that sent it.
+Expected. Shutdown discards the queue rather than draining it, so stopping the bot doesn't stall for minutes. Avoid restarting during a large DM batch, or re-run the command that sent it.
+
+## Updating with `/dev update`
+
+`/dev update` moves the bot to the newest commit on its branch and restarts it. Only a bot owner can run it. It takes no options. It follows `origin` on the branch that is checked out on the host, so it can only deploy a commit that is already on that branch.
+
+### Update the bot
+
+1. Merge the change to the branch the host follows, and wait for CI.
+2. Run `/dev update` in a staff channel. The replies and the report are posted there as cards titled "Bot update", visible to the channel. A green stripe is good news, a blurple one means the update is in progress, and a red one means nothing was changed or the update was undone.
+3. Read the first reply. It lists the commits, links the comparison on GitHub, and says whether dependencies or the database schema change.
+4. Wait for the second reply. `Every step passed. Restarting on <commit> now.` means the bot is about to stop. The service manager starts it again.
+5. Wait for the report in the same channel. It mentions you, names the range, and says how long the restart took.
+6. If the report says the command list differs from the last sync, run `/dev sync`.
+
+A long DM batch is lost by the restart, as it is by any restart. Wait for it to finish first.
+
+The restart also stops a role sync that is running, whether staff started it with `/admin sync` or it is the nightly sync at 07:00 UTC. The sync's job, its progress message and its hold on the server live only in memory, so the progress message stops changing and no summary card is posted. Each member is written in one Discord request, so no member is left half changed. Run the sync again after the update. It writes only the members the first run had not reached. Do not run `/dev update` while a sync is running.
+
+### What the command does
+
+| Step | What runs | If it fails |
+|---|---|---|
+| Look | `git status --porcelain`, then `git fetch origin <branch>` | Nothing has changed. The reply says why |
+| Record | The update is written to `pending_update.json` in the [state directory](configuration.md#state-directory) | Nothing has changed |
+| Merge | `git merge --ff-only` to the fetched commit | Rolled back |
+| Install | `uv sync --locked`. Set uv's own variables, such as `UV_NO_DEV`, in the bot's environment to choose the dependency groups | Rolled back |
+| Check | `python -m rsc --check` on the new code, in a separate process. It loads every command with no Discord login and no database, and checks the command list against Discord's size limits | Rolled back |
+| Migrate | `alembic upgrade head`, with the bot's `DATABASE_URL` | Rolled back |
+| Restart | The bot closes and the process exits with code 0 | See [When the new build does not start](#when-the-new-build-does-not-start) |
+
+Rolled back means `git reset --hard` to the commit the bot was on, then `uv sync --locked` again. The running bot keeps serving the whole time, on the code it loaded at its last start. The reply names the step and shows the end of its output. The bot token is never given to any of these programs, and the database URL only to the migration. Secrets are removed from the output before it is shown.
+
+Each step has a time limit. `uv sync --locked` gets 10 minutes and the others 5 minutes or less. Only one update runs at a time. A second `/dev update` is told `An update is already running.`
+
+### Replies that mean nothing was changed
+
+| Reply starts with | Cause | Fix |
+|---|---|---|
+| `Already up to date.` | The checkout is at the newest commit on `origin` | Nothing to do |
+| `Not updated. The checkout has changes that are not committed` | A tracked file was edited on the host, or an untracked file is in the checkout | Commit, remove or git-ignore the listed files on the host |
+| `Not updated. The checkout is on a detached HEAD` | A commit is checked out, not a branch | `git checkout <branch>` on the host |
+| `Not updated. History diverged.` | The checkout has a commit that `origin` does not, or the branch was force-pushed | Fix the checkout on the host |
+| ``Not updated. `origin/<branch>` at `<commit>` changes `.python-version` `` | A new commit changes the Python version, and `uv sync` would rebuild the virtual environment the bot is running from | Update on the host. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot |
+| ``Not updated. `git fetch` failed`` | The host cannot reach `origin` | Read the output in the reply |
+| `Not updated. The bot is not running from a git checkout` | The bot runs from a container image, which holds the code and no checkout | Pull or build a new image and start the container again. See [Deployment](deployment.md#run-the-bot-in-a-container) |
+| ``Not updated. `uv` is not on the bot's `PATH` `` | The service's `PATH` lacks `git` or `uv` | Add the folder to `PATH` in the service unit |
+
+### When the new build does not start
+
+The check before the restart loads every command, so a build that cannot be imported never gets as far as a restart. Some failures only show with the real database and Discord. For those, a small guard runs at the top of every start, before the bot or any of its dependencies is imported ([rsc/bootguard.py](../rsc/bootguard.py)).
+
+- The guard counts each start of an updated build. The first two starts run the new build. If neither reaches Discord, the third start resets the checkout to the old commit, runs `uv sync --locked`, and exits. The service manager then starts the old build.
+- If the `RSC` cog fails to load on the first start after an update, the bot rolls back at once and exits. The same goes for a start that stops with exit code 2, such as a setting the new code requires and the host does not have, or a database that lacks a migration the new code has.
+- If the bot dies while an update is being applied, its next start puts the old commit back before it does anything else.
+
+The old build then posts the report, for example ``The update to `<new>` failed to start and was rolled back to `<old>`.`` with the reason and the last error. No operator is needed for any of this. The guard writes to stderr, so its lines are in the journal and not in `rsc.log`.
+
+A rollback that cannot finish, because `git` or `uv` fails, leaves the bot stopped and tries again on every start. The bot is never started on old code with the new build's dependencies. Read the journal, fix the cause, and the next start completes the rollback.
+
+A migration is not undone by a rollback. See the rule below.
+
+### Roll back a build that starts but misbehaves
+
+There is no `/dev rollback`. Revert the commit on GitHub, merge the revert, and run `/dev update` again. The revert goes through the same check and the same report as any other change, and the branch stays the record of what ran.
+
+### Migrations must only expand
+
+A rollback returns the code to the old commit and leaves the database migrated. `/dev update` also migrates while the old process is still serving. Both are safe only if the old code can still read everything it read and write everything it wrote. So a migration may add a table, add a nullable column or a column with a default, and add an index. It may not drop or rename anything, change a column's type, or add a constraint to an existing table that an older write could break. A change of that kind ships in two releases. The first stops using the object. The second removes it, and declares so with a `CONTRACT` constant in the revision. `tests/test_migrations.py` enforces the rule on every revision after the baseline.
+
+### What the host must provide
+
+The unit in [deploy/rsc-bot.service](../deploy/rsc-bot.service) provides all of these. [Deployment](deployment.md#the-systemd-unit) says which setting does what.
+
+- `git` and `uv` on the `PATH` of the bot's process.
+- The bot started with `python -m rsc` from the checkout's own `.venv`, which is what `uv sync` maintains.
+- A service manager that restarts the bot whenever it exits, with a few seconds between starts. Exit code 0 is the normal end of an update. Exit code 2 should not be retried.
+- A writable [state directory](configuration.md#state-directory).
+- An `origin` the host can fetch without a password prompt.
+
+On a development machine with no service manager, a successful `/dev update` stops the bot and nothing starts it again. The replies say so there: the plan ends "The bot stops when every step passes. No service manager runs it here, so you start it again yourself.", and the second reply says "`<commit>` is installed and the bot is stopping now." Start it by hand. The report is posted when it connects. The bot takes itself to be under a service manager when systemd's `INVOCATION_ID` is in its environment, which systemd sets for every unit it runs.
+
+Do one kind of update by hand. `/dev update` refuses commits that change `.python-version`, because `uv sync` would rebuild the virtual environment the bot is running from. Stop the bot, run `git pull` and `uv sync --locked`, and start the bot.
 
 ## Routine tasks
 
 | Task | How |
 |---|---|
-| Deploy a change | [Deployment: updating](deployment.md#updating) |
-| Back up | [scripts/bot_backup.sh](../scripts/bot_backup.sh), see [Deployment: backups](deployment.md#backups) |
+| Deploy a change | Run `/dev update`. See [Updating with `/dev update`](#updating-with-dev-update). The steps for an update by hand are in [Deployment](deployment.md#update) |
+| Start, stop or restart the bot | `sudo systemctl start rsc-bot.service`, and the same with `stop` or `restart`. See [Deployment](deployment.md#start-stop-and-read-the-logs) |
+| Back up and restore | [scripts/db_backup.sh](../scripts/db_backup.sh) runs from cron. See [Deployment](deployment.md#back-up-and-restore) |
+| Check before a match night | The table in [Deployment](deployment.md#check-before-a-match-night) |
 | Update the rulebook the assistant uses | [llm: rulebooks](modules/llm.md) |
 | Add a new RSC server | Invite the bot, then configure it as in [Configuration](configuration.md) |
 | Start of season | See the [staff guide](staff-guide.md#season-calendar) |
@@ -90,5 +210,4 @@ Expected: unloading discards the queue rather than draining it, so a reload does
 
 ## Getting the bot's attention in an emergency
 
-- `[p]unload rsc` stops every RSC feature at once (loops, webhooks, DMs) while leaving Red online.
-- `[p]shutdown` stops the bot entirely. If it runs under a supervisor configured to restart it, stop the service instead.
+- Stop the service with `sudo systemctl stop rsc-bot.service`. SIGTERM closes the bot cleanly. The task loops, the webhook listener and the DM queue stop, and then the database pool closes. There is no command that unloads the features and leaves the bot online.

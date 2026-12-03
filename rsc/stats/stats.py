@@ -1,7 +1,7 @@
 import logging
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi.models.player_season_stats import PlayerSeasonStats
 from rscapi.models.playoff_format_enum import PlayoffFormatEnum
 from rscapi.models.team_season_stats import TeamSeasonStats
@@ -17,7 +17,7 @@ from rsc.tiers import TierMixIn
 from rsc.utils.utils import tier_color_by_name
 from rsc.utils.website import standings_page_url, website_url
 
-log = logging.getLogger("red.rsc.stats")
+log = logging.getLogger("rsc.stats")
 
 
 class StatsMixIn(RSCMixIn):
@@ -254,9 +254,9 @@ class StatsMixIn(RSCMixIn):
 
     async def standings_link(self, guild: discord.Guild, *, tier: str, season: int, season_id: int | None = None) -> str | None:
         """The website's playoff standings for a tier and season, or None if there's no site to link to."""
-        conf = self._api_conf.get(guild.id)
-        league_id = self._league.get(guild.id)
-        site = website_url(conf.host) if conf else None
+        api_url = self.bot.api.base_url(guild.id)
+        league_id = self.bot.api.find_league_id(guild.id)
+        site = website_url(api_url) if api_url else None
         if not (site and league_id):
             return None
         if season_id is None:

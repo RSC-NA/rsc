@@ -2,27 +2,19 @@ import logging
 from functools import wraps
 
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 
 from rsc.abc import RSCMixIn
 from rsc.combines import api, models
 from rsc.combines.manager import CombineManagerMixIn
+from rsc.db import CombinesSettings
 from rsc.embeds import BlueEmbed, ErrorEmbed, YellowEmbed
 from rsc.exceptions import SiteUnavailable
 from rsc.tiers import TierMixIn
-from rsc.types import CombineSettings
 
-log = logging.getLogger("red.rsc.combines")
+log = logging.getLogger("rsc.combines")
 
 SITE_UNAVAILABLE = "Couldn't reach the combines website. Try again in a moment."
-
-
-defaults_guild = CombineSettings(
-    Active=False,
-    CombinesApi=None,
-    CombinesCategory=None,
-    LobbyMessages={},
-)
 
 
 def active_combines(f):  # noqa: ANN001
@@ -33,14 +25,14 @@ def active_combines(f):  # noqa: ANN001
         if not interaction.guild:
             return
 
-        active = await cls._get_combines_active(interaction.guild)
+        active = cls.store.settings.get(CombinesSettings, interaction.guild.id).active
         if not active:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines are not currently active."),
                 ephemeral=True,
             )
 
-        api_url = await cls._get_combines_api(interaction.guild)
+        api_url = cls.store.settings.get(CombinesSettings, interaction.guild.id).api_url
         if not api_url:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines API has not been configured."),
@@ -78,7 +70,7 @@ class CombineMixIn(CombineManagerMixIn, RSCMixIn):
         if not isinstance(player, discord.Member):
             return
 
-        url = await self._get_combines_api(guild)
+        url = self.store.settings.get(CombinesSettings, guild.id).api_url
         if not url:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines API has not been configured."),
@@ -115,7 +107,7 @@ class CombineMixIn(CombineManagerMixIn, RSCMixIn):
         if not isinstance(player, discord.Member):
             return
 
-        url = await self._get_combines_api(guild)
+        url = self.store.settings.get(CombinesSettings, guild.id).api_url
         if not url:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines API has not been configured."),
@@ -156,7 +148,7 @@ class CombineMixIn(CombineManagerMixIn, RSCMixIn):
         if not isinstance(player, discord.Member):
             return
 
-        url = await self._get_combines_api(guild)
+        url = self.store.settings.get(CombinesSettings, guild.id).api_url
         if not url:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines API has not been configured."),
@@ -222,7 +214,7 @@ class CombineMixIn(CombineManagerMixIn, RSCMixIn):
         if not player:
             player = interaction.user
 
-        url = await self._get_combines_api(guild)
+        url = self.store.settings.get(CombinesSettings, guild.id).api_url
         if not url:
             return await interaction.response.send_message(
                 embed=ErrorEmbed(description="Combines API has not been configured."),

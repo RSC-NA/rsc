@@ -1,30 +1,24 @@
 import logging
 from datetime import datetime
 import discord
-from redbot.core import app_commands
+from discord import app_commands
 from rscapi import NumbersApi
 from rscapi.models.paginated_player_mmr_list import PaginatedPlayerMMRList
 from rscapi.models.player_mmr import PlayerMMR
 
 from rsc.abc import RSCMixIn
 from rsc.checks import configured_role_required
+from rsc.db import NumbersSettings
 from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, GreenEmbed, YellowEmbed
 from rsc.exceptions import RscException
 from rsc.pagination import iter_pages
-from rsc.types import NumbersSettings
 
-log = logging.getLogger("red.rsc.transactions")
-
-
-defaults_guild = NumbersSettings(NumbersRole=None)
+log = logging.getLogger("rsc.transactions")
 
 
 class NumberMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing NumberMixIn")
-        # Prepare configuration group
-        self.config.init_custom("Numbers", 1)
-        self.config.register_custom("Numbers", **defaults_guild)
         super().__init__()
 
     # Top Level Group
@@ -67,7 +61,7 @@ class NumberMixIn(RSCMixIn):
         if not guild:
             return
 
-        await self._set_numbers_role(guild, role)
+        await self.store.settings.update(NumbersSettings, guild.id, lambda s: s.replace(role=role.id))
 
         embed = GreenEmbed(
             title="Numbers Role Configured",
@@ -235,7 +229,7 @@ class NumberMixIn(RSCMixIn):
         psyonix_season: int | None = None,
     ) -> list[PlayerMMR]:
         """Get list of trackers ready to be updated"""
-        async with self.api_client(guild) as client:
+        async with self.bot.api.client(guild.id) as client:
             api = NumbersApi(client)
 
             async def fetch(limit: int, offset: int) -> PaginatedPlayerMMRList:
@@ -254,14 +248,6 @@ class NumberMixIn(RSCMixIn):
 
             return [pull async for pull in iter_pages(fetch)]
 
-    # Config
-
     async def _get_numbers_role(self, guild: discord.Guild) -> discord.Role | None:
-        role_id = await self.config.custom("Numbers", str(guild.id)).NumbersRole()
-        r = guild.get_role(role_id)
-        if not r:
-            return None
-        return r
-
-    async def _set_numbers_role(self, guild: discord.Guild, role: discord.Role):
-        await self.config.custom("Numbers", str(guild.id)).NumbersRole.set(role.id)
+        role_id = self.store.settings.get(NumbersSettings, guild.id).role
+        return guild.get_role(role_id) if role_id else None
