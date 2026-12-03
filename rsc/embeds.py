@@ -78,11 +78,13 @@ class BetterEmbed(discord.Embed):
         title = continued_title or self.title
         return [self, *(BetterEmbed(title=title, description=page, color=self.color) for page in pages[1:])]
 
-    def add_long_field(self, name: str, value: str, inline: bool = False) -> str:
+    def add_long_field(self, name: str, value: str, inline: bool = False, reserve: int = 0) -> str:
         """Add a field, splitting the value across multiple fields if needed.
 
         Continuation fields are named `{name} (cont.)`. Fields are only added
         while they fit within the embed field count and total character limits.
+        `reserve` characters of the total stay free, for a note the caller
+        adds when text did not fit.
 
         Returns:
             Any text that did not fit. Empty string if everything was added.
@@ -91,7 +93,7 @@ class BetterEmbed(discord.Embed):
         continuation = f"{name} (cont.)"[: EmbedLimits.Field.Name]
 
         # Non-field content counts against the 6000 character total
-        overhead = len(self.title or "") + len(self.description or "")
+        overhead = reserve + len(self.title or "") + len(self.description or "")
         if self.footer and self.footer.text:
             overhead += len(self.footer.text)
         if self.author and self.author.name:
