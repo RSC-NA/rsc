@@ -27,6 +27,7 @@ Run on the production host during the cutover that began on 2026-12-03:
 - Pre-flight step 7. Nothing listened on 5432. Red listened on `127.0.0.1:8008` and `[::1]:8008`, and the probe printed `501`.
 - Pre-flight step 8. `git ls-remote` printed `1a2243c` for `master` with no prompt, and `gcloud` listed the bucket with `rsc_bot_backup.tar.gz`. A listing proves read access only. The upload in [Back up everything](#back-up-everything) step 3 is the first proof of write access.
 - Pre-flight step 9. The home folder and `/var/lib/docker` are on one disk, with 29 GB free.
+- [Back up everything](#back-up-everything), all five steps. The Red backup exited 0 and is 1.3 GB. Its copy holds the three files the check counts, and its upload to the bucket under its own name worked, which proved write access. The unit copy holds `red2@.service` and the drop-in. The crontab names no file under `~/repos/rsc`. Only the `~/bin/bot_backup.sh` link and Red's drop-in do.
 - Pre-flight step 12. Red's `!slash list` had 62 commands switched on. They are the new bot's 62 with `intenttoplay` in place of `dev`. The six that Red had switched off are the six the new bot does not publish. The output is kept in [production-slash-list-2026-12-03.txt](plans/red-migration/production-slash-list-2026-12-03.txt).
 
 Not run by anyone yet. The cutover is the first time for each:
@@ -288,7 +289,7 @@ Red keeps running through this section. It copies everything a way back needs to
    grep -rl "$HOME/repos/rsc" /etc/systemd/system 2>/dev/null
    ```
 
-   Expect `~/bin/bot_backup.sh` as a link to `scripts/bot_backup.sh`, and Red's `red2@` unit files. Both are fine. The new checkout has the same script at the same path, and Red's unit stays stopped. Anything else that is listed runs from the old checkout. Stop here and decide what it should run from before you move the folder.
+   Expect `~/bin/bot_backup.sh` as a link to `scripts/bot_backup.sh`, and Red's drop-in `red2@rscbot2.service.d/override.conf`, which holds the `ExecStart=` line. Both are fine. The new checkout has the same script at the same path, and Red's unit stays stopped. Anything else that is listed runs from the old checkout. Stop here and decide what it should run from before you move the folder.
 
 ## The cutover
 
