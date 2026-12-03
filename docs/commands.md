@@ -846,14 +846,14 @@ Create any missing tier roles and channels
 
 ### /admin sync transactionchannels
 
-Create any missing franchise transaction channels
+Create and sort franchise transaction channels. Stale ones are marked invalid
 
 **Who can run it:** Manage Server
 
 | Option | Type | Required | Description |
 |---|---|---|---|
 | `category` | Channel | Yes | Category that holds the franchise transaction channels |
-| `delete_stale` | True/False | No | Delete channels that match no active franchise. Default: False |
+| `delete_stale` | True/False | No | Delete channels that match no active franchise instead of marking them. Default: False |
 
 ## /ask
 
