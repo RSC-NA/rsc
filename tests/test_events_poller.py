@@ -8,6 +8,7 @@ output, against the real store with the API faked out.
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock
 
+import discord
 import pytest
 from tests.memory_store import api_bot
 
@@ -58,6 +59,10 @@ class Poller(EventMixIn):
         channel = MagicMock()
         channel.send = AsyncMock(side_effect=lambda **kwargs: self.sent.append(kwargs))
         return channel
+
+    def cards(self) -> list[discord.ui.Container]:
+        """Every event card posted, across however many messages they were packed into."""
+        return [card for call in self.sent for card in call["view"].children if isinstance(card, discord.ui.Container)]
 
 
 # RSCMixIn declares ~100 abstractmethods purely for cross-mixin type hinting.
@@ -157,7 +162,7 @@ class TestSteadyState:
         await poller.poll_league_events(guild, EventPollState())
 
         assert poller.dispatch.call_count == 3
-        assert sum(len(call["embeds"]) for call in poller.sent) == 3
+        assert len(poller.cards()) == 3
         assert sorted((await cursor_of(store)).seen_ids) == [6, 7, 8]
         assert (await cursor_of(store)).total_processed == 3
 
@@ -236,9 +241,10 @@ class TestDiscordOutput:
 
         await poller.poll_league_events(guild, EventPollState())
 
-        embeds = [e for call in poller.sent for e in call["embeds"]]
-        assert len(embeds) == 1
-        assert embeds[0].title == "League Event Backlog Skipped"
+        cards = poller.cards()
+        assert len(cards) == 1
+        heading = next(item for item in cards[0].walk_children() if isinstance(item, discord.ui.TextDisplay))
+        assert heading.content == "## League Event Backlog Skipped"
 
     async def test_oversized_backlog_skips_to_the_newest_id(self, guild, store):
         """Safe from a partial walk: the feed is newest-first, so page one
@@ -502,14 +508,14 @@ class TestPrivateEvents:
 
         assert ran == [6, 7]
         assert poller.dispatch.call_count == 2
-        assert sum(len(call["embeds"]) for call in poller.sent) == 1
+        assert len(poller.cards()) == 1
 
     async def test_private_event_is_posted_when_included(self, guild, store):
         poller = make_poller(await prime(store, include_private=True), [evt(6, is_public=False), evt(7)])
 
         await poller.poll_league_events(guild, EventPollState())
 
-        assert sum(len(call["embeds"]) for call in poller.sent) == 2
+        assert len(poller.cards()) == 2
 
 
 class TestStatus:
