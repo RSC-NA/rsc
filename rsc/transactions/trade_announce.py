@@ -552,7 +552,7 @@ async def process_trade_event(cog: "RSCMixIn", guild: discord.Guild, event: "Lea
 async def _report(cog: "RSCMixIn", guild: discord.Guild, embed: discord.Embed) -> None:
     """Send a handler diagnostic to the league event log channel.
 
-    Uses `_try_post_embeds` rather than `_post_embeds`: the latter clears the
+    Uses `_try_post_embeds` rather than `_post_messages`: the latter clears the
     channel configuration on Forbidden/NotFound, which should not happen as a
     side effect of reporting a role failure.
     """

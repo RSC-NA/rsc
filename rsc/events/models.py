@@ -7,7 +7,7 @@ the API client does not change the shape consumers see.
 `category`/`action`/`severity` are stored as plain strings with enum accessors
 rather than enum members. That keeps the dispatched payload decoupled from the
 generated client, and means an event whose enum this bot does not recognise still
-renders as a generic embed instead of raising.
+renders as a generic card instead of raising.
 """
 
 import logging
@@ -32,8 +32,10 @@ EVENT_LOOP_TICK = 30
 WATERMARK_LAG = 300
 # Events processed and posted to Discord per guild per tick.
 MAX_EVENTS_PER_TICK = 25
-# Discord allows 10 embeds per message.
-MAX_EMBEDS_PER_MESSAGE = 10
+# Discord's limits for one Components V2 message: 40 components counting nested
+# ones, and 4000 characters of text across every text display.
+MAX_MESSAGE_COMPONENTS = 40
+MAX_MESSAGE_TEXT = 4000
 # Above this many events waiting above the cursor, skip the backlog and post a
 # summary rather than grinding through it 25 at a time.
 MAX_BACKLOG = 500
@@ -51,7 +53,7 @@ SEEN_IDS_WARN = 10_000
 
 #: Actions with a dedicated announcer of their own. Their handler already posts a
 #: richer, human-facing message elsewhere - `PTR` goes to the transaction channel
-#: via `rsc.transactions.trade_announce` - so a log embed would only duplicate it.
+#: via `rsc.transactions.trade_announce` - so a log card would only duplicate it.
 #: Suppression is display only, exactly like the user filters: these events are
 #: still fetched, dispatched, handled and counted toward the cursor. `/rsc events
 #: replay` deliberately bypasses it so an operator can still inspect one.

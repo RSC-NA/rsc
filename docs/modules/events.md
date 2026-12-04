@@ -2,7 +2,7 @@
 
 **Package:** [rsc/events/](../../rsc/events/) · **Mixin(s):** `EventMixIn`
 
-The RSC website keeps a feed of league events: signings, cuts, trades, waiver claims, notices, and system problems such as a failed nightly MMR pull or a tracker that could not be merged. This module polls that feed for each server and posts the events as embeds in a log channel staff choose, so staff can see what happened on the website without checking it. It also passes each event to the rest of the bot, which is how a trade made on the website gets announced in the transactions channel.
+The RSC website keeps a feed of league events: signings, cuts, trades, waiver claims, notices, and system problems such as a failed nightly MMR pull or a tracker that could not be merged. This module polls that feed for each server and posts the events as cards (Components V2) in a log channel staff choose, so staff can see what happened on the website without checking it. It also passes each event to the rest of the bot, which is how a trade made on the website gets announced in the transactions channel.
 
 It is off by default and is set up by the bot operator.
 
@@ -17,10 +17,10 @@ It is off by default and is set up by the bot operator.
 
 **Staff, day to day**
 
-- Read the log channel. Warning, error and critical events are coloured yellow, orange and red; info events use the formatter's own colour (blue for the generic embed).
+- Read the log channel. Each event is one card: the title, then severity (above info), category, event ID and time, then the body, then a footer with who did it, the object ID, the task, and Global or Private. Warning, error and critical events have a yellow, red and dark red stripe; info events use the formatter's own colour (blue for the generic card).
 - `/rsc events status` shows whether the poller is healthy, where its cursor is, and the last error.
-- `/rsc events replay <id>` re-renders one event privately (or posts it to the log channel with `post`), for example to see the raw payload of a truncated tracker report. It does not move the cursor.
-- If the poller fails 5 times in a row a red "League Event Poller Unhealthy" embed is posted once; a green "Recovered" embed follows when it works again.
+- `/rsc events replay <id>` re-renders one event's card privately (or posts it to the log channel with `post`). It does not move the cursor.
+- If the poller fails 5 times in a row a red "League Event Poller Unhealthy" card is posted once; a green "Recovered" card follows when it works again.
 
 ## Commands
 
@@ -30,7 +30,7 @@ All are under `/rsc events`. The `/rsc` group has `default_permissions` of Admin
 |---|---|---|
 | `/rsc events settings` | bot owner | Shows enabled state, interval, whether private events are posted, the global flag, log channel and filters. |
 | `/rsc events status` | bot owner | Shows loop state, confirmed event ID, latest event time, pending dedup IDs, lifetime and since-start counts, last poll, last success, consecutive failures and last error. |
-| `/rsc events replay <id> [post]` | bot owner | Fetches one event by ID and shows its embed privately, or posts it to the log channel with `post: True`. |
+| `/rsc events replay <id> [post]` | bot owner | Fetches one event by ID and shows its card privately, or posts it to the log channel with `post: True`. |
 | `/rsc events toggle` | bot owner | Turns polling on or off for this server. |
 | `/rsc events channel <channel>` | bot owner | Sets the log channel (text channel or thread). |
 | `/rsc events interval <seconds>` | bot owner | Sets the poll interval, 30 to 3600 seconds. |
@@ -63,8 +63,8 @@ Filters store the API's short codes, for example `TRN` or `PTR`.
 ## Background work
 
 - **`rsc_events_loop`**, a `discord.ext.tasks` loop ticking every 30 seconds. Each server is polled when its own interval is due. Start times are staggered randomly at startup. A failed poll backs off exponentially (30 s × 2^failures, at most 900 s). The loop is cancelled on cog unload and restarts itself if it ever crashes.
-- **Posting.** Embeds go to the log channel in messages of up to 10 embeds and 6000 characters, one second apart, with all mentions disabled. At most 25 events are processed per server per tick.
-- **Backlog skip.** If more than 500 events are waiting above the cursor, the bot jumps the cursor to the newest event and posts one "League Event Backlog Skipped" embed with the ID range instead of the events.
+- **Posting.** Cards go to the log channel packed into as few messages as Discord's limits allow (40 components and 4000 characters each), one second apart, with all mentions disabled. Other features that report to this channel (trade diagnostics, retirement reports) still send embeds, one per message. At most 25 events are processed per server per tick.
+- **Backlog skip.** If more than 500 events are waiting above the cursor, the bot jumps the cursor to the newest event and posts one "League Event Backlog Skipped" card with the ID range instead of the events.
 - **Re-broadcast.** Every in-scope event is dispatched as the bot event `rsc_league_event` with `(guild, LeagueEventData)`, regardless of display filters. Listen with `@commands.Cog.listener()` `on_rsc_league_event`. No listener uses it yet.
 - **Handlers.** `EVENT_HANDLERS` in [handlers.py](../../rsc/events/handlers.py) maps an action to a side effect. `PTR` (player traded) calls `process_trade_event` in [rsc/transactions/trade_announce.py](../../rsc/transactions/trade_announce.py), which announces the trade in the transactions channel. Because of that, `PTR` events are never posted to the log channel (`SUPPRESSED_ACTIONS`), though `/rsc events replay` still shows them. `MBN` (member banned) reads `discord_id` from the payload and, if that member is in the server, re-syncs their roles and nickname, so a ban made on the website takes effect in Discord. A ban made with `/admin members ban` syncs a second time here, which changes nothing. The handler never announces anything: the event carries no transactions, so a ban made on the website posts no RELEASED card, the same as a cut made on the website. A ban made with the command has its cards posted by the command, so the event never posts a second one. `MBN` is a private event; the poller always fetches private events, so the handler runs whatever `include_private` says, as long as the API key can see private events. `MUB` (member unbanned) has no handler because an unban changes no rows.
 
@@ -72,7 +72,7 @@ Filters store the API's short codes, for example `TRN` or `PTR`.
 
 - [events.py](../../rsc/events/events.py): `EventMixIn`, the poll loop, cursor handling, posting, the `/rsc events` commands, and the API calls.
 - [models.py](../../rsc/events/models.py): tuning constants, `LeagueEventData` (the bot's own frozen copy of an event, independent of the generated `rscapi` models), `EventPollState` (per-server runtime state, not saved), and `plan_batch`, the pure function that decides what to process and how far the cursor may move.
-- [formatters.py](../../rsc/events/formatters.py): embeds. Dedicated layouts for `PTR`, `WCW`/`WCL` (waiver claim won/lost) and `TMF`/`TLC` (tracker merge failed / tracker link conflict). A `TLC` comes from the nightly link spider or, with `stage` `signup`, from a sign-up whose tracker link is already held; a sign-up entry shows the link, who holds it and which tracker, and who was signing up; everything else, including actions this bot does not know, gets a generic embed with the payload as JSON (cut at 3000 characters). A formatter that throws falls back to the generic embed.
+- [formatters.py](../../rsc/events/formatters.py): cards. Dedicated layouts for `PTR`, `WCW`/`WCL` (waiver claim won/lost), `TMF`/`TLC` (tracker merge failed / tracker link conflict, first 5 entries) and the nightly task's system events. `MTS`, and `TVF` during an Orbit outage, show how many lookups were skipped and the top 8 error types with example tracker IDs; `TVF`/`PSF`/`MPF`/`TKF` stage aborts show the error type, the stage, the message and the last 12 lines of the traceback. A `TLC` comes from the nightly link spider or, with `stage` `signup`, from a sign-up whose tracker link is already held; a sign-up entry shows the link, who holds it and which tracker, and who was signing up. Everything else, including actions this bot does not know, gets a generic card: top-level values as lines, nested values in one JSON block cut at 1000 characters. A formatter that throws falls back to the generic card. Every card fits one message on its own.
 - [handlers.py](../../rsc/events/handlers.py): side effects per action, kept apart from formatters because handlers ping people and edit members while formatter output is untrusted text sent with mentions off.
 - [views.py](../../rsc/events/views.py): the filter menus and the cursor confirm prompt.
 

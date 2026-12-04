@@ -15,13 +15,13 @@ from rsc.checks import bot_owner_required
 from rsc.const import API_TIMEOUT
 from rsc.db import EventSettings
 from rsc.db.state.event_cursor import Cursor
-from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, EmbedLimits, ErrorEmbed, SuccessEmbed
+from rsc.embeds import ApiExceptionErrorEmbed, BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import EventAction, EventCategory
 from rsc.events.formatters import (
-    backlog_summary_embed,
-    build_event_embed,
-    recovered_embed,
-    unhealthy_embed,
+    backlog_summary_card,
+    build_event_card,
+    recovered_card,
+    unhealthy_card,
 )
 from rsc.events.handlers import EVENT_HANDLERS
 from rsc.events.models import (
@@ -29,8 +29,9 @@ from rsc.events.models import (
     FAILURE_ALERT_THRESHOLD,
     MAX_BACKLOG,
     MAX_BACKOFF,
-    MAX_EMBEDS_PER_MESSAGE,
     MAX_EVENTS_PER_TICK,
+    MAX_MESSAGE_COMPONENTS,
+    MAX_MESSAGE_TEXT,
     MAX_WINDOW_LIMIT,
     SUPPRESSED_ACTIONS,
     BatchPlan,
@@ -52,6 +53,8 @@ MAX_INTERVAL = 3600
 SEND_PACING_DELAY = 1.0
 
 EventChannel = discord.TextChannel | discord.Thread
+#: League event cards go out as Components V2 views; other features still report embeds here.
+EventMessage = discord.Embed | discord.ui.LayoutView
 
 
 class PermanentSendError(Exception):
@@ -177,9 +180,9 @@ class EventMixIn(RSCMixIn):
             self.bot.dispatch("rsc_league_event", guild, event)
             await self._run_handler(guild, event)
 
-        embeds = [build_event_embed(e) for e in in_scope if EventMixIn._passes_filter(e, cfg)]
-        if embeds:
-            await self._try_post_embeds(guild, embeds)
+        cards = [build_event_card(e) for e in in_scope if EventMixIn._passes_filter(e, cfg)]
+        if cards:
+            await self._try_post_cards(guild, cards)
 
         # One write per tick, and only when something actually moved, so an idle
         # guild polling every 60s does not write at all.
@@ -198,7 +201,7 @@ class EventMixIn(RSCMixIn):
 
         if state.alerted:
             state.alerted = False
-            await self._try_post_embeds(guild, [recovered_embed()])
+            await self._try_post_cards(guild, [recovered_card()])
 
         if plan.remaining:
             log.debug("%d events remain queued for next tick", plan.remaining, guild=guild)
@@ -207,7 +210,7 @@ class EventMixIn(RSCMixIn):
         """Jump the cursor past an oversized backlog instead of draining it.
 
         Deliberately lossy, and the same decision bootstrap makes: posting
-        hundreds of embeds would rate limit the channel for an hour and bury
+        hundreds of cards would rate limit the channel for an hour and bury
         anything useful. The events remain retrievable via `/rsc events replay`.
         """
         low = cursor.confirmed_id
@@ -233,7 +236,7 @@ class EventMixIn(RSCMixIn):
         )
         state.watermark_history.clear()
 
-        await self._try_post_embeds(guild, [backlog_summary_embed(count, low, newest.id)])
+        await self._try_post_cards(guild, [backlog_summary_card(count, low, newest.id)])
 
         state.consecutive_failures = 0
         state.last_error = None
@@ -307,7 +310,7 @@ class EventMixIn(RSCMixIn):
         if state.consecutive_failures >= FAILURE_ALERT_THRESHOLD and not state.alerted:
             state.alerted = True
             try:
-                await self._post_embeds(guild, [unhealthy_embed(state.consecutive_failures, state.last_error)])
+                await self._post_messages(guild, self._pack_cards([unhealthy_card(state.consecutive_failures, state.last_error)]))
             except Exception as send_exc:
                 # Never let a failed health alert replace the failure it reports.
                 log.warning("Could not post unhealthy alert: %s", send_exc, guild=guild)
@@ -359,8 +362,8 @@ class EventMixIn(RSCMixIn):
 
     # Discord output
 
-    async def _post_embeds(self, guild: discord.Guild, embeds: Sequence[discord.Embed]):
-        """Send embeds to the log channel, batched to stay inside rate limits.
+    async def _post_messages(self, guild: discord.Guild, messages: Sequence[EventMessage]):
+        """Send messages to the log channel, paced to stay inside rate limits.
 
         Does nothing when no channel is configured, which is the documented
         "not set up yet" behaviour.
@@ -375,14 +378,14 @@ class EventMixIn(RSCMixIn):
         if not channel:
             return
 
-        chunks = self._chunk_embeds(embeds)
-        for idx, chunk in enumerate(chunks):
+        # payload is untrusted API JSON. Never let it ping anyone.
+        no_pings = discord.AllowedMentions.none()
+        for idx, message in enumerate(messages):
             try:
-                await channel.send(
-                    embeds=chunk,
-                    # payload is untrusted API JSON. Never let it ping anyone.
-                    allowed_mentions=discord.AllowedMentions.none(),
-                )
+                if isinstance(message, discord.ui.LayoutView):
+                    await channel.send(view=message, allowed_mentions=no_pings)
+                else:
+                    await channel.send(embed=message, allowed_mentions=no_pings)
             except discord.Forbidden:
                 log.error("Missing permissions in event log channel. Clearing configuration.", guild=guild)
                 await self.store.settings.update(EventSettings, guild.id, lambda s: s.replace(channel=None))
@@ -394,34 +397,38 @@ class EventMixIn(RSCMixIn):
 
             # Pace multi-message batches. The per channel send bucket is roughly
             # 5 requests / 5 seconds. Nothing to wait for after the last one.
-            if idx < len(chunks) - 1:
+            if idx < len(messages) - 1:
                 await asyncio.sleep(SEND_PACING_DELAY)
 
-    async def _try_post_embeds(self, guild: discord.Guild, embeds: Sequence[discord.Embed]):
-        """`_post_embeds` but permanent failures do not stop the cursor."""
+    async def _try_post_messages(self, guild: discord.Guild, messages: Sequence[EventMessage]):
+        """`_post_messages` but permanent failures do not stop the cursor."""
         try:
-            await self._post_embeds(guild, embeds)
+            await self._post_messages(guild, messages)
         except PermanentSendError as exc:
-            log.warning("Dropped %d event embed(s): %s", len(embeds), exc, guild=guild)
+            log.warning("Dropped %d event log message(s): %s", len(messages), exc, guild=guild)
+
+    async def _try_post_cards(self, guild: discord.Guild, cards: Sequence[discord.ui.Container]):
+        await self._try_post_messages(guild, self._pack_cards(cards))
+
+    async def _try_post_embeds(self, guild: discord.Guild, embeds: Sequence[discord.Embed]):
+        """For other features that report plain embeds to this channel, one message each."""
+        await self._try_post_messages(guild, embeds)
 
     @staticmethod
-    def _chunk_embeds(embeds: Sequence[discord.Embed]) -> list[list[discord.Embed]]:
-        """Pack embeds into messages within Discord's 10 embed / 6000 char caps."""
-        chunks: list[list[discord.Embed]] = []
-        current: list[discord.Embed] = []
-        current_len = 0
-
-        for embed in embeds:
-            size = len(embed)
-            if current and (len(current) >= MAX_EMBEDS_PER_MESSAGE or current_len + size > EmbedLimits.Total):
-                chunks.append(current)
-                current, current_len = [], 0
-            current.append(embed)
-            current_len += size
-
-        if current:
-            chunks.append(current)
-        return chunks
+    def _pack_cards(cards: Sequence[discord.ui.Container]) -> list[discord.ui.LayoutView]:
+        """Pack cards into as few Components V2 messages as Discord's limits allow."""
+        views: list[discord.ui.LayoutView] = []
+        for card in cards:
+            # Counted the way LayoutView counts: the container plus every nested item.
+            size = 1 + sum(1 for _ in card.walk_children())
+            if (
+                not views
+                or views[-1].total_children_count + size > MAX_MESSAGE_COMPONENTS
+                or views[-1].content_length() + card.content_length() > MAX_MESSAGE_TEXT
+            ):
+                views.append(discord.ui.LayoutView(timeout=None))
+            views[-1].add_item(card)
+        return views
 
     # Group
 
@@ -523,9 +530,11 @@ class EventMixIn(RSCMixIn):
                 ephemeral=True,
             )
 
-        embed = build_event_embed(event)
+        view = discord.ui.LayoutView(timeout=None)
+        view.add_item(build_event_card(event))
+        no_pings = discord.AllowedMentions.none()
         if not post:
-            return await interaction.followup.send(embed=embed, ephemeral=True)
+            return await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=no_pings)
 
         channel = await self._get_event_channel(guild)
         if not channel:
@@ -535,7 +544,7 @@ class EventMixIn(RSCMixIn):
             )
 
         try:
-            await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+            await channel.send(view=view, allowed_mentions=no_pings)
         except discord.HTTPException as exc:
             return await interaction.followup.send(
                 embed=ErrorEmbed(description=f"Unable to post to {channel.mention}: {exc}"),
