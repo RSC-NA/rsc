@@ -19,7 +19,7 @@ from rsc.developer.recorder import ExceptionRecorder
 from rsc.devleague.runner import DevLeague
 from rsc.lobbies.runner import LobbyRunner
 from rsc.matches.views import MatchRefreshButton
-from rsc.members.views import PlayerInfoButton, PlayerTrackersButton
+from rsc.members.views import PlayerCardButton, PlayerInfoButton, PlayerTeamButton, PlayerTrackersButton
 from rsc.tiers.tiers import TierMixIn
 from tests.memory_store import MemoryStore, api_bot
 
@@ -275,7 +275,9 @@ class TestSetupIsolation:
             IntentDMButton,
             ActivityCheckDMButton,
             PermFAPollButton,
+            PlayerCardButton,
             PlayerInfoButton,
+            PlayerTeamButton,
             PlayerTrackersButton,
             ReplayLocationButton,
             MatchRefreshButton,
@@ -350,7 +352,9 @@ class TestCogUnload:
             IntentDMButton,
             ActivityCheckDMButton,
             PermFAPollButton,
+            PlayerCardButton,
             PlayerInfoButton,
+            PlayerTeamButton,
             PlayerTrackersButton,
             ReplayLocationButton,
             MatchRefreshButton,

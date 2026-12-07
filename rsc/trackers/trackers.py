@@ -22,6 +22,7 @@ from rsc.embeds import (
 )
 from rsc.enums import StaffPositions, TrackerLinksStatus
 from rsc.exceptions import RscException, TrackerLinkConflictError
+from rsc.members.views.player_info import PlayerCardButton, PlayerTeamButton, PlayerTrackersButton
 from rsc.trackers.views import send_tracker_conflict, tracker_accounts_card, tracker_added_card, tracker_list_card
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
 
@@ -337,12 +338,16 @@ class TrackerMixIn(RSCMixIn):
                 ephemeral=False,
             )
 
-        player_name = tracker.member.rsc_name if tracker.member else "N/A"
+        member = tracker.member
+        player_name = discord.utils.escape_markdown(member.rsc_name or "N/A") if member else "N/A"
+        discord_id = member.discord_id if member else None
+        # Name and ID stay as plain text in case the client cannot resolve the mention
+        player = f"<@{discord_id}> · {player_name}" if discord_id else player_name
 
         description = (
-            f"**Player:** {player_name}\n"
-            f"**Discord ID:** {tracker.member.discord_id if tracker.member else 'N/A'}\n\n"
-            f"- **Platform:** {tracker.platform}\n"
+            f"**Player:** {player}\n"
+            f"**Discord ID:** {discord_id or 'N/A'}\n\n"
+            f"- **Platform:** {tracker.platform.value if tracker.platform else 'N/A'}\n"
             f"- **Platform ID:** {tracker.platform_id}\n"
             f"- **Link:** [Tracker Link]({tracker.link})\n"
             f"- **Status:** {TrackerLinksStatus(tracker.status).full_name}\n"
@@ -352,7 +357,13 @@ class TrackerMixIn(RSCMixIn):
             title=f"RSC Tracker ID: {tracker_id}",
             description=description,
         )
-        await interaction.followup.send(embed=embed, ephemeral=False)
+        if not discord_id:
+            return await interaction.followup.send(embed=embed, ephemeral=False)
+
+        view = discord.ui.View(timeout=None)
+        for button in (PlayerCardButton(discord_id), PlayerTeamButton(discord_id), PlayerTrackersButton(discord_id)):
+            view.add_item(button)
+        await interaction.followup.send(embed=embed, view=view, ephemeral=False, allowed_mentions=discord.AllowedMentions.none())
 
     # Non-Group Commands
 

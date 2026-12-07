@@ -70,6 +70,7 @@ if TYPE_CHECKING:
     from rsc.franchises.franchises import FranchiseStaff
     from rsc.lobbies.runner import LobbyRunner
     from rsc.matches.views import MatchCard, PendingSeriesCard
+    from rsc.members.views.player_info import PlayerCard
     from rsc.transactions.views import TransactionCard
     from rsc.utils.dm import DMHelper
 
@@ -522,6 +523,11 @@ class RSCMixIn(ABC):
 
     @abstractmethod
     async def league_player_from_member(self, guild: discord.Guild, member: RSCMember) -> LeaguePlayer | None: ...
+
+    @abstractmethod
+    async def build_player_card(
+        self, guild: discord.Guild, player: LeaguePlayer, discord_id: int, avatar_url: str | None
+    ) -> "PlayerCard": ...
 
     @abstractmethod
     async def change_member_name(

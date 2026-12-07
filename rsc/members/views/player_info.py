@@ -1,13 +1,15 @@
 import logging
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import StrEnum
 from typing import Any
 
 import discord
+from rscapi.models.league_player import LeaguePlayer
 
 from rsc.abc import RSCMixIn
-from rsc.embeds import ApiExceptionErrorEmbed, ExceptionErrorEmbed
+from rsc.embeds import ApiExceptionErrorEmbed, ExceptionErrorEmbed, YellowEmbed
 from rsc.exceptions import RscException
 from rsc.trackers.views import tracker_accounts_card
 from rsc.views import ready_cog
@@ -24,6 +26,19 @@ PLAYER_INFO_TEMPLATE = r"player_info:(?P<kind>roster|franchise):(?P<name>.+)"
 _PLAYER_INFO_PREFIX = "player_info:{kind}:"
 # Discord rejects a custom_id longer than this
 _CUSTOM_ID_MAX = 100
+
+
+async def send_team_roster(interaction: discord.Interaction, guild: discord.Guild, cog: RSCMixIn, team: str):
+    """Answer a deferred interaction with the team's roster card, privately."""
+    try:
+        plist = await cog.players(guild, team_name=team, limit=10)
+        card = await cog.build_roster_card(guild, plist)
+    except RscException as exc:
+        return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
+    except (ValueError, AttributeError) as exc:
+        return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)), ephemeral=True)
+
+    await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 class PlayerInfoButton(discord.ui.DynamicItem[discord.ui.Button], template=PLAYER_INFO_TEMPLATE):
@@ -74,20 +89,9 @@ class PlayerInfoButton(discord.ui.DynamicItem[discord.ui.Button], template=PLAYE
             return
 
         if self.kind is PlayerInfoKind.ROSTER:
-            await self._team_roster(interaction, guild, cog)
+            await send_team_roster(interaction, guild, cog, self.name)
         else:
             await self._franchise_teams(interaction, guild, cog)
-
-    async def _team_roster(self, interaction: discord.Interaction, guild: discord.Guild, cog: RSCMixIn):
-        try:
-            plist = await cog.players(guild, team_name=self.name, limit=10)
-            card = await cog.build_roster_card(guild, plist)
-        except RscException as exc:
-            return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
-        except (ValueError, AttributeError) as exc:
-            return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)), ephemeral=True)
-
-        await interaction.followup.send(view=card, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
     async def _franchise_teams(self, interaction: discord.Interaction, guild: discord.Guild, cog: RSCMixIn):
         log.debug(f"Fetching teams for {self.name}")
@@ -155,6 +159,103 @@ class PlayerTrackersButton(discord.ui.DynamicItem[discord.ui.Button], template=P
             avatar_url=member.display_avatar.url if member else None,
         )
         await interaction.followup.send(view=view, ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
+
+
+def player_info_notice(discord_id: int, players: Sequence[LeaguePlayer]) -> YellowEmbed | None:
+    """What `/playerinfo` sends in place of a card, or None when the first of `players` can have one."""
+    if not players:
+        description = f"<@{discord_id}> is not currently playing in the league."
+    elif not players[0].status:
+        description = f"<@{discord_id}> has unknown or no league status. Please submit a modmail."
+    else:
+        return None
+    return YellowEmbed(title="Player Info", description=description)
+
+
+PLAYER_TEAM_TEMPLATE = r"player_info:team:(?P<discord_id>\d{15,20})"
+
+
+class PlayerTeamButton(discord.ui.DynamicItem[discord.ui.Button], template=PLAYER_TEAM_TEMPLATE):
+    """Team button that finds the player's team when clicked, for cards that only know who the player is."""
+
+    def __init__(self, discord_id: int):
+        self.discord_id = discord_id
+        super().__init__(discord.ui.Button(label="Team", style=discord.ButtonStyle.primary, custom_id=f"player_info:team:{discord_id}"))
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Item[Any],
+        match: re.Match[str],
+        /,
+    ) -> "PlayerTeamButton":
+        return cls(discord_id=int(match["discord_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        guild = interaction.guild
+        if not guild:
+            return
+        cog = await ready_cog(interaction, guild)
+        if not cog:
+            return
+
+        try:
+            players = await cog.players(guild, discord_id=self.discord_id, limit=1)
+        except RscException as exc:
+            return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
+
+        team = players[0].team.name if players and players[0].team else None
+        if not team:
+            return await interaction.followup.send(embed=YellowEmbed(description=f"<@{self.discord_id}> is not on a team."), ephemeral=True)
+        await send_team_roster(interaction, guild, cog, team)
+
+
+PLAYER_CARD_TEMPLATE = r"player_info:card:(?P<discord_id>\d{15,20})"
+
+
+class PlayerCardButton(discord.ui.DynamicItem[discord.ui.Button], template=PLAYER_CARD_TEMPLATE):
+    """Player Info button: the player's `/playerinfo` card, privately."""
+
+    def __init__(self, discord_id: int):
+        self.discord_id = discord_id
+        super().__init__(
+            discord.ui.Button(label="Player Info", style=discord.ButtonStyle.primary, custom_id=f"player_info:card:{discord_id}")
+        )
+
+    @classmethod
+    async def from_custom_id(
+        cls,
+        interaction: discord.Interaction,
+        item: discord.ui.Item[Any],
+        match: re.Match[str],
+        /,
+    ) -> "PlayerCardButton":
+        return cls(discord_id=int(match["discord_id"]))
+
+    async def callback(self, interaction: discord.Interaction):
+        await interaction.response.defer(ephemeral=True)
+
+        guild = interaction.guild
+        if not guild:
+            return
+        cog = await ready_cog(interaction, guild)
+        if not cog:
+            return
+
+        try:
+            players = await cog.players(guild, discord_id=self.discord_id, limit=1)
+        except RscException as exc:
+            return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
+
+        if notice := player_info_notice(self.discord_id, players):
+            return await interaction.followup.send(embed=notice, ephemeral=True)
+
+        member = guild.get_member(self.discord_id)
+        card = await cog.build_player_card(guild, players[0], self.discord_id, member.display_avatar.url if member else None)
+        await interaction.followup.send(view=card.render(), ephemeral=True, allowed_mentions=discord.AllowedMentions.none())
 
 
 @dataclass(frozen=True)

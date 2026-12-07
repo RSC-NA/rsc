@@ -52,7 +52,7 @@ from rsc.logs import GuildLogAdapter
 from rsc.matches import MatchMixIn
 from rsc.matches.views import MatchRefreshButton
 from rsc.members import MemberMixIn
-from rsc.members.views import PlayerInfoButton, PlayerTrackersButton
+from rsc.members.views import PlayerCardButton, PlayerInfoButton, PlayerTeamButton, PlayerTrackersButton
 from rsc.moderator import ModeratorMixIn, ThreadMixIn
 from rsc.numbers import NumberMixIn
 from rsc.seasons import SeasonsMixIn
@@ -82,7 +82,9 @@ DYNAMIC_ITEMS = (
     IntentDMButton,
     ActivityCheckDMButton,
     PermFAPollButton,
+    PlayerCardButton,
     PlayerInfoButton,
+    PlayerTeamButton,
     PlayerTrackersButton,
     ReplayLocationButton,
     MatchRefreshButton,
