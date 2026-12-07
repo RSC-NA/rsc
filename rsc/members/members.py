@@ -62,7 +62,7 @@ from rsc.exceptions import (
 from rsc.franchises import FranchiseMixIn
 from rsc.logs import GuildLogAdapter
 from rsc.members.views.intent import IntentState, IntentToPlayView
-from rsc.members.views.player_info import PlayerCard
+from rsc.members.views.player_info import PlayerCard, player_info_notice
 from rsc.members.views.signup import (
     AlreadySignedUp,
     AlreadySignedUpView,
@@ -779,45 +779,11 @@ class MemberMixIn(RSCMixIn):
 
         await interaction.response.defer(ephemeral=True)
         players = await self.players(guild, discord_id=player.id, limit=1)
-        if not players:
-            await interaction.followup.send(
-                embed=YellowEmbed(
-                    title="Player Info",
-                    description=f"{player.mention} is not currently playing in the league.",
-                )
-            )
+        if notice := player_info_notice(player.id, players):
+            await interaction.followup.send(embed=notice)
             return
 
-        p = players.pop()
-
-        if not p.status:
-            await interaction.followup.send(
-                embed=YellowEmbed(
-                    title="Player Info",
-                    description=f"{player.mention} has unknown or no league status. Please submit a modmail.",
-                )
-            )
-            return
-
-        colour = discord.Colour.blue()
-        if p.tier and p.tier.name:
-            colour = await utils.tier_color_by_name(guild, p.tier.name)
-
-        franchise = p.team.franchise if p.team and p.team.franchise else None
-        logo_url = await self.franchise_logo(guild, franchise.id) if franchise and franchise.id else None
-
-        card = PlayerCard(
-            name=p.player.name,
-            discord_id=player.id,
-            status=Status(p.status).full_name,
-            colour=colour,
-            tier=p.tier.name if p.tier else None,
-            team=p.team.name if p.team else None,
-            franchise=franchise.name if franchise else None,
-            logo_url=logo_url or player.display_avatar.url,
-            current_mmr=p.current_mmr,
-            base_mmr=p.base_mmr,
-        )
+        card = await self.build_player_card(guild, players[0], player.id, player.display_avatar.url)
         # The card names the player, who shouldn't be pinged
         await interaction.followup.send(view=card.render(), allowed_mentions=discord.AllowedMentions.none())
 
@@ -873,6 +839,28 @@ class MemberMixIn(RSCMixIn):
         await utils.not_implemented(interaction)
 
     # Helper Functions
+
+    async def build_player_card(self, guild: discord.Guild, player: LeaguePlayer, discord_id: int, avatar_url: str | None) -> PlayerCard:
+        """The `/playerinfo` card for a league player whose status is set. The avatar stands in for a missing franchise logo."""
+        colour = discord.Colour.blue()
+        if player.tier and player.tier.name:
+            colour = await utils.tier_color_by_name(guild, player.tier.name)
+
+        franchise = player.team.franchise if player.team and player.team.franchise else None
+        logo_url = await self.franchise_logo(guild, franchise.id) if franchise and franchise.id else None
+
+        return PlayerCard(
+            name=player.player.name,
+            discord_id=discord_id,
+            status=Status(player.status).full_name,
+            colour=colour,
+            tier=player.tier.name if player.tier else None,
+            team=player.team.name if player.team else None,
+            franchise=franchise.name if franchise else None,
+            logo_url=logo_url or avatar_url,
+            current_mmr=player.current_mmr,
+            base_mmr=player.base_mmr,
+        )
 
     async def _intent_to_play_flow(self, interaction: discord.Interaction, guild: discord.Guild, user: discord.Member):
         log.debug(f"{interaction.user} is declaring intent", guild=guild)

@@ -33,7 +33,7 @@ Players add their own trackers during `/signup` (see [members](./members.md)).
 | `/trackers stats` | Numbers staff | Count of trackers of active members in each status. |
 | `/trackers old [status] [days]` | Numbers staff | How many trackers of active members with `status` (default Pulled) have not been updated in `days` (default 90). |
 | `/trackers merge source dest` | Numbers staff | Move all MMR pulls from tracker `source` into tracker `dest`. |
-| `/trackers byid tracker_id` | Numbers staff | Player, Discord ID, platform, link, status and last update for one tracker. |
+| `/trackers byid tracker_id` | Numbers staff | Player (mentioned, without a ping, beside their name), Discord ID, platform, link, status and last update for one tracker. When the tracker has an owner, Player Info, Team and Trackers buttons open that player's `/playerinfo` card, team roster and tracker accounts privately. The team is looked up when Team is clicked. |
 
 Tracker statuses are New, Stale, Pulled, Failed, Missing, Repull and Invalid.
 
@@ -49,7 +49,7 @@ None. Permission comes from Discord's Manage Server permission or the player's s
 
 ## Background work
 
-None of its own. The card built by `tracker_accounts_card` is also used by the Trackers button on the `/playerinfo` card in [members](./members.md).
+None of its own. The card built by `tracker_accounts_card` is also used by the Trackers button on the `/playerinfo` card in [members](./members.md). The `/trackers byid` buttons are the members module's `PlayerCardButton`, `PlayerTeamButton` and `PlayerTrackersButton`.
 
 ## How it works
 

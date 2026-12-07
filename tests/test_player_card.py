@@ -6,13 +6,23 @@ import discord
 from discord import ui
 from tests.memory_store import api_bot
 from rsc.bot import RSCBot
+from rscapi.models.platform_enum import PlatformEnum
+from rscapi.models.really import Really
 from rscapi.models.tracker_link import TrackerLink
 
 from rsc.core import RSC
 from rsc.const import RSC_TRACKER_URL
-from rsc.enums import Status
+from rsc.embeds import YellowEmbed
+from rsc.enums import Status, TrackerLinksStatus
 from rsc.members.members import MemberMixIn
-from rsc.members.views.player_info import PLAYER_TRACKERS_TEMPLATE, PlayerCard, PlayerInfoButton, PlayerTrackersButton
+from rsc.members.views.player_info import (
+    PLAYER_TRACKERS_TEMPLATE,
+    PlayerCard,
+    PlayerCardButton,
+    PlayerInfoButton,
+    PlayerTeamButton,
+    PlayerTrackersButton,
+)
 from rsc.trackers.trackers import TrackerMixIn
 from rsc.trackers.views import tracker_accounts_card
 
@@ -195,6 +205,87 @@ class TestPlayerTrackersButton:
         assert _texts(send.kwargs["view"])[0].startswith("### Tracker accounts")
 
 
+def _league_player(*, team: str | None = "Singularity") -> MagicMock:
+    league_player = MagicMock()
+    league_player.status = Status.ROSTERED
+    league_player.player.name = "Monty"
+    league_player.tier.name = "Premier"
+    if team:
+        league_player.team.name = team
+        league_player.team.franchise.name = "Hex Systems"
+        league_player.team.franchise.id = 5
+    else:
+        league_player.team = None
+    league_player.current_mmr = 1655
+    league_player.base_mmr = 1640
+    return league_player
+
+
+class TestPlayerCardButton:
+    async def test_custom_id_round_trips(self):
+        button = PlayerCardButton(PLAYER_ID)
+        assert (button.item.label, button.item.style) == ("Player Info", discord.ButtonStyle.primary)
+        match = re.fullmatch(PlayerCardButton.__discord_ui_compiled_template__, button.item.custom_id or "")
+        assert match is not None
+        restored = await PlayerCardButton.from_custom_id(MagicMock(), button.item, match)
+        assert restored.discord_id == PLAYER_ID
+
+    async def test_click_sends_the_player_card_privately_without_pings(self):
+        cog = create_autospec(RSC, instance=True)
+        cog.players.return_value = [_league_player()]
+        cog.franchise_logo.return_value = None
+
+        async def build_player_card(*args):
+            return await MemberMixIn.build_player_card(cog, *args)
+
+        cog.build_player_card.side_effect = build_player_card
+        interaction = _interaction(cog)
+
+        with patch("rsc.members.members.utils.tier_color_by_name", AsyncMock(return_value=discord.Colour.orange())):
+            await PlayerCardButton(PLAYER_ID).callback(interaction)
+
+        interaction.response.defer.assert_awaited_once_with(ephemeral=True)
+        cog.players.assert_awaited_once_with(interaction.guild, discord_id=PLAYER_ID, limit=1)
+        send = interaction.followup.send.await_args
+        assert send is not None
+        assert send.kwargs["ephemeral"] is True
+        assert send.kwargs["allowed_mentions"].users is False
+        view = send.kwargs["view"]
+        assert _texts(view)[:3] == ["## Monty", f"**Player** <@{PLAYER_ID}>\n**Status** Rostered", TEAM_GROUP]
+        # No franchise logo, so the cached member's avatar stands in
+        section = _container(view).children[0]
+        assert isinstance(section, ui.Section) and isinstance(section.accessory, ui.Thumbnail)
+        assert section.accessory.media.url == "https://cdn.example/avatar.png"
+
+    async def test_click_for_someone_not_in_the_league_sends_a_notice(self):
+        cog = create_autospec(RSC, instance=True)
+        cog.players.return_value = []
+        interaction = _interaction(cog)
+
+        await PlayerCardButton(PLAYER_ID).callback(interaction)
+
+        send = interaction.followup.send.await_args
+        assert send is not None
+        assert send.kwargs["ephemeral"] is True
+        embed = send.kwargs["embed"]
+        assert isinstance(embed, YellowEmbed)
+        assert embed.description == f"<@{PLAYER_ID}> is not currently playing in the league."
+        cog.build_player_card.assert_not_awaited()
+
+    async def test_click_for_a_player_without_status_sends_a_notice(self):
+        cog = create_autospec(RSC, instance=True)
+        player = _league_player()
+        player.status = None
+        cog.players.return_value = [player]
+        interaction = _interaction(cog)
+
+        await PlayerCardButton(PLAYER_ID).callback(interaction)
+
+        send = interaction.followup.send.await_args
+        assert send is not None
+        assert send.kwargs["embed"].description == f"<@{PLAYER_ID}> has unknown or no league status. Please submit a modmail."
+
+
 def _mixin(cls, **attrs):
     saved = cls.__abstractmethods__
     cls.__abstractmethods__ = frozenset()
@@ -217,21 +308,13 @@ def _command_interaction(guild) -> MagicMock:
 
 class TestPlayerInfoCommand:
     async def test_sends_the_card_without_pings(self, mock_guild, mock_member):
-        league_player = MagicMock()
-        league_player.status = Status.ROSTERED
-        league_player.player.name = "Monty"
-        league_player.tier.name = "Premier"
-        league_player.team.name = "Singularity"
-        league_player.team.franchise.name = "Hex Systems"
-        league_player.team.franchise.id = 5
-        league_player.current_mmr = 1655
-        league_player.base_mmr = 1640
         mixin = _mixin(
             MemberMixIn,
-            players=AsyncMock(return_value=[league_player]),
+            players=AsyncMock(return_value=[_league_player()]),
             franchise_logo=AsyncMock(return_value="https://cdn.example/hex.png"),
         )
         interaction = _command_interaction(mock_guild)
+        mock_member.display_avatar = MagicMock(url="https://cdn.example/avatar.png")
 
         with patch("rsc.members.members.utils.tier_color_by_name", AsyncMock(return_value=discord.Colour.orange())):
             await command_callback(MemberMixIn._playerinfo_cmd)(mixin, interaction, mock_member)
@@ -256,3 +339,89 @@ class TestAccountsCommand:
         assert send.kwargs["ephemeral"] is False
         assert send.kwargs["allowed_mentions"].users is False
         assert _texts(send.kwargs["view"])[0] == f"### Tracker accounts\n-# {mock_member.mention} · 1 account"
+
+
+def _tracker_link(member: Really | None) -> TrackerLink:
+    return TrackerLink.model_construct(
+        link="https://rocketleague.tracker.network/rocket-league/profile/steam/76561197960409023/overview",
+        member=member,
+        platform=PlatformEnum.STEAM,
+        platform_id="76561197960409023",
+        status=TrackerLinksStatus.PULLED,
+        last_updated=None,
+    )
+
+
+class TestPlayerTeamButton:
+    async def test_custom_id_round_trips(self):
+        button = PlayerTeamButton(PLAYER_ID)
+        assert (button.item.label, button.item.style) == ("Team", discord.ButtonStyle.primary)
+        match = re.fullmatch(PlayerTeamButton.__discord_ui_compiled_template__, button.item.custom_id or "")
+        assert match is not None
+        restored = await PlayerTeamButton.from_custom_id(MagicMock(), button.item, match)
+        assert restored.discord_id == PLAYER_ID
+
+    async def test_click_finds_the_team_and_sends_its_roster_privately(self):
+        cog = create_autospec(RSC, instance=True)
+        roster = [_league_player()]
+        cog.players.side_effect = [[_league_player()], roster]
+        cog.build_roster_card.return_value = card = ui.LayoutView()
+        interaction = _interaction(cog)
+
+        await PlayerTeamButton(PLAYER_ID).callback(interaction)
+
+        assert [c.kwargs for c in cog.players.await_args_list] == [
+            {"discord_id": PLAYER_ID, "limit": 1},
+            {"team_name": "Singularity", "limit": 10},
+        ]
+        cog.build_roster_card.assert_awaited_once_with(interaction.guild, roster)
+        send = interaction.followup.send.await_args
+        assert send is not None
+        assert (send.kwargs["view"], send.kwargs["ephemeral"]) == (card, True)
+
+    async def test_click_for_a_player_without_a_team_sends_a_notice(self):
+        cog = create_autospec(RSC, instance=True)
+        cog.players.return_value = [_league_player(team=None)]
+        interaction = _interaction(cog)
+
+        await PlayerTeamButton(PLAYER_ID).callback(interaction)
+
+        send = interaction.followup.send.await_args
+        assert send is not None
+        assert send.kwargs["ephemeral"] is True
+        assert send.kwargs["embed"].description == f"<@{PLAYER_ID}> is not on a team."
+        cog.build_roster_card.assert_not_awaited()
+
+
+class TestTrackersByIdCommand:
+    async def _run(self, mock_guild, tracker: TrackerLink, **attrs) -> Any:
+        mixin = _mixin(TrackerMixIn, fetch_tracker_by_id=AsyncMock(return_value=tracker), **attrs)
+        interaction = _command_interaction(mock_guild)
+        interaction.user = MagicMock(spec=discord.Member)
+        interaction.user.guild_permissions.manage_guild = True
+        await command_callback(TrackerMixIn._trackers_byid_cmd)(mixin, interaction, 42)
+        send = interaction.followup.send.await_args
+        assert send is not None
+        return send
+
+    async def test_header_mentions_the_owner_and_keeps_name_and_id(self, mock_guild):
+        tracker = _tracker_link(Really(rsc_name="Mon_ty", discord_id=PLAYER_ID))
+        players = AsyncMock()
+        send = await self._run(mock_guild, tracker, players=players)
+
+        lines = send.kwargs["embed"].description.splitlines()
+        assert lines[:2] == [f"**Player:** <@{PLAYER_ID}> · Mon\\_ty", f"**Discord ID:** {PLAYER_ID}"]
+        assert "- **Platform:** STEAM" in lines
+        assert send.kwargs["allowed_mentions"].users is False
+        buttons = send.kwargs["view"].children
+        assert [type(b) for b in buttons] == [PlayerCardButton, PlayerTeamButton, PlayerTrackersButton]
+        assert all(b.discord_id == PLAYER_ID for b in buttons)
+        # The team is looked up when Team is clicked, not on every byid
+        players.assert_not_awaited()
+
+    async def test_unlinked_tracker_has_no_buttons(self, mock_guild):
+        send = await self._run(mock_guild, _tracker_link(None))
+
+        lines = send.kwargs["embed"].description.splitlines()
+        assert lines[:2] == ["**Player:** N/A", "**Discord ID:** N/A"]
+        assert "view" not in send.kwargs
