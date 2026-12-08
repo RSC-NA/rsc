@@ -1286,6 +1286,45 @@ class TestSignupAnswersInTime:
         [view] = _shown(interaction)
         assert isinstance(view, IntentToPlayView)
 
+    async def test_signed_up_player_is_told_instead_of_prompted(self, mock_guild, mock_member):
+        mixin = _signup_mixin(
+            next_signup_season=AsyncMock(return_value=self.SEASON),
+            players=AsyncMock(return_value=[league_player(Status.DRAFT_ELIGIBLE)]),
+        )
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, AlreadySignedUpView)
+        assert view.state is AlreadySignedUp.SIGNUP
+        assert not [item for item in view.walk_children() if isinstance(item, discord.ui.Button)]
+        assert "?" not in "".join(item.content for item in view.walk_children() if isinstance(item, discord.ui.TextDisplay))
+
+    @pytest.mark.parametrize(
+        ("last_season", "shown"),
+        [
+            (Status.ROSTERED, IntentToPlayView),
+            (Status.FORMER, SignupFlowView),
+            (Status.DROPPED, SignupFlowView),
+        ],
+    )
+    async def test_last_season_status_picks_intent_or_signup(self, mock_guild, mock_member, last_season, shown):
+        def players(*_, season_number=None, **__):
+            return [league_player(last_season)] if season_number == self.SEASON.number - 1 else []
+
+        mixin = _signup_mixin(next_signup_season=AsyncMock(return_value=self.SEASON), players=AsyncMock(side_effect=players))
+        interaction = _discord_interaction(mock_guild, mock_member, _Clock())
+
+        with (
+            patch.object(IntentToPlayView, "wait", AsyncMock(return_value=True)),
+            patch.object(SignupFlowView, "wait_for_outcome", AsyncMock(return_value=SignupOutcome.CANCELLED)),
+        ):
+            await command_callback(MemberMixIn._member_signup)(mixin, interaction)
+
+        [view] = _shown(interaction)
+        assert isinstance(view, shown)
+
     async def test_api_error_is_reported(self, mock_guild, mock_member):
         clock = _Clock()
         mixin = _signup_mixin(next_signup_season=clock.api_call(3.5, error=api_error(500, "Down")))

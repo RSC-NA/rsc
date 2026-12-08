@@ -549,16 +549,20 @@ class MemberMixIn(RSCMixIn):
         # A current player must declare intent, use that instead
         log.debug(f"Checking if user is already signed up for season {signup_season.number}")
         plist = await self.players(guild, season=signup_season.id, discord_id=interaction.user.id, limit=1)
+        if plist and plist[0].status == Status.DRAFT_ELIGIBLE:
+            log.debug("User already signed up for this season.")
+            return await interaction.followup.send(view=AlreadySignedUpView(AlreadySignedUp.SIGNUP))
         if plist:
             log.debug("User is already signed up for the league. Using intent declaration instead.")
             return await self._intent_to_play_flow(interaction, guild, interaction.user)
 
         # A returning player declaring intent for the first time has no league player
-        # for the signup season yet. Route on last season instead (dropped players must re-signup).
+        # for the signup season yet. Route on last season instead (dropped and former players must re-signup,
+        # the API refuses their intent).
         log.debug(f"Checking if user played season {signup_season.number - 1}")
         prev_list = await self.players(guild, season_number=signup_season.number - 1, discord_id=interaction.user.id, limit=1)
         prev_lp = prev_list[0] if prev_list else None
-        if prev_lp and prev_lp.status != Status.DROPPED:
+        if prev_lp and prev_lp.status not in (Status.DROPPED, Status.FORMER):
             log.debug("User played last season. Using intent declaration instead.")
             return await self._intent_to_play_flow(interaction, guild, interaction.user)
 
