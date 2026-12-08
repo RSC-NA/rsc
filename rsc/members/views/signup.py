@@ -885,20 +885,13 @@ class AlreadySignedUpView(discord.ui.LayoutView):
             case _:
                 raise ValueError(f"Unknown state: {self.state}")
 
-        status = _StatusButton(self.on_status, label="My status") if buttons and self.on_status else None
-        items: list[discord.ui.Item] = [
-            TextDisplay(f"## {heading}"),
-            TextDisplay(body),
-            Separator(),
-            self._row("**Where do I stand?**\n-# See your status for next season.", status),
-        ]
+        items: list[discord.ui.Item] = [TextDisplay(f"## {heading}"), TextDisplay(body)]
+        if self.on_status:
+            status = _StatusButton(self.on_status, label="My status") if buttons else None
+            items += [Separator(), self._row("**Where do I stand?**\n-# See your status for next season.", status)]
         match self.state:
-            case AlreadySignedUp.SIGNUP:
-                intent = (
-                    _StatusButton(self.on_intent, label="Declare intent", style=discord.ButtonStyle.primary)
-                    if buttons and self.on_intent
-                    else None
-                )
+            case AlreadySignedUp.SIGNUP if self.on_intent:
+                intent = _StatusButton(self.on_intent, label="Declare intent", style=discord.ButtonStyle.primary) if buttons else None
                 items.append(self._row("**Played last season?**\n-# Returning players declare intent instead of signing up.", intent))
             case AlreadySignedUp.PERMFA:
                 items.append(TextDisplay("-# Want a full-time team? League staff may offer PermFAs a move to regular Free Agent."))

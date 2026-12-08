@@ -22,7 +22,7 @@ Tracker links must be `rocketleague.tracker.network/rocket-league/profile/<platf
 **Returning players**
 
 - Players already in the league declare intent with `/intent declare`: pick "Returning next season" or "Not returning next season" and press Confirm. You have 30 seconds before the prompt times out. Your roles and nickname update before the confirmation appears. A member banned from league play gets a ban notice instead of the prompt.
-- `/signup` routes current players to the intent prompt automatically. It does this if you already have a league player record for the signup season, or if you played last season and were not dropped. Dropped players go through the full sign-up again, with "played before" already answered.
+- `/signup` tells a player who is already Draft Eligible for the signup season that they are already signed up, with no questions or buttons. It routes current players to the intent prompt automatically. It does this if you already have any other league player record for the signup season, or if you played last season and were not dropped or Former. Dropped and Former players go through the full sign-up again, with "played before" already answered.
 - Check where you stand with `/signupstatus` (sign-up or intent, depending on your status) or `/intent status`.
 
 **Permanent Free Agents**
