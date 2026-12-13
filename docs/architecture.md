@@ -155,7 +155,7 @@ To keep autocomplete and common lookups fast, the bot caches league data in memo
 
 The tier, franchise and team name caches are also updated as a side effect of any call that lists those objects: names are merged in (`merge_name_cache()`), and an unfiltered list replaces the cache outright. A restart rebuilds everything.
 
-Three more caches fill on first use and are per guild: LLM tool answers (`ToolCache`, 5 minutes), Ballchasing group IDs (`_bc_group_cache`) and the `/reportmatch` mention (`_reportmatch_mentions`). The last two are kept until the bot stops.
+Two more caches fill on first use and are per guild: LLM tool answers (`ToolCache`, 5 minutes) and the `/reportmatch` mention (`_reportmatch_mentions`), which is kept until the bot stops.
 
 `/dev refreshcache` rebuilds all of this on a running bot. `RSC.refresh_caches()` reads the settings again, runs `_prepare_caches()`, which is the function startup runs, and then empties the caches that fill on first use for each server whose reads all succeeded. [rsc/dev.py](../rsc/dev.py) must not import the cog, so it calls `RSCBot.refresh_caches()`. That finds the cog by name, checks it against the `CacheOwner` protocol in [rsc/bot.py](../rsc/bot.py), and returns `None` when the cog is not loaded. The result is a `CacheRefresh`, which holds a `GuildRefresh` for each server. Errors cross that boundary as exceptions, and the card in `rsc/dev.py` removes secrets from their text before it shows them. [Operations](operations.md#refreshing-the-caches-with-dev-refreshcache) lists what a refresh reads and what it leaves alone.
 

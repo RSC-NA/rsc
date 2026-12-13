@@ -29,7 +29,7 @@ import discord
 from pydantic import ValidationError
 from rscapi.models.player_franchise import PlayerFranchise
 from rscapi.models.player_transaction_updates import PlayerTransactionUpdates
-from rscapi.models.team_franchise import TeamFranchise
+from rscapi.models.team_season_franchise import TeamSeasonFranchise
 from rscapi.models.trade_object import TradeObject
 from rscapi.models.transaction_franchise import TransactionFranchise
 from rscapi.models.transaction_response import TransactionResponse
@@ -78,7 +78,7 @@ TradeFranchise = PlayerFranchise | TransactionFranchise
 FranchiseKey = int | str
 
 
-def _franchise_key(franchise: TradeFranchise | TeamFranchise) -> FranchiseKey | None:
+def _franchise_key(franchise: TradeFranchise | TeamSeasonFranchise) -> FranchiseKey | None:
     if franchise.gm:
         return franchise.gm.discord_id
     if franchise.name:

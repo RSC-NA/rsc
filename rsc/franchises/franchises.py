@@ -171,7 +171,6 @@ class FranchiseMixIn(RSCMixIn):
         gm_name: str | None = None,
         gm_discord_id: int | None = None,
         name: str | None = None,
-        tier: int | None = None,
         tier_name: str | list[str] | None = None,
     ) -> list[FranchiseList]:
         tier_names = [tier_name] if isinstance(tier_name, str) else tier_name
@@ -180,7 +179,7 @@ class FranchiseMixIn(RSCMixIn):
         # is rebuilt from it. A filtered one can only add. Merging in both cases
         # meant a rebranded or deleted franchise lingered in autocomplete until
         # the process restarted.
-        full_refresh = not any((prefix, gm_name, gm_discord_id, name, tier, tier_names))
+        full_refresh = not any((prefix, gm_name, gm_discord_id, name, tier_names))
 
         async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
@@ -188,9 +187,8 @@ class FranchiseMixIn(RSCMixIn):
                 prefix=prefix,
                 league=self.bot.api.league_id(guild.id),
                 gm_name=gm_name,
-                gm_discord_id=gm_discord_id,
+                gm_discord_id=str(gm_discord_id) if gm_discord_id is not None else None,
                 name=name,
-                tier=tier,
                 tier_name=tier_names,
                 _request_timeout=API_TIMEOUT,
             )

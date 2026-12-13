@@ -41,6 +41,10 @@ logger = logging.getLogger("rsc.teams")
 log = GuildLogAdapter(logger)
 
 
+def _tier_position(item: TeamList | LeaguePlayer) -> int:
+    return item.tier.position if item.tier and item.tier.position is not None else 0
+
+
 class TeamMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing TeamMixIn")
@@ -347,8 +351,7 @@ class TeamMixIn(RSCMixIn):
         # Get Franchise Team names
         fteams = await self.teams(guild, franchise=captains[0].team.franchise.name)
 
-        # This is validated in franchise_captains()
-        fteams.sort(key=lambda t: t.tier.position, reverse=True)
+        fteams.sort(key=_tier_position, reverse=True)
 
         cpt_fmt: list[tuple[str, str, str]] = []
         for t in fteams:
@@ -467,7 +470,7 @@ class TeamMixIn(RSCMixIn):
             if not (c.tier and c.tier.position is not None):
                 raise AttributeError(f"LeaguePlayer {c.id} captain is missing tier data.")
 
-        captains.sort(key=lambda c: c.tier.position if c.tier and c.tier.position is not None else 0, reverse=True)
+        captains.sort(key=_tier_position, reverse=True)
         return captains
 
     async def build_franchise_teams_embed(self, guild: discord.Guild, teams: list[TeamList]) -> discord.Embed:
@@ -499,7 +502,7 @@ class TeamMixIn(RSCMixIn):
         except (RscException, ValueError) as exc:
             log.warning(f"Unable to fetch AGMs for {teams[0].franchise.name}: {exc}", guild=guild)
 
-        teams.sort(key=lambda t: t.tier.position, reverse=True)
+        teams.sort(key=_tier_position, reverse=True)
 
         desc = f"GM: {f'<@!{gm_id}>' if gm_id else 'None'}"
         if agm_ids:
