@@ -1061,12 +1061,23 @@ class TestSignupFlow:
         assert kwargs["attachments"] == []
 
     async def test_duplicate_shows_already_signed_up(self, mock_guild, mock_member):
-        mixin = _signup_mixin(signup=AsyncMock(side_effect=api_error(409, "Conflict")))
+        duplicate = api_error(409, "Already signed up as Draft Eligible.", code=ErrorCodeEnum.ALREADY_SIGNED_UP)
+        mixin = _signup_mixin(signup=AsyncMock(side_effect=duplicate))
         flow = _flow_mock(SignupKind.FREE_AGENT)
         await _run_flow(mixin, mock_guild, mock_member, flow)
         view = flow.submit_interaction.edit_original_response.await_args.kwargs["view"]
         assert isinstance(view, AlreadySignedUpView)
         assert view.state is AlreadySignedUp.SIGNUP
+
+    async def test_a_returning_player_is_told_to_declare_intent_not_that_they_are_signed_up(self, mock_guild, mock_member):
+        notice = "Player is returning from last season, use `/intent declare` in RSC Bot instead"
+        returning = api_error(409, notice, code=ErrorCodeEnum.INTENT_CONFLICT)
+        mixin = _signup_mixin(signup=AsyncMock(side_effect=returning))
+        flow = _flow_mock(SignupKind.FREE_AGENT)
+        await _run_flow(mixin, mock_guild, mock_member, flow)
+        view = flow.submit_interaction.edit_original_response.await_args.kwargs["view"]
+        assert not isinstance(view, AlreadySignedUpView)
+        assert notice in [t.content for t in view.walk_children() if isinstance(t, discord.ui.TextDisplay)]
 
     @pytest.mark.parametrize(("kind", "title"), [(SignupKind.FREE_AGENT, "RSC Sign-up"), (SignupKind.PERMFA, "RSC PermFA Sign-up")])
     async def test_banned_member_sees_the_ban_notice(self, mock_guild, mock_member, kind, title):

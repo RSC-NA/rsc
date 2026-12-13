@@ -20,8 +20,9 @@ def test_every_registered_key_has_exactly_one_home(group: str):
     registered = set(RED_SCHEMA[group].defaults)
     settings = set(importer.SETTINGS_MAP[group][1]) if group in importer.SETTINGS_MAP else set()
     state = set(importer.STATE_KEYS.get(group, ()))
-    assert settings.isdisjoint(state)
-    assert settings | state == registered
+    retired = set(importer.RETIRED_KEYS.get(group, ()))
+    assert settings.isdisjoint(state) and settings.isdisjoint(retired) and state.isdisjoint(retired)
+    assert settings | state | retired == registered
 
 
 def test_the_importer_maps_no_group_red_did_not_register():

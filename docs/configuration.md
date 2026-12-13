@@ -123,8 +123,6 @@ Each key below is a field of that module's settings document in PostgreSQL. The 
 
 | Key | Default | Command |
 |---|---|---|
-| `auth_token` | none | `/ballchasing key`. Checked with ballchasing before saving, and takes effect immediately |
-| `top_level_group` | none | `/ballchasing toplevelgroup` |
 | `report_category` | none | `/ballchasing category` (holds the `<tier>-score-reporting` channels) |
 | `log_channel` | none | `/ballchasing log` |
 | `manager_role` | none | `/ballchasing manager` |

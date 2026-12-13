@@ -21,7 +21,7 @@ Each feature lives in its own package under [rsc/](../../rsc/) and adds one or m
 | Module | What it does | Main commands |
 |---|---|---|
 | [matches](matches.md) | Next match, lobby details, schedules | `/match`, `/schedule` |
-| [ballchasing](ballchasing.md) | Match reporting with replay upload to ballchasing.com | `/reportmatch`, `/ballchasing ...` |
+| [ballchasing](ballchasing.md) | Match reporting. The RSC API archives the replays to ballchasing.com | `/reportmatch`, `/ballchasing ...` |
 | [stats](stats.md) | Standings, playoff picture, player and team stats | `/standings`, `/playoffs`, `/playerstats`, `/teamstats` |
 | [trackers](trackers.md) | Rocket League tracker links for the Numbers committee | `/accounts`, `/trackers ...` |
 | [numbers](numbers.md) | MMR peaks and games played lookups | `/numbers ...` |

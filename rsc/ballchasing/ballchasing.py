@@ -2,12 +2,9 @@ import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from urllib.parse import urljoin
 
 import aiohttp
-import ballchasing
 import discord
-from ballchasing.exceptions import MissingAPIKey
 from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_results import MatchResults
@@ -22,7 +19,6 @@ from rsc.db import BallchasingSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     ErrorEmbed,
-    ExceptionErrorEmbed,
     SuccessEmbed,
     YellowEmbed,
 )
@@ -42,8 +38,6 @@ log = GuildLogAdapter(logger)
 # Seconds /reportmatch waits for the match before opening the modal. Leaves room in the 3 second ack window.
 EARLY_MATCH_LOOKUP = 2.0
 
-
-BALLCHASING_URL = "https://ballchasing.com"
 
 # Upper bound on reading the attachments and handing them to the API, which parses them on a worker.
 REPORT_TIMEOUT = 120
@@ -84,80 +78,6 @@ def normalize_scores(home: str, home_wins: int, away_wins: int, match: Match) ->
 
 
 class BallchasingMixIn(RSCMixIn):
-    def __init__(self):
-        log.debug("Initializing BallchasingMixIn")
-
-        self._ballchasing_api: dict[int, ballchasing.Api] = {}
-
-        super().__init__()
-
-    # Setup
-
-    async def prepare_ballchasing(self, guild: discord.Guild):
-        secret = self.store.settings.get(BallchasingSettings, guild.id).auth_token
-        log.debug("Preparing ballchasing API for guild", guild=guild)
-        if not secret:
-            return
-        token = secret.get_secret_value().strip()
-
-        # setup() re-runs on every on_ready(). Rebuilding unconditionally would
-        # close the ClientSession out from under an in-flight /reportmatch, so
-        # only do it when the token actually changed.
-        existing = self._ballchasing_api.get(guild.id)
-        if existing is not None and existing.auth_key == token:
-            log.debug("Ballchasing API already configured", guild=guild)
-            return
-
-        try:
-            api = await self._open_ballchasing_api(token)
-        except MissingAPIKey:
-            # The saved key was rejected (revoked or regenerated). That's guild
-            # config, not a bot fault, so warn instead of letting setup log it as
-            # an error.
-            log.warning("Ballchasing rejected the saved API key. Skipping ballchasing setup.", guild=guild)
-            return
-
-        await self._install_ballchasing_api(guild, api)
-
-    async def _ballchasing_settings_changed(self, guild_id: int, settings: BallchasingSettings):
-        """Rebuild the client when the token changes, whether a command or a script changed it."""
-        guild = self.bot.get_guild(guild_id)
-        if guild is not None:
-            await self.prepare_ballchasing(guild)
-
-    @staticmethod
-    async def _open_ballchasing_api(token: str) -> ballchasing.Api:
-        """Return a client that ballchasing has accepted the key for.
-
-        The library raises MissingAPIKey on any 401, so that means the key was
-        rejected rather than missing.
-        """
-        # Not Api.create(): it pings before returning, and ping() lazily opens a
-        # ClientSession. If the key is rejected or a sibling setup task cancels
-        # us mid-request, create() never hands the instance back and the session
-        # is orphaned ("Unclosed client session" at startup).
-        api = ballchasing.Api(auth_key=token)
-        try:
-            await api.ping()
-            await api.reconfigure_session()
-        except BaseException:
-            await api.close()
-            raise
-        return api
-
-    async def _install_ballchasing_api(self, guild: discord.Guild, api: ballchasing.Api):
-        """Make api the guild's client and close the one it replaces."""
-        existing = self._ballchasing_api.get(guild.id)
-        self._ballchasing_api[guild.id] = api
-
-        if existing is not None:
-            try:
-                await existing.close()
-            except Exception as exc:
-                log.warning(f"Error closing stale ballchasing session: {exc}", guild=guild)
-
-    # Settings
-
     _ballchasing: app_commands.Group = app_commands.Group(
         name="ballchasing",
         description="Ballchasing commands and configuration",
@@ -178,26 +98,15 @@ class BallchasingMixIn(RSCMixIn):
         if not guild:
             return
 
-        url = BALLCHASING_URL
-        token = "Configured" if self.store.settings.get(BallchasingSettings, guild.id).auth_token else "Not Configured"
         log_channel = await self._get_bc_log_channel(guild)
         score_category = await self._get_score_reporting_category(guild)
         role = await self._get_bc_manager_role(guild)
-        tlg = self.store.settings.get(BallchasingSettings, guild.id).top_level_group
-
-        if tlg:
-            tlg_url = await self.bc_group_full_url(tlg)
-        else:
-            tlg_url = "None"
-
         embed = discord.Embed(
             title="Ballchasing Settings",
             description="Current configuration for Ballchasing replay management",
             color=discord.Color.blue(),
         )
 
-        embed.add_field(name="Ballchasing URL", value=url, inline=False)
-        embed.add_field(name="Ballchasing API Token", value=token, inline=False)
         embed.add_field(name="Management Role", value=role.mention if role else "None", inline=False)
         embed.add_field(
             name="Log Channel",
@@ -209,84 +118,6 @@ class BallchasingMixIn(RSCMixIn):
             value=score_category,
             inline=False,
         )
-        embed.add_field(
-            name="Top Level Ballchasing Group",
-            value=tlg_url,
-            inline=False,
-        )
-
-        await interaction.response.send_message(embed=embed, ephemeral=True)
-
-    @_ballchasing.command(name="key", description="Configure the Ballchasing API key for the server")
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(key="Ballchasing API key")
-    async def _bc_key(self, interaction: discord.Interaction, key: str):
-        guild = interaction.guild
-        if not guild:
-            return
-        key = key.strip()
-
-        # Check the key before saving it, so a typo or revoked key is refused here
-        # instead of silently disabling ballchasing at the next startup.
-        await interaction.response.defer(ephemeral=True)
-        try:
-            api = await self._open_ballchasing_api(key)
-        except MissingAPIKey:
-            await interaction.followup.send(
-                embed=ErrorEmbed(description="Ballchasing rejected this API key. The saved key was not changed."),
-                ephemeral=True,
-            )
-            return
-        except Exception as exc:
-            log.warning(f"Could not check ballchasing API key: {exc!r}", guild=guild)
-            await interaction.followup.send(
-                embed=ErrorEmbed(
-                    description="Couldn't reach ballchasing to check this API key. Try again later. The saved key was not changed."
-                ),
-                ephemeral=True,
-            )
-            return
-
-        # Installed before the save, so the settings subscription finds the token
-        # unchanged and does not open and ping a second client.
-        await self._install_ballchasing_api(guild, api)
-        await self.store.settings.update(BallchasingSettings, guild.id, lambda s: s.replace(auth_token=key))
-        await interaction.followup.send(
-            embed=SuccessEmbed(description=f"Ballchasing API key saved. It belongs to **{api.steam_name}**."),
-            ephemeral=True,
-        )
-
-    @_ballchasing.command(name="ping", description="Test the Ballchasing API key connectivity")
-    @app_commands.checks.has_permissions(administrator=True)
-    async def _bc_ping(self, interaction: discord.Interaction):
-        guild = interaction.guild
-        if not guild:
-            return
-
-        bapi = self._ballchasing_api.get(guild.id)
-        if not bapi:
-            await interaction.response.send_message(
-                embed=ErrorEmbed(description="Ballchasing API is not configured."),
-                ephemeral=True,
-            )
-            return
-
-        try:
-            result = await bapi.ping()
-        except Exception as exc:
-            await interaction.response.send_message(
-                embed=ExceptionErrorEmbed(exc_message=f"Ballchasing API ping failed: {exc}"),
-                ephemeral=True,
-            )
-            return
-
-        embed = SuccessEmbed(
-            title="Ballchasing API Ping",
-            description="API key is valid and ballchasing is reachable.",
-        )
-        embed.add_field(name="Steam Name", value=result.name, inline=True)
-        embed.add_field(name="Steam ID", value=result.steam_id, inline=True)
-        embed.add_field(name="Patreon Type", value=result.type.value, inline=True)
 
         await interaction.response.send_message(embed=embed, ephemeral=True)
 
@@ -335,45 +166,6 @@ class BallchasingMixIn(RSCMixIn):
             embed=SuccessEmbed(description=f"Score reporting category set to **{category.name}**"),
             ephemeral=True,
         )
-
-    @_ballchasing.command(
-        name="toplevelgroup",
-        description="Configure the top level ballchasing group for RSC",
-    )
-    @app_commands.describe(group='Ballchasing group string (Ex: "rsc-v4rxmuxj6o")')
-    @app_commands.checks.has_permissions(administrator=True)
-    async def _bc_top_level_group_cmd(self, interaction: discord.Interaction, group: str):
-        if not interaction.guild:
-            return
-        await self.store.settings.update(BallchasingSettings, interaction.guild.id, lambda s: s.replace(top_level_group=group))
-        full_url = await self.bc_group_full_url(group)
-        await interaction.response.send_message(
-            embed=SuccessEmbed(
-                title="Ballchasing Group",
-                description=f"Ballchasing top level group set to **{group}**",
-                url=full_url,
-            ),
-            ephemeral=True,
-        )
-
-    # Commands
-
-    @_ballchasing.command(
-        name="scanmissing",
-        description="Find missing matches in ballchasing",
-    )
-    @app_commands.checks.has_permissions(administrator=True)
-    @app_commands.describe(
-        matchday="Match day to report (Optional: Defaults to current match day)",
-        matchtype="Match type to find. (Default: Regular Season)",
-    )
-    async def _bc_scan_missing_matches(
-        self,
-        interaction: discord.Interaction,
-        matchday: int | None = None,
-        matchtype: MatchType = MatchType.REGULAR,
-    ):
-        await utils.not_implemented(interaction)
 
     async def _find_report_match(self, guild: discord.Guild, *, home: str, away: str, day: int | None) -> Match | None:
         """The match `/reportmatch` is reporting: home vs away within a week either side of today."""
@@ -782,23 +574,6 @@ class BallchasingMixIn(RSCMixIn):
         # BC Manager Role
         manager_role = await self._get_bc_manager_role(member.guild)
         return manager_role in member.roles
-
-    @staticmethod
-    async def bc_group_full_url(group: str) -> str:
-        return urljoin(BALLCHASING_URL, f"/group/{group}")
-
-    @staticmethod
-    async def bc_replay_full_url(replay: str) -> str:
-        return urljoin(BALLCHASING_URL, f"/replay/{replay}")
-
-    async def close_ballchasing_sessions(self):
-        log.info("Closing ballchasing sessions")
-        for guild_id, bapi in list(self._ballchasing_api.items()):
-            del self._ballchasing_api[guild_id]
-            try:
-                await bapi.close()
-            except Exception as exc:
-                log.warning(f"Error closing ballchasing session for guild {guild_id}: {exc}")
 
     # Settings
 

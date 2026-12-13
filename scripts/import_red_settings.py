@@ -92,8 +92,6 @@ SETTINGS_MAP: dict[str, tuple[type[Settings], dict[str, str]]] = {
     "Ballchasing": (
         BallchasingSettings,
         {
-            "AuthToken": "auth_token",
-            "TopLevelGroup": "top_level_group",
             "LogChannel": "log_channel",
             "ManagerRole": "manager_role",
             "ReportCategory": "report_category",
@@ -175,6 +173,11 @@ STATE_KEYS: dict[str, frozenset[str]] = {
         }
     ),
     "LLMUsage": frozenset({"day", "count", "tokens"}),
+}
+
+# Keys the cog registered for settings the bot has since dropped. They are reported stale, not imported.
+RETIRED_KEYS: dict[str, frozenset[str]] = {
+    "Ballchasing": frozenset({"AuthToken", "TopLevelGroup"}),
 }
 
 # Identifier depth of each group, as the cog registered it. GLOBAL is Red's flat global scope.
@@ -340,7 +343,8 @@ def _record(plan: ImportPlan, group: str, ids: tuple[str, ...], record: dict[str
             continue
         if key in known:
             raise RuntimeError(f"{where(group, ids, [key])} is mapped but no handler accounted for it")
-        plan.mark(group, ids, [key], Disposition.STALE, ["no longer read by the bot, not imported"])
+        reason = "a retired setting" if key in RETIRED_KEYS.get(group, ()) else "no longer read by the bot"
+        plan.mark(group, ids, [key], Disposition.STALE, [f"{reason}, not imported"])
 
 
 def _settings(plan: ImportPlan, guild: int, group: str, ids: tuple[str, ...], record: dict[str, Any]) -> None:

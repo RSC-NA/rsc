@@ -112,7 +112,7 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 1. **Welcome:** `/welcome channel`, `message`, `roles`. These roles are also re-added by cuts and syncs. ([welcome](modules/welcome.md))
 2. **Roles and tiers:** a Discord role named exactly like each tier, plus `<Tier>FA`. Then `/admin sync requiredroles`, `sync tiers`, `sync franchiseroles`, `sync transactionchannels`. ([admin](modules/admin.md), [tiers](modules/tiers.md))
 3. **Transactions:** `/transactions transactionchannel`, `logchannel`, `role`, and the notification toggles. ([transactions](modules/transactions.md))
-4. **Match reporting:** `/ballchasing key`, `toplevelgroup`, `category`, `log`, `manager`. ([ballchasing](modules/ballchasing.md))
+4. **Match reporting:** `/ballchasing category`, `log`, `manager`. ([ballchasing](modules/ballchasing.md))
 5. **Events feed** (bot owner): `/rsc events channel`, then `/rsc events toggle`. `/rsc events status` shows its health. ([events](modules/events.md))
 6. **Rules assistant** (bot owner): `/llm apikey`, then `/llm toggle`. ([llm](modules/llm.md))
 7. **Tickets:** `/thread category`, `/thread role`, `/thread groups add`. ([moderator](modules/moderator.md))

@@ -51,6 +51,7 @@ from rsc.embeds import (
 )
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
 from rsc.exceptions import (
+    AlreadySignedUpError,
     ConflictError,
     DiscordNameTooLong,
     LeagueNotConfigured,
@@ -682,7 +683,7 @@ class MemberMixIn(RSCMixIn):
         except RscException as exc:
             title = "RSC PermFA Sign-up" if permfa else "RSC Sign-up"
             match exc:
-                case ConflictError():
+                case AlreadySignedUpError():
                     view = AlreadySignedUpView(
                         AlreadySignedUp.PERMFA if permfa else AlreadySignedUp.SIGNUP,
                         interaction=reply,

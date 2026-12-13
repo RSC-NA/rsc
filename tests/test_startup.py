@@ -73,7 +73,6 @@ class TestSetupGuild:
             teams=AsyncMock(),
             load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
-            prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
@@ -81,7 +80,6 @@ class TestSetupGuild:
             await cog._setup_guild(mock_guild)
 
         cog.tiers.assert_not_awaited()
-        cog.prepare_ballchasing.assert_not_awaited()
         assert _logged(caplog) == [
             (logging.DEBUG, "Preparing RSC API configuration"),
             (logging.WARNING, "RSC API key or url has not been configured!"),
@@ -109,7 +107,6 @@ class TestSetupGuild:
             teams=AsyncMock(),
             load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
-            prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
@@ -120,8 +117,6 @@ class TestSetupGuild:
         cog.franchises.assert_not_awaited()
         cog.teams.assert_not_awaited()
         cog.setup_persistent_activity_check.assert_not_awaited()
-        # League independent, so it must still run.
-        cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
         assert _logged(caplog) == [
             (logging.DEBUG, "Preparing RSC API configuration"),
             (logging.WARNING, "RSC API league has not been configured!"),
@@ -139,7 +134,6 @@ class TestSetupGuild:
             teams=AsyncMock(),
             load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
-            prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
         with patch("rsc.api.ApiClient", side_effect=lambda configuration: AsyncMock()) as built:
@@ -163,7 +157,6 @@ class TestSetupGuild:
             teams=AsyncMock(),
             load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
-            prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
@@ -174,7 +167,6 @@ class TestSetupGuild:
         cog.teams.assert_awaited_once_with(mock_guild)
         cog.load_season_cache.assert_awaited_once_with(mock_guild)
         cog.setup_persistent_activity_check.assert_awaited_once_with(mock_guild)
-        cog.prepare_ballchasing.assert_awaited_once_with(mock_guild)
 
     @pytest.mark.parametrize(
         "exc",
@@ -193,7 +185,6 @@ class TestSetupGuild:
             teams=AsyncMock(),
             load_season_cache=AsyncMock(),
             setup_permfa_poll_timers=AsyncMock(),
-            prepare_ballchasing=AsyncMock(),
             setup_persistent_activity_check=AsyncMock(),
         )
 
@@ -207,7 +198,6 @@ class TestSetupGuild:
             teams=AsyncMock(return_value=["Sharks", "Whales", "Eels"]),
             load_season_cache=AsyncMock(return_value={24: 11}),
             setup_permfa_poll_timers=AsyncMock(return_value=None),
-            prepare_ballchasing=AsyncMock(return_value=None),
             setup_persistent_activity_check=AsyncMock(return_value=None),
         )
 
@@ -224,7 +214,6 @@ class TestSetupGuild:
             teams=AsyncMock(side_effect=down),
             load_season_cache=AsyncMock(return_value={24: 11}),
             setup_permfa_poll_timers=AsyncMock(return_value=None),
-            prepare_ballchasing=AsyncMock(return_value=None),
             setup_persistent_activity_check=AsyncMock(return_value=None),
         )
 
@@ -237,7 +226,6 @@ class TestSetupGuild:
         cog = _create_cog(
             bot=api_bot(mock_guild.id, league=league, url=url),
             setup_permfa_poll_timers=AsyncMock(return_value=None),
-            prepare_ballchasing=AsyncMock(return_value=None),
         )
 
         result = await cog._setup_guild(mock_guild)
@@ -324,7 +312,6 @@ def _unloadable_cog(**attrs):
         "_combines_runner": AsyncMock(),
         "_devleague_runner": AsyncMock(),
         "_exception_recorder": ExceptionRecorder(),
-        "close_ballchasing_sessions": AsyncMock(),
         "_web_runner": None,
         "store": MagicMock(close=AsyncMock()),
     }

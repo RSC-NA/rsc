@@ -123,7 +123,6 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 - The RSC API was down or slow while the bot started, so a server's caches are empty.
 - Autocomplete still offers a tier, franchise or team that was renamed or removed on the website.
 - A staff position was changed on the website, and a permission check still gives the old answer.
-- A Ballchasing group was deleted on ballchasing.com, and match reports still go to it.
 - The `/match` card shows `/reportmatch` as plain text after a `/dev sync` added the command.
 - A rule file was edited on the host by hand.
 
@@ -135,7 +134,6 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 | Tier, franchise and team names, which autocomplete offers | Reads each list from the RSC API for every server that has a league. A list is replaced whole, once its read has succeeded |
 | Season numbers and their IDs | Reads them from the RSC API |
 | Rulebooks | Parses the files in `rsc/resources/rules/` again |
-| Ballchasing client | Opens one for a server that has a token and no client, as when Ballchasing was down at startup. A client whose token has not changed is kept |
 | Activity check buttons and PermFA poll timers | Attaches the buttons to the stored message again, and arms a timer for a poll that has none. A timer that is running is left alone |
 | LIVE emoji | Looks it up only when startup could not find it |
 | Staff positions for permission checks, LLM tool answers, and the `/reportmatch` link on the `/match` card | Empties them for each server that refreshed. The next use reads them again |

@@ -19,7 +19,7 @@ The `/ballchasing` group holds the server settings for all of this.
 3. `/ballchasing manager` with the stats committee role. Members with it may use `override` on `/reportmatch`.
 4. Run `/ballchasing settings` to review everything.
 
-`/ballchasing key`, `/ballchasing ping` and `/ballchasing toplevelgroup` still work, but `/reportmatch` no longer uses them: the RSC API owns the ballchasing groups now.
+The bot needs no ballchasing.com key: the RSC API owns the ballchasing groups.
 
 **Players and GMs** report matches:
 
@@ -46,14 +46,10 @@ If two people report the same match, the API queues the second submission behind
 
 | Command | Who can run it | What it does |
 |---|---|---|
-| `/ballchasing settings` | Administrator | Show whether a key is set, the manager role, log channel, report category and the top-level group link. |
-| `/ballchasing key key` | Administrator | Check the ballchasing API key and save it if ballchasing accepts it. Takes effect immediately. |
-| `/ballchasing ping` | Administrator | Test the key. Shows the Steam name, Steam ID and Patreon tier of the key's owner. |
+| `/ballchasing settings` | Administrator | Show the manager role, log channel and report category. |
 | `/ballchasing manager role` | Administrator | Set the ballchasing management role, for example the Stats Committee. |
 | `/ballchasing log channel` | Administrator | Set the channel for "Replays Not Archived" warnings. |
 | `/ballchasing category category` | Administrator | Set the category that holds the `<tier>-score-reporting` channels. |
-| `/ballchasing toplevelgroup group` | Administrator | Set the top-level ballchasing group ID. |
-| `/ballchasing scanmissing [matchday] [matchtype]` | Administrator | Not implemented. It replies with a not-implemented message. |
 
 **Match reporting**
 
@@ -67,13 +63,11 @@ Stored in PostgreSQL as the `BallchasingSettings` document ([docs.py](../../rsc/
 
 | Field | Red key | Default | Set by |
 |---|---|---|---|
-| `auth_token` | `AuthToken` | `None` | `/ballchasing key` |
-| `top_level_group` | `TopLevelGroup` | `None` | `/ballchasing toplevelgroup` |
 | `log_channel` | `LogChannel` | `None` | `/ballchasing log` |
 | `manager_role` | `ManagerRole` | `None` | `/ballchasing manager` |
 | `report_category` | `ReportCategory` | `None` | `/ballchasing category` |
 
-A change to `auth_token`, from the command or from a script writing the database, rebuilds the guild's ballchasing client. Only `/ballchasing ping` uses that client now; `auth_token` and `top_level_group` no longer affect reporting.
+Red's `AuthToken` and `TopLevelGroup` are not imported. Rows written before they were removed still carry `auth_token` and `top_level_group`; the bot ignores them, and the next write of the document drops them.
 
 No environment variables.
 
@@ -88,8 +82,6 @@ The form itself times out after `MODAL_TIMEOUT` (600 seconds, from `rsc/const.py
 
 ## Background work
 
-- **Startup**: `prepare_ballchasing(guild)` runs from the cog's per-guild setup in [core.py](../../rsc/core.py), only for guilds that have RSC API configuration. It builds a `ballchasing.Api` from the saved key, pings it, and keeps the client in memory. Setup runs again on every `on_ready`, but the client is only rebuilt when the key has changed.
-- **Unload**: `close_ballchasing_sessions()` closes every client.
 - **Channel posts**, all triggered by `/reportmatch`: the result card in `<tier>-score-reporting`, which pings the two GMs (user mentions allowed, role and `@everyone` mentions blocked), and "Replays Not Archived" warnings in the log channel. A won final posts the champions card there instead, which also pings every champion.
 - There are no task loops, listeners, persistent views or DMs. Both cards are Components V2 `LayoutView`s that hold only link buttons ("Match page", "Ballchasing" once the API has a group for the match, and "Bracket" on the champions card), so nothing needs to listen for clicks.
 
@@ -130,17 +122,12 @@ The banner takes about two seconds of CPU to draw, so it doesn't add to the wait
 
 ### Services called
 
-- **ballchasing.com** through `python-ballchasing`: only `ping`, for `/ballchasing key` and `/ballchasing ping`.
 - **RSC API**: `report_match_replays` and `find_match` (matches), `franchises` and `franchise_logo`, `season_id_for_number`, and `timezone`.
 - The **league website** match page URL comes from the guild's API host via `rsc/utils/website.py` (the API URL with `/api/...` removed): `/matches/<id>/?league=..&season=..&source=matches`.
 
 ## Gotchas
 
-- `/ballchasing key` pings ballchasing with the new key and refuses it, keeping the old one, if ballchasing rejects it or can't be reached. An accepted key replaces the guild's client straight away.
-- At startup, a saved key that ballchasing rejects (revoked or regenerated) is logged as a warning and ballchasing stays off for that guild until `/ballchasing key` sets a working one. The library raises `MissingAPIKey` for any 401, so that name means "rejected", not "missing".
-- Setup only builds a client for guilds with RSC API configuration. `/ballchasing key` builds one regardless.
 - The per-tier channel must be named exactly `<tier name lowercased>-score-reporting` and must be in the configured category. Otherwise the public card is skipped with only a log warning.
 - The score check only looks at the total number of games. In a best of 5, 2–1 passes because 3 games falls within 3 to 5.
 - The public card shows the typed score. If the replays make a complete series with a different score, the API records theirs and the card is not corrected. [web-rsc-website#372](https://github.com/RSC-NA/web-rsc-website/issues/372) asks for a way to read the result back.
-- `/ballchasing scanmissing` is a stub.
 - The permission error for `override` sent before the form opens is not ephemeral, so the channel sees it.

@@ -25,7 +25,7 @@ Two dependencies come from git rather than PyPI (see `[tool.uv.sources]` in [pyp
 | Package | Repo | Used for |
 |---|---|---|
 | `rscapi` | [RSC-NA/rsc-api-client](https://github.com/RSC-NA/rsc-api-client) | Generated client for the RSC website API |
-| `python-ballchasing` | [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing) | ballchasing.com API client |
+| `python-ballchasing` | [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing) | ballchasing.com API client for the scripts (in the `scripts` group) |
 
 ## Run a development bot
 

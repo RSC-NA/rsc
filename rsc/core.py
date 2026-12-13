@@ -35,7 +35,7 @@ from rsc.developer import DeveloperMixIn
 from rsc.devleague import DevLeagueMixIn
 from rsc.devleague.runner import DevLeague
 from rsc.checks import bot_owner_required
-from rsc.db import BallchasingSettings, GuildSettings
+from rsc.db import GuildSettings
 from rsc.const import DEFAULT_MODMAIL_BOT_ID, LIVE_EMOJI_NAME, MODAL_TIMEOUT
 from rsc.embeds import BlueEmbed, ErrorEmbed, SuccessEmbed
 from rsc.enums import LogLevel
@@ -164,7 +164,6 @@ class RSC(
     async def cog_load(self):
         """Follow settings changes and prepare the caches. The bot has already started the store."""
         log.debug("In cog_load()")
-        self.store.settings.subscribe(BallchasingSettings, self._ballchasing_settings_changed)
         try:
             await self.setup()
         except ExceptionGroup as eg:
@@ -197,7 +196,6 @@ class RSC(
         # The root logger outlives the cog, so a reload would otherwise stack a
         # second recorder beside the old one.
         logging.getLogger().removeHandler(self._exception_recorder)
-        await self.close_ballchasing_sessions()
         if self._web_runner is not None:
             await self._web_runner.cleanup()
             self._web_runner = None
@@ -338,8 +336,6 @@ class RSC(
         # Reads the store only, so it runs for every guild regardless of
         # API configuration. Closes polls that expired while we were down.
         steps: dict[str, Awaitable[Sized | None]] = {"PermFA poll timers": self.setup_permfa_poll_timers(guild)}
-        if has_api:
-            steps["Ballchasing client"] = self.prepare_ballchasing(guild)
         if has_league:
             steps |= {
                 "tiers": self.tiers(guild),
@@ -634,7 +630,6 @@ class RSC(
         if old <= new:
             record()
         rsc_logger.setLevel(level)
-        logging.getLogger("ballchasing").setLevel(level)
         if old > new:
             record()
         await interaction.response.send_message(f"Logging level is now **{level}**", ephemeral=True)

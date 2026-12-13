@@ -255,7 +255,7 @@ The host listens on two ports for the bot, and both are bound to loopback.
 | The bot's web listener, with the webhooks and `/healthz` | `localhost:8008` | `WEB_HOST` and `WEB_PORT`, see [Configuration](configuration.md#process-settings) |
 | PostgreSQL | `127.0.0.1:5432` | `ports` in [compose.yaml](../compose.yaml), with `POSTGRES_PORT` for the port |
 
-Neither needs a firewall rule, and no inbound port is open for the bot. Everything else the bot does is outbound HTTPS to Discord, the RSC API, ballchasing.com, OpenAI and Sentry. `/dev update` also fetches from GitHub and PyPI.
+Neither needs a firewall rule, and no inbound port is open for the bot. Everything else the bot does is outbound HTTPS to Discord, the RSC API, OpenAI and Sentry. `/dev update` also fetches from GitHub and PyPI.
 
 **The webhook routes do not authenticate their caller.** Any process that can connect to port 8008 can create and tear down lobbies in any server. The loopback bind is the only protection. So:
 
@@ -288,7 +288,6 @@ The routes and payloads are in the [web server section of Architecture](architec
 | PostgreSQL password | `POSTGRES_PASSWORD` in `.env`, and inside `DATABASE_URL` in the same file |
 | Sentry DSN | `SENTRY_DSN` in `.env`. It only allows sending events, but keep it out of the repo |
 | RSC API key and URL | The database. Set with `/rsc key` and `/rsc url`, per guild |
-| ballchasing.com API key | The database. Set with `/ballchasing key`, per guild |
 | OpenAI key and organization | The database. Set with `/llm apikey` and `/llm organization`, per guild |
 
 `.env` must be mode 0600 and owned by the bot's user. Check it with `stat -c '%a %U' ~/repos/rsc/.env`, which prints `600` and the user.

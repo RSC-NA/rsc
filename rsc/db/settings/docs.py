@@ -44,8 +44,6 @@ class AdminSettings(Settings):
 class BallchasingSettings(Settings):
     kind = "ballchasing"
 
-    auth_token: Secret | None = None
-    top_level_group: str | None = None
     log_channel: Snowflake | None = None
     manager_role: Snowflake | None = None
     report_category: Snowflake | None = None

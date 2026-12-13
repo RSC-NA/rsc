@@ -147,6 +147,7 @@ def test_stale_keys_and_identifiers_are_listed():
     plan = importer.parse(RED)
     stale = {leaf for leaf, d in plan.ledger.items() if d is importer.Disposition.STALE}
     assert stale == {
+        ("Ballchasing", (G,), "AuthToken"),
         ("GUILD", (G,), "RapidApi"),
         ("LLM", (G,), "SimilarityCount"),
         ("Transactions", ("devguild",), "TransDMs"),

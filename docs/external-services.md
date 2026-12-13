@@ -6,7 +6,6 @@ Everything the bot talks to besides Discord, what it uses each one for, and wher
 |---|---|---|---|
 | RSC website API | Almost everything: members, league players, teams, franchises, tiers, seasons, matches, transactions, stats, trackers, staff positions, events | `/rsc url`, `/rsc key`, `/rsc league` per guild | Nearly all |
 | Dev League / Combines website | Combines check-in and lobby lookups; Dev League check-in and status; lobby webhooks into the bot | `/combinemanager api` per guild; Dev League URL hard-coded | [combines](modules/combines.md), [devleague](modules/devleague.md), [lobbies](modules/lobbies.md) |
-| ballchasing.com | Checking a league's API key. Replays reach ballchasing through the RSC API, which owns the groups | `/ballchasing key` per guild | [ballchasing](modules/ballchasing.md) |
 | OpenAI | The rules assistant (`/ask`, mentions) and ticket summaries | `/llm apikey`, `/llm organization` per guild | [llm](modules/llm.md) |
 | Sentry | Error reporting from the production bot | `SENTRY_DSN` environment variable on the host | [rsc/sentry.py](../rsc/sentry.py) |
 
@@ -30,10 +29,7 @@ Combines and Dev League run on `devleague.rscna.com`, a separate site from the m
 
 ## ballchasing.com
 
-- **Client:** `python-ballchasing`, from [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing).
-- **Auth:** an API token per guild, `/ballchasing key`. The command checks it with ballchasing before saving it, and it takes effect immediately. A saved token that ballchasing later rejects is logged as a warning at startup and ballchasing stays off for that guild.
-- **Replays:** `/reportmatch` sends replays to the RSC API (`POST /matches/{id}/score_report_replays/`), which parses them, deduplicates them and files them into the match's ballchasing group. The bot no longer uploads to ballchasing itself.
-- Many maintenance scripts work against ballchasing groups directly; see [Scripts](scripts.md#ballchasingcom).
+The bot does not call ballchasing.com. `/reportmatch` sends replays to the RSC API (`POST /matches/{id}/score_report_replays/`), which parses them, deduplicates them and files them into the match's ballchasing group. Many maintenance scripts work against ballchasing groups directly; see [Scripts](scripts.md#ballchasingcom).
 
 ## OpenAI
 

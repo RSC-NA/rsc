@@ -16,10 +16,11 @@ How the bot is put together. One discord.py bot, `RSCBot`, loads one cog that is
                 │  └──────────┬────────────┘  │
                 └─────────────┼───────────────┘
                               │ rscapi (one ApiClient per guild)
-          ┌───────────────────┼────────────────────┬───────────────────┐
-          ▼                   ▼                    ▼                   ▼
-   RSC website API     ballchasing.com          OpenAI           Combines / Dev League
-   (per-guild URL+key)  (replays, groups)    (rules assistant)   lobby API (per guild)
+          ┌───────────────────┼────────────────────┐
+          ▼                   ▼                    ▼
+   RSC website API          OpenAI           Combines / Dev League
+   (per-guild URL+key,  (rules assistant)    lobby API (per guild)
+    replays too)
 ```
 
 ## The bot
