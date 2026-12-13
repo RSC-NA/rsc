@@ -27,6 +27,9 @@ REPORTMATCH = "</reportmatch:42>"
 # --- Pure rendering ---
 
 
+PLAYER_MMR = {"base_mmr": 1500, "current_mmr": 1500, "last_updated": "2026-12-01T00:00:00Z"}
+
+
 def _team(name: str, **overrides) -> TeamBlock:
     fields: dict[str, Any] = {
         "name": name,
@@ -235,8 +238,10 @@ class TestRender:
 
 class TestPlayerLine:
     @staticmethod
-    def _player(status: str | None = "RO", *, captain: bool = False, sub_status: int = 0) -> TeamPlayer:
-        player = TeamPlayer.from_dict({"name": "api", "discord_id": 1, "status": status, "captain": captain, "sub_status": sub_status})
+    def _player(status: str = "RO", *, captain: bool = False, sub_status: int = 0) -> TeamPlayer:
+        player = TeamPlayer.from_dict(
+            {"id": 1, "name": "api", "discord_id": 1, "status": status, "captain": captain, "sub_status": sub_status, **PLAYER_MMR}
+        )
         assert player is not None
         return player
 
@@ -258,7 +263,7 @@ class TestPlayerLine:
     def test_captain_then_status_then_gm(self):
         assert player_line("Kestrel", self._player("FA", captain=True), is_gm=True) == "Kestrel (C) (Sub) (GM)"
 
-    @pytest.mark.parametrize("status", ["DR", "WV", "FR", None])
+    @pytest.mark.parametrize("status", ["DR", "WV", "FR"])
     def test_statuses_off_the_roster_are_skipped(self, status):
         assert player_line("Kestrel", self._player(status), is_gm=False) is None
 
@@ -287,7 +292,7 @@ class TestRefreshButton:
 
 
 def _player(discord_id: int, name: str, *, status: str = "RO", captain: bool = False) -> dict[str, Any]:
-    return {"name": name, "discord_id": discord_id, "status": status, "captain": captain, "sub_status": 0}
+    return {"id": discord_id, "name": name, "discord_id": discord_id, "status": status, "captain": captain, "sub_status": 0, **PLAYER_MMR}
 
 
 def _match(*, match_type: str = "REG", day: int = 7, home_captain: int = 101, away_captain: int = 201) -> Match:
@@ -305,6 +310,8 @@ def _match(*, match_type: str = "REG", day: int = 7, home_captain: int = 101, aw
             "results": None,
             "home_team": {
                 "id": 1,
+                "team_season_id": None,
+                "latest_season": 24,
                 "name": "Quantum",
                 "franchise": "Fusion Esports",
                 "tier": "Elite",
@@ -318,6 +325,8 @@ def _match(*, match_type: str = "REG", day: int = 7, home_captain: int = 101, aw
             },
             "away_team": {
                 "id": 2,
+                "team_season_id": None,
+                "latest_season": 24,
                 "name": "Voltage",
                 "franchise": "Storm Syndicate",
                 "tier": "Elite",

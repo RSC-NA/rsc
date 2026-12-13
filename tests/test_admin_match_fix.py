@@ -99,7 +99,12 @@ def _pending() -> PendingSeries:
             "team": {"id": 2, "name": "Bravo"},
             "possible_opponents": [{"id": 3, "name": "Charlie"}, {"id": 4, "name": "Delta"}],
             "feeder_match": PendingSeriesFeeder(
-                id=20, day=3, date=None, match_format=MatchFormatEnum.BO5, home_team=BaseTeam(id=3, name="Charlie"), away_team=BaseTeam(id=4, name="Delta")
+                id=20,
+                day=3,
+                date=None,
+                match_format=MatchFormatEnum.BO5,
+                home_team=BaseTeam(id=3, name="Charlie"),
+                away_team=BaseTeam(id=4, name="Delta"),
             ),
         }
     )

@@ -39,7 +39,7 @@ FLARES_GM = 200
 COMETS_GM = 300
 
 
-def franchise(name: str, gm_id: int, gm_name: str = "GM", prefix: str = "XX", fid: int | None = None) -> dict:
+def franchise(name: str, gm_id: int, gm_name: str = "GM", prefix: str = "XX", fid: int = 0) -> dict:
     return {"gm": {"rsc_name": gm_name, "discord_id": gm_id}, "name": name, "id": fid, "prefix": prefix}
 
 
@@ -82,8 +82,8 @@ def player_update(
             "waiver_period_end_date": None,
             "signed_date": "2026-06-01T00:00:00Z",
         },
-        "old_team": {"id": 208, "name": "Wolves", "tier": "Master"},
-        "new_team": {"id": 331, "name": team_name, "tier": "Master"} if new_team else None,
+        "old_team": {"id": 208, "team_season_id": None, "name": "Wolves", "tier": "Master"},
+        "new_team": {"id": 331, "team_season_id": None, "name": team_name, "tier": "Master"} if new_team else None,
     }
 
 
@@ -127,8 +127,8 @@ def response(
 ) -> TransactionResponse:
     parsed = TransactionResponse.from_dict(
         {
-            "player_updates": players,
-            "pick_trades": picks,
+            "player_updates": players or [],
+            "pick_trades": picks or [],
             "date": "2026-08-04T18:22:11Z",
             "week": "REG",
             "week_no": 4,
@@ -236,17 +236,6 @@ class TestGrouping:
         view = await render(cog, guild, resp)
 
         assert len(containers(view)) == 2
-
-    async def test_null_franchise_id_does_not_split_a_franchise(self, cog, guild):
-        """`PlayerFranchise.id` is Optional while `TransactionFranchise.id` is not,
-        so keying on id would split one franchise across two cards."""
-        resp = response(
-            players=[player_update(111, "Thunder Wolves", WOLVES_GM, dest_id=None)],
-            picks=[pick_trade("Thunder Wolves", WOLVES_GM)],
-        )
-        view = await render(cog, guild, resp)
-
-        assert len(containers(view)) == 1
 
     async def test_franchise_with_nothing_received_is_omitted(self, cog, guild):
         resp = response(
@@ -390,13 +379,6 @@ class TestLines:
 
         assert bodies(card(view, "Thunder Wolves")) == ["- **Player** <@111>"]
 
-    async def test_player_without_discord_id_falls_back_to_name(self, cog, guild):
-        resp = response(players=[player_update(None, "Thunder Wolves", WOLVES_GM, player_name="No_Discord")])
-        view = await render(cog, guild, resp)
-
-        # Escaped, so the underscore can't start italics
-        assert "No\\_Discord" in bodies(card(view, "Thunder Wolves"))[0]
-
     @pytest.mark.parametrize(
         ("round_no", "expected"),
         [(1, "1st"), (2, "2nd"), (3, "3rd"), (4, "4th"), (11, "11th")],
@@ -407,15 +389,8 @@ class TestLines:
 
         assert bodies(card(view, "Solar Flares")) == [f"- **Pick** {expected} Round Master, pick 4"]
 
-    async def test_null_round_does_not_render_noneth(self, cog, guild):
-        """`TransactionPick.round` is Optional; the original builder produced `"Noneth"`."""
-        resp = response(picks=[pick_trade("Solar Flares", FLARES_GM, round_no=None)])
-        view = await render(cog, guild, resp)
-
-        assert bodies(card(view, "Solar Flares")) == ["- **Pick** Unknown Round Master, pick 4"]
-
-    async def test_null_pick_number_omits_the_pick(self, cog, guild):
-        resp = response(picks=[pick_trade("Solar Flares", FLARES_GM, number=None)])
+    async def test_a_pick_without_a_number_omits_it(self, cog, guild):
+        resp = response(picks=[pick_trade("Solar Flares", FLARES_GM, number=0)])
         view = await render(cog, guild, resp)
 
         assert bodies(card(view, "Solar Flares")) == ["- **Pick** 1st Round Master"]
@@ -465,7 +440,7 @@ class TestLines:
     async def test_future_picks_each_get_their_own_line_in_order(self, cog, guild):
         picks = [
             pick_trade(
-                "Solar Flares", FLARES_GM, source_name="Thunder Wolves", source_gm=WOLVES_GM, future=True, season=s, round_no=r, number=None
+                "Solar Flares", FLARES_GM, source_name="Thunder Wolves", source_gm=WOLVES_GM, future=True, season=s, round_no=r, number=0
             )
             for s in (25, 26)
             for r in (2, 1)
@@ -621,7 +596,7 @@ def trade_event(created_at: datetime | None = None, league: int | None = LEAGUE_
         object_id=55123,
         # model_dump, never to_dict: every field on these generated models is
         # marked readOnly, so to_dict drops all of them.
-        payload={"transaction": resp.model_dump(mode="json")},
+        payload={"transaction": resp.model_dump(mode="json", by_alias=True)},
         is_public=True,
         created_at=created_at or datetime.now(UTC),
     )
@@ -733,15 +708,6 @@ class TestApplyTradeRoleUpdates:
 
         assert len(errors) == 1
         assert "not in the server" in errors[0]
-
-    async def test_player_without_discord_id_is_reported(self, guild):
-        cog = make_cog()
-        resp = response(players=[player_update(None, "Wolves", WOLVES_GM)])
-
-        errors = await apply_trade_role_updates(cog, guild, resp)
-
-        assert len(errors) == 1
-        assert "Discord ID" in errors[0]
 
     async def test_pick_only_trade_needs_no_role_work(self, guild):
         cog = make_cog()

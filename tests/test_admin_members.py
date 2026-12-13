@@ -526,9 +526,11 @@ def _ban_release(team: str = "Waves", franchise: str = "Hex", league: LeaguePlay
         type=TransactionResponseTypeEnum.BAN,
         notes="Released: league ban",
         player_updates=[
-            PlayerTransactionUpdates.model_construct(player=released, old_team=TransactionTeam(name=team, tier="Premier"), new_team=None)
+            PlayerTransactionUpdates.model_construct(
+                player=released, old_team=TransactionTeam(id=31, team_season_id=None, name=team, tier="Premier"), new_team=None
+            )
         ],
-        first_franchise=TransactionFranchise.model_construct(name=franchise, gm=FranchiseGM(discord_id=GM_ID), prefix="HX"),
+        first_franchise=TransactionFranchise.model_construct(name=franchise, gm=FranchiseGM(rsc_name="Gm", discord_id=GM_ID), prefix="HX"),
     )
 
 

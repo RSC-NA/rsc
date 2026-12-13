@@ -84,12 +84,12 @@ async def validate_trackers():
     await check_dupliates(trackers)
 
 
-async def save_trackers(trackers: dict[int | None, str]):
+async def save_trackers(trackers: dict[int, str]):
     async with aiofiles.open(Path("./data/trackers.json"), "w") as f:
         await f.write(json.dumps(trackers, indent=4))
 
 
-async def check_dupliates(trackers: dict[int | None, str]):
+async def check_dupliates(trackers: dict[int, str]):
     for k, v in trackers.items():
         for k2, v2 in trackers.items():
             if v2.lower() == v.lower() and k != k2:

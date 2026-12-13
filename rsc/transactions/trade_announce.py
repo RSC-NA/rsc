@@ -296,9 +296,9 @@ async def build_trade_card(
             TradePick(
                 tier=tier,
                 round=pick.round,
-                number=pick.number,
+                # 0 is what the API sends for a pick with no number, or no season
+                number=pick.number or None,
                 future=bool(pick.future_pick),
-                # 0 is what the API sends for a pick with no season
                 season=pick.future_season or None,
                 via=via or None,
             )

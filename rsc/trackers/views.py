@@ -225,7 +225,7 @@ def _conflict_link(link: str) -> str:
 
 async def _tracker_summary(tracker: TrackerLink) -> str:
     """One tracker on its own, with no status heading above it, so its status is in the subtext."""
-    if tracker.last_updated and _status(tracker) is TrackerLinksStatus.PULLED:
+    if _status(tracker) is TrackerLinksStatus.PULLED:
         state = [f"Pulled {discord.utils.format_dt(tracker.last_updated, 'd')}", *_pulls(tracker)]
     else:
         state = [f"**{_status_label(tracker)}**", *_pull_parts(tracker)]
@@ -235,7 +235,8 @@ async def _tracker_summary(tracker: TrackerLink) -> str:
 
 def _pull_parts(tracker: TrackerLink) -> list[str]:
     """When the tracker was last pulled and how many pulls it has: `last pulled <t:…:d>`, `24 pulls`."""
-    when = f"last pulled {discord.utils.format_dt(tracker.last_updated, 'd')}" if tracker.last_updated else "never pulled"
+    # last_updated is the row's save time, so only the pull count says whether it was ever pulled
+    when = f"last pulled {discord.utils.format_dt(tracker.last_updated, 'd')}" if tracker.pulls else "never pulled"
     return [when, *_pulls(tracker)]
 
 
