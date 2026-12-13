@@ -33,14 +33,11 @@ def _match(*, match_type=MatchType.REGULAR, day=7, season_number=24, match_id=36
     return match
 
 
-def _result(home: int | None, away: int | None) -> MagicMock:
-    return MagicMock(home_wins=home, away_wins=away)
-
-
 def _card(**overrides) -> MatchResultCard:
     fields = {
         "match": _match(),
-        "result": _result(3, 1),
+        "home_wins": 3,
+        "away_wins": 1,
         "colour": discord.Colour.orange(),
         "logo_url": "https://cdn.example/logo.png",
         "gm_mentions": ["<@11>", "<@22>"],
@@ -110,7 +107,7 @@ class TestRender:
     def test_escaped_names(self):
         match = _match()
         match.away_team.name = "Under_score"
-        view, _ = _card(match=match, result=_result(0, 3)).render()
+        view, _ = _card(match=match, home_wins=0, away_wins=3).render()
         assert _texts(_section(view))[1].endswith(r"3 Under\_score")
 
     def test_link_buttons(self):
@@ -208,7 +205,7 @@ class TestMatchResultCard:
         franchises = AsyncMock(return_value=[MagicMock(id=5)])
         mixin = _mixin(franchises=franchises)
         guild = _guild()
-        card = await mixin.match_result_card(guild, _match(), _result(3, 1), link="https://ballchasing.com/group/abc")
+        card = await mixin.match_result_card(guild, _match(), 3, 1, link="https://ballchasing.com/group/abc")
         assert isinstance(card, MatchResultCard)
         franchises.assert_awaited_once_with(guild, name="Hex Systems")
         assert card.logo_url == "https://cdn.example/logo.png"
@@ -222,7 +219,7 @@ class TestMatchResultCard:
         monkeypatch.setattr("rsc.ballchasing.ballchasing.utils.tier_color_by_name", AsyncMock(return_value=discord.Colour.orange()))
         franchises = AsyncMock()
         mixin = _mixin(franchises=franchises)
-        card = await mixin.match_result_card(_guild(), _match(), _result(2, 2))
+        card = await mixin.match_result_card(_guild(), _match(), 2, 2)
         assert isinstance(card, MatchResultCard)
         franchises.assert_not_awaited()
         assert card.logo_url == "https://cdn.example/guild.png"

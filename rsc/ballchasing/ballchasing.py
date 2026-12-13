@@ -1,25 +1,20 @@
 import asyncio
 import logging
-import random
-import string
-import time
-from collections.abc import AsyncGenerator, Sequence
-from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from urllib.parse import urljoin
 
 import aiohttp
 import ballchasing
 import discord
-from ballchasing.exceptions import BackoffLimitExceeded, BallchasingFault, DuplicateReplay, MissingAPIKey, UserFault
+from ballchasing.exceptions import MissingAPIKey
 from discord import app_commands
 from rscapi.models.match import Match
 from rscapi.models.match_results import MatchResults
 from rscapi.models.match_team import MatchTeam
 
 from rsc.abc import RSCMixIn
-from rsc.ballchasing import groups, process, validation
+from rsc.ballchasing import validation
 from rsc.ballchasing.modals import ReportMatchModal, score_error
 from rsc.ballchasing.views import ChampionsCard, MatchResultCard, ResultCard
 from rsc.const import MODAL_TIMEOUT
@@ -32,7 +27,7 @@ from rsc.embeds import (
     YellowEmbed,
 )
 from rsc.enums import MatchType
-from rsc.exceptions import ConflictError, RscException
+from rsc.exceptions import RscException
 from rsc.logs import GuildLogAdapter
 from rsc.matches.series import final_win
 from rsc.matches.views import MATCH_ROSTER_STATUSES
@@ -50,16 +45,8 @@ EARLY_MATCH_LOOKUP = 2.0
 
 BALLCHASING_URL = "https://ballchasing.com"
 
-# Upper bound on one match report. Ballchasing backs off cubically on 429 and can
-# stall for minutes; without a ceiling a wedged report holds the match lock until
-# the Discord interaction token expires.
-BC_REPORT_TIMEOUT = 300
-
-# How long we remember which games we pushed into a ballchasing group. Only
-# needs to outlive ballchasing's processing queue, since after that the group
-# listing carries the stats we fingerprint from.
-BC_LEDGER_TTL = 3600.0
-BC_LEDGER_MAX_GROUPS = 512
+# Upper bound on reading the attachments and handing them to the API, which parses them on a worker.
+REPORT_TIMEOUT = 120
 
 
 LOGO_FETCH_TIMEOUT = aiohttp.ClientTimeout(total=10)
@@ -84,12 +71,6 @@ async def fetch_logo(url: str) -> bytes:
         return bytes(data)
 
 
-@dataclass(slots=True)
-class _LockEntry:
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
-    refs: int = 0
-
-
 def normalize_scores(home: str, home_wins: int, away_wins: int, match: Match) -> tuple[int, int]:
     """Orient the reported scores to the API's home/away, not the reporter's.
 
@@ -102,32 +83,12 @@ def normalize_scores(home: str, home_wins: int, away_wins: int, match: Match) ->
     return home_wins, away_wins
 
 
-def upload_summary(upload: process.ReplayUploadResult) -> str:
-    parts = [f"Uploaded **{upload.uploaded}**"]
-    if upload.skipped:
-        parts.append(f"skipped **{upload.skipped}** duplicate(s)")
-    if upload.failed:
-        parts.append(f"failed **{upload.failed}**")
-    return " · ".join(parts)
-
-
 class BallchasingMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing BallchasingMixIn")
 
         self._ballchasing_api: dict[int, ballchasing.Api] = {}
 
-        # Serializes the whole read-dedup-upload-report sequence per match, and
-        # group creation per guild. Match guard is always the outer lock.
-        self._bc_match_locks: dict[tuple[int, int], _LockEntry] = {}
-        self._bc_group_locks: dict[int, asyncio.Lock] = {}
-
-        # guild id -> resolved ballchasing group ids. Group ids are immutable, so
-        # this is only cleared when the API client is rebuilt.
-        self._bc_group_cache: dict[int, groups.GroupCache] = {}
-
-        # (guild id, group id) -> {game fingerprint: (replay id, monotonic timestamp)}
-        self._bc_upload_ledger: dict[tuple[int, str], dict[str, tuple[str, float]]] = {}
         super().__init__()
 
     # Setup
@@ -188,64 +149,12 @@ class BallchasingMixIn(RSCMixIn):
         """Make api the guild's client and close the one it replaces."""
         existing = self._ballchasing_api.get(guild.id)
         self._ballchasing_api[guild.id] = api
-        self._bc_group_cache.pop(guild.id, None)
 
         if existing is not None:
             try:
                 await existing.close()
             except Exception as exc:
                 log.warning(f"Error closing stale ballchasing session: {exc}", guild=guild)
-
-    # Concurrency
-
-    @asynccontextmanager
-    async def bc_match_guard(self, guild: discord.Guild, match_id: int) -> AsyncGenerator[_LockEntry]:
-        """Serialize match reporting so two reporters cannot duplicate each other's work."""
-        key = (guild.id, match_id)
-        entry = self._bc_match_locks.setdefault(key, _LockEntry())
-        # Refcount rather than checking lock.locked() on the way out: release()
-        # clears the flag before the woken waiter re-acquires, so a locked()
-        # check would drop the entry and hand the next caller a fresh lock.
-        entry.refs += 1
-        try:
-            async with entry.lock:
-                yield entry
-        finally:
-            entry.refs -= 1
-            if entry.refs == 0 and self._bc_match_locks.get(key) is entry:
-                del self._bc_match_locks[key]
-
-    # Upload ledger
-
-    def _ledger_record(self, guild: discord.Guild, group: str, fingerprint: str, replay_id: str) -> None:
-        bucket = self._bc_upload_ledger.setdefault((guild.id, group), {})
-        bucket[fingerprint] = (replay_id, time.monotonic())
-        if len(self._bc_upload_ledger) > BC_LEDGER_MAX_GROUPS:
-            self._ledger_sweep()
-
-    def _ledger_read(self, guild: discord.Guild, group: str) -> dict[str, str]:
-        """Live fingerprint -> replay id entries for a group, pruning expired ones."""
-        key = (guild.id, group)
-        bucket = self._bc_upload_ledger.get(key)
-        if not bucket:
-            return {}
-
-        cutoff = time.monotonic() - BC_LEDGER_TTL
-        for stale in [f for f, (_, ts) in bucket.items() if ts < cutoff]:
-            del bucket[stale]
-        if not bucket:
-            del self._bc_upload_ledger[key]
-            return {}
-        return {fingerprint: replay_id for fingerprint, (replay_id, _) in bucket.items()}
-
-    def _ledger_sweep(self) -> None:
-        cutoff = time.monotonic() - BC_LEDGER_TTL
-        for key in list(self._bc_upload_ledger):
-            bucket = self._bc_upload_ledger[key]
-            for stale in [f for f, (_, ts) in bucket.items() if ts < cutoff]:
-                del bucket[stale]
-            if not bucket:
-                del self._bc_upload_ledger[key]
 
     # Settings
 
@@ -582,37 +491,6 @@ class BallchasingMixIn(RSCMixIn):
                 )
         log.debug(f"Replay Count: {len(replay_files)}")
 
-        # Read and parse every replay once. Everything downstream works off these
-        # bytes instead of re-fetching the attachment.
-        try:
-            candidates = await process.build_candidates(replay_files)
-        except process.ReplayParseError as exc:
-            return await interaction.followup.send(
-                embed=ErrorEmbed(description=str(exc)),
-                ephemeral=True,
-            )
-        except Exception as exc:
-            log.exception(f"Error reading submitted replays: {exc}", exc_info=exc, guild=guild)
-            return await interaction.followup.send(
-                embed=ExceptionErrorEmbed(exc_message=str(exc)),
-                ephemeral=True,
-            )
-
-        # Check for duplicates within this submission
-        log.debug("Checking for duplicate replays")
-        repeated = process.duplicate_in_batch(candidates)
-        if repeated:
-            return await interaction.followup.send(
-                embed=ErrorEmbed(
-                    title="Duplicate Replays Found",
-                    description=(
-                        f"`{repeated.label}` is the same game as another replay you attached. "
-                        "Please make sure you have the correct files attached."
-                    ),
-                ),
-                ephemeral=True,
-            )
-
         if looked_up:
             match = early
         else:
@@ -649,99 +527,59 @@ class BallchasingMixIn(RSCMixIn):
         # Reporter may have swapped home and away team names
         home_wins, away_wins = normalize_scores(home, home_wins, away_wins, match)
 
-        # Only GMs and team members can report a match by default
-        try:
-            is_team_member = await self.discord_member_in_match(member, match)
-            is_franchise_gm = await self.is_match_franchise_gm(member=member, match=match)
-            is_admin = await self.has_bc_permissions(member)
-        except AttributeError as exc:
-            log.error(f"Match {match.id} is missing expected attributes: {exc}", match=match)
-            return await interaction.followup.send(
-                embed=ExceptionErrorEmbed(exc_message=str(exc)),
-                ephemeral=True,
-            )
-
-        can_report = is_team_member or is_franchise_gm
-        if override and is_admin:
-            # Admin can submit with override
-            can_report = True
-        elif override and not is_admin:
-            return await interaction.followup.send(
-                embed=ErrorEmbed(description="You do not have permission to override a match result."),
-                ephemeral=True,
-            )
-        elif not can_report:
-            return await interaction.followup.send(
-                embed=ErrorEmbed(description="You are not on one of the teams in this match."),
-                ephemeral=True,
-            )
-
         prerendered = None
         if final_win(match, home_wins, away_wins):
             task = asyncio.create_task(self.champions_banner(guild, match, home_wins, away_wins))
             prerendered = PrerenderedBanner(submitted_score=(home_wins, away_wins), task=task)
         try:
-            # Send "working" message
-            queued = self.bc_match_report_in_progress(guild, match.id)
-            embed = YellowEmbed(
-                title="Processing Match",
-                description=(
-                    f"Another report for **{home}** vs **{away}** is in progress. Waiting for it to finish."
-                    if queued
-                    else f"Processing replays for match **{home}** vs **{away}**."
-                ),
+            processing = await interaction.followup.send(
+                embed=YellowEmbed(title="Reporting Match", description=f"Sending replays for **{home}** vs **{away}**."),
+                ephemeral=True,
+                wait=True,
             )
-            processing = await interaction.followup.send(embed=embed, ephemeral=True, wait=True)
-
-            # One reporter at a time per match. Two teammates reporting the same match
-            # concurrently would otherwise both find an empty group and both upload.
             try:
-                async with self.bc_match_guard(guild, match.id), asyncio.timeout(BC_REPORT_TIMEOUT):
-                    try:
-                        upload = await self.process_match_replays(guild, match=match, candidates=candidates)
-                    except Exception as exc:
-                        log.exception(f"Error processing match replays: {exc}", exc_info=exc, guild=guild, match=match)
-                        return await processing.edit(embed=ExceptionErrorEmbed(exc_message=str(exc)))
-
-                    try:
-                        match_result = await self.report_match(
-                            guild,
-                            match_id=match.id,
-                            ballchasing_group=upload.group,
-                            home_score=home_wins,
-                            away_score=away_wins,
-                            executor=member,
-                            override=override,
-                        )
-                        log.debug(f"Match Result: {match_result}", match=match)
-                    except ConflictError as exc:
-                        await self.report_upload_failures(guild, match=match, upload=upload)
-                        return await processing.edit(
-                            embed=YellowEmbed(
-                                title="Match Already Reported",
-                                description=f"{exc.message}\n\nAny replays missing from the match's ballchasing group were still uploaded.",
-                            )
-                        )
-                    except RscException as exc:
-                        await self.report_upload_failures(guild, match=match, upload=upload)
-                        return await processing.edit(embed=ApiExceptionErrorEmbed(exc))
+                async with asyncio.timeout(REPORT_TIMEOUT):
+                    replays = [(replay.filename, await replay.read()) for replay in replay_files]
+                    report = await self.report_match_replays(
+                        guild,
+                        match_id=match.id,
+                        replays=replays,
+                        home_score=home_wins,
+                        away_score=away_wins,
+                        executor=member,
+                        override=override,
+                    )
+                log.debug(f"Match Report: {report}", match=match)
             except TimeoutError:
                 log.error(f"Timed out reporting match {match.id}", guild=guild, match=match)
                 return await processing.edit(
-                    embed=ErrorEmbed(
+                    embed=YellowEmbed(
                         title="Report Timed Out",
-                        description="Ballchasing did not respond in time. Please try again in a few minutes.",
+                        description="The replays could not be sent in time. Please try again in a few minutes.",
                     )
                 )
+            except discord.HTTPException as exc:
+                log.warning(f"Unable to read the replays attached for match {match.id}: {exc}", guild=guild, match=match)
+                return await processing.edit(embed=ErrorEmbed(description="Discord could not give us the replay files. Please try again."))
+            except RscException as exc:
+                return await processing.edit(embed=ApiExceptionErrorEmbed(exc))
 
-            await self.report_upload_failures(guild, match=match, upload=upload)
+            if isinstance(report, MatchResults):
+                await self.warn_replays_not_archived(guild, match=match, count=len(replays))
+                home_wins, away_wins = report.home_wins or 0, report.away_wins or 0
+                link = None
+                summary = "Replay processing is switched off, so only the score was recorded."
+            else:
+                link = report.ballchasing_url or None
+                summary = f"**{report.files_received}** sent. The website is recording the games."
 
             # Result card. Gathered once so the channel post and the reporter's copy match.
             card = await self.match_result_card(
                 guild,
                 match=match,
-                result=match_result,
-                link=await self.bc_group_full_url(upload.group),
+                home_wins=home_wins,
+                away_wins=away_wins,
+                link=link,
                 prerendered=prerendered,
             )
         finally:
@@ -749,196 +587,44 @@ class BallchasingMixIn(RSCMixIn):
                 prerendered.task.cancel()
 
         # Announce to score reporting. The GM line in the card carries the pings,
-        # and upload accounting is only useful to the person who submitted the files.
+        # and the replay summary is only useful to the person who submitted the files.
         view, files = card.render()
         await self.announce_to_score_reporting(guild, tier=match.home_team.tier, view=view, files=files)
 
-        # Replace the reporter's "Processing Match" embed with their copy of the card.
+        # Replace the reporter's "Reporting Match" embed with their copy of the card.
         # It was an embed, so the edit must clear it: a V2 message can't carry one.
-        view, files = card.render(replays=upload_summary(upload))
+        view, files = card.render(replays=summary)
         await processing.edit(content=None, embed=None, attachments=files, view=view)
 
     # Functions
 
-    def bc_match_report_in_progress(self, guild: discord.Guild, match_id: int) -> bool:
-        """Whether someone else is already reporting this match."""
-        entry = self._bc_match_locks.get((guild.id, match_id))
-        return bool(entry and entry.lock.locked())
+    # Functions
 
-    async def process_match_replays(
-        self, guild: discord.Guild, match: Match, candidates: Sequence[process.ReplayCandidate]
-    ) -> process.ReplayUploadResult:
-        """Resolve the match's ballchasing group and upload whatever is missing from it.
-
-        The caller must hold `bc_match_guard` for this match. Group resolution and
-        the duplicate check are both read-then-write against ballchasing, so
-        concurrent callers would duplicate each other's work.
-        """
-        log.debug(
-            f"Processing match: {match.home_team.name} vs {match.away_team.name}",
-            guild=guild,
-            match=match,
-        )
-        # Get BC top level group
-        tlg = self.store.settings.get(BallchasingSettings, guild.id).top_level_group
-        log.debug(f"Top Level Group: {tlg}", guild=guild, match=match)
-        if not tlg:
-            raise ValueError("Top level ballchasing group is not configured in guild.")
-
-        # Get ballchasing API
-        bapi = self._ballchasing_api.get(guild.id)
-        if not bapi:
-            raise ValueError("Ballchasing API is not configured in guild.")
-
-        # Create or find RSC match group ID
-        log.debug("Finding or creating match group in ballchasing", guild=guild, match=match)
-        async with self._bc_group_locks.setdefault(guild.id, asyncio.Lock()):
-            match_group_id = await groups.rsc_match_bc_group(
-                bapi=bapi,
-                guild=guild,
-                tlg=tlg,
-                match=match,
-                cache=self._bc_group_cache.setdefault(guild.id, {}),
-            )
-        log.debug(f"Match Group ID: {match_group_id}", guild=guild, match=match)
-
-        # Get replays from group if any
-        log.debug(f"Getting existing replays from {match_group_id}", guild=guild, match=match)
-        bc_replays: list[ballchasing.models.Replay] = await utils.async_iter_gather(
-            bapi.get_group_replays(group_id=match_group_id, deep=True)
-        )
-        log.debug(f"Existing Replay Count: {len(bc_replays)}", guild=guild, match=match)
-
-        # Check for collisions in ballchasing (duplicate replays)
-        collisions = await process.replay_group_collisions(
-            candidates=candidates,
-            bc_replays=bc_replays,
-            ledger=self._ledger_read(guild, match_group_id),
-        )
-        log.debug(f"Duplicate replays skipped: {len(collisions.duplicates)}", guild=guild, match=match)
-
-        result = process.ReplayUploadResult(group=match_group_id)
-        for candidate, replay_id in collisions.duplicates:
-            result.outcomes.append(process.UploadOutcome(candidate=candidate, replay_id=replay_id, duplicate=True))
-
-        # Upload replays (only if we need to)
-        if collisions.upload:
-            await self.upload_replays(guild, group=match_group_id, candidates=collisions.upload, result=result, match=match)
-        else:
-            log.debug("No new replays to upload", guild=guild, match=match)
-
-        return result
-
-    async def upload_replays(
-        self,
-        guild: discord.Guild,
-        group: str,
-        candidates: Sequence[process.ReplayCandidate],
-        result: process.ReplayUploadResult | None = None,
-        match: Match | None = None,
-    ) -> process.ReplayUploadResult:
-        if not candidates:
-            raise ValueError("No replays provided for upload to ballchasing.")
-
-        # Get ballchasing API
-        bapi = self._ballchasing_api.get(guild.id)
-        if not bapi:
-            raise ValueError("Ballchasing API is not configured in guild.")
-
-        if result is None:
-            result = process.ReplayUploadResult(group=group)
-
-        log.debug(f"Uploading replays to group: {group}", guild=guild, match=match)
-        pending = list(candidates)
-        while pending:
-            candidate = pending.pop(0)
-            outcome = process.UploadOutcome(candidate=candidate)
-            result.outcomes.append(outcome)
-
-            generated_name = "".join(random.choices(string.ascii_letters + string.digits, k=64))  # noqa: S311
-            try:
-                resp = await bapi.upload_replay_from_bytes(
-                    name=f"{generated_name}.replay",
-                    replay_data=candidate.data,
-                    visibility=ballchasing.Visibility.PUBLIC,
-                    group=group,
-                )
-                outcome.replay_id = resp.id
-            except DuplicateReplay as exc:
-                # Ballchasing already has these exact bytes. Move it into our group.
-                log.debug(f"Duplicate replay on ballchasing: {exc}", guild=guild, match=match)
-                if not exc.id:
-                    outcome.error = "Ballchasing reported a duplicate replay but did not say which one."
-                else:
-                    outcome.duplicate = True
-                    outcome.replay_id = exc.id
-                    try:
-                        await bapi.patch_replay(exc.id, group=group)
-                    except Exception as patch_exc:
-                        log.warning(f"Unable to move replay {exc.id} into {group}: {patch_exc}", guild=guild, match=match)
-                        outcome.error = f"Could not move the existing replay into the match group: {patch_exc}"
-            except BallchasingFault as exc:
-                log.warning(f"Ballchasing failed to accept {candidate.label}: {exc}", guild=guild, match=match)
-                outcome.error = "Ballchasing could not process this replay."
-            except UserFault as exc:
-                log.warning(f"Ballchasing rejected {candidate.label}: {exc}", guild=guild, match=match)
-                outcome.error = str(exc)
-            except BackoffLimitExceeded as exc:
-                # Continuing guarantees more 429s and burns minutes of backoff
-                # while holding the match lock. Fail the rest of the batch now.
-                log.warning(f"Ballchasing rate limit exhausted: {exc}", guild=guild, match=match)
-                outcome.error = "Ballchasing is rate limiting us. Please try again later."
-                for skipped in pending:
-                    result.outcomes.append(
-                        process.UploadOutcome(candidate=skipped, error="Skipped after ballchasing rate limit was exhausted.")
-                    )
-                pending.clear()
-            except (TimeoutError, aiohttp.ClientError) as exc:
-                log.warning(f"Network error uploading {candidate.label}: {exc}", guild=guild, match=match)
-                outcome.error = f"Network error while uploading: {exc}"
-
-            # Record what we put in the group so the next reporter can dedup against
-            # it even while ballchasing is still processing the upload.
-            if outcome.replay_id and candidate.fingerprint:
-                self._ledger_record(guild, group=group, fingerprint=candidate.fingerprint, replay_id=outcome.replay_id)
-
-        log.debug(f"Ballchasing IDs: {result.replay_ids}", guild=guild, match=match)
-        return result
-
-    async def report_upload_failures(self, guild: discord.Guild, match: Match, upload: process.ReplayUploadResult) -> None:
-        """Send replay upload failures to the stats committee log channel."""
-        if not upload.failed:
-            return
-
-        embed = ErrorEmbed(
-            title="Replay Upload Failures",
+    async def warn_replays_not_archived(self, guild: discord.Guild, match: Match, count: int) -> None:
+        """Tell the stats committee a match was reported while replay processing was switched off."""
+        embed = YellowEmbed(
+            title="Replays Not Archived",
             description=(
-                f"**{match.home_team.name}** vs **{match.away_team.name}** was reported but "
-                f"{upload.failed} replay(s) did not make it into the group."
+                f"**{match.home_team.name}** vs **{match.away_team.name}** was reported while replay processing is "
+                f"switched off. The score was recorded, but its {count} replay(s) were not saved or uploaded to ballchasing."
             ),
         )
-        embed.add_field(
-            name="Failures",
-            value="\n".join(f"`{o.candidate.label}` — {o.error}" for o in upload.errors)[:1024],
-            inline=False,
-        )
-        embed.add_field(name="Group", value=await self.bc_group_full_url(upload.group), inline=False)
         await self.announce_to_stats_committee(guild, embed=embed)
 
     async def match_result_card(
         self,
         guild: discord.Guild,
         match: Match,
-        result: MatchResults,
+        home_wins: int,
+        away_wins: int,
         link: str | None = None,
         prerendered: PrerenderedBanner | None = None,
     ) -> ResultCard:
-        """Gather what the result card shows: the champions card when `result` wins a final, else the match result.
+        """Gather what the result card shows: the champions card when the score wins a final, else the match result.
 
-        `prerendered` is used when it was rendered for this result's score. See `ChampionsCard.render` and `MatchResultCard.render`.
+        `prerendered` is used when it was rendered for this score. See `ChampionsCard.render` and `MatchResultCard.render`.
         """
         home, away = match.home_team, match.away_team
-        home_wins, away_wins = result.home_wins or 0, result.away_wins or 0
 
         colour = discord.Colour.default()
         if home.tier:
@@ -951,7 +637,8 @@ class BallchasingMixIn(RSCMixIn):
         if win is None:
             return MatchResultCard(
                 match=match,
-                result=result,
+                home_wins=home_wins,
+                away_wins=away_wins,
                 colour=colour,
                 logo_url=await self.winning_logo_url(guild, match, home_wins, away_wins),
                 gm_mentions=gm_mentions(home, away),

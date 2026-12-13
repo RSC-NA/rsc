@@ -1000,11 +1000,6 @@ wheels = [
 ]
 
 [[package]]
-name = "replay-parser"
-version = "1.0.0"
-source = { git = "https://github.com/xentrick/python-replay-parser.git#213feea21f4ab18e797d0b0871cf17e987fef301" }
-
-[[package]]
 name = "requests"
 version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
@@ -1050,7 +1045,6 @@ dependencies = [
     { name = "pydantic-settings" },
     { name = "python-ballchasing" },
     { name = "pytz" },
-    { name = "replay-parser" },
     { name = "rich" },
     { name = "rscapi" },
     { name = "sentry-sdk" },
@@ -1096,7 +1090,6 @@ requires-dist = [
     { name = "pydantic-settings", specifier = ">=2.7" },
     { name = "python-ballchasing", git = "https://github.com/xentrick/python-ballchasing.git" },
     { name = "pytz", specifier = ">=2026.1.post1" },
-    { name = "replay-parser", git = "https://github.com/xentrick/python-replay-parser.git" },
     { name = "rich", specifier = ">=14.2.0" },
     { name = "rscapi", git = "https://github.com/RSC-NA/rsc-api-client.git" },
     { name = "sentry-sdk", specifier = ">=2.73.0" },

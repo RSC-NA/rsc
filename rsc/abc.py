@@ -26,6 +26,7 @@ from rscapi.models.match import Match
 from rscapi.models.pending_series import PendingSeries
 from rscapi.models.match_list import MatchList
 from rscapi.models.match_results import MatchResults
+from rscapi.models.score_report_accepted import ScoreReportAccepted
 from rscapi.models.member import Member as RSCMember
 from rscapi.models.member_ban import MemberBan
 from rscapi.models.member_ban_result import MemberBanResult
@@ -422,6 +423,18 @@ class RSCMixIn(ABC):
         executor: discord.Member,
         override: bool = False,
     ) -> MatchResults: ...
+
+    @abstractmethod
+    async def report_match_replays(
+        self,
+        guild: discord.Guild,
+        match_id: int,
+        replays: list[tuple[str, bytes]],
+        home_score: int,
+        away_score: int,
+        executor: discord.Member,
+        override: bool = False,
+    ) -> ScoreReportAccepted | MatchResults: ...
 
     @abstractmethod
     async def match_reply(

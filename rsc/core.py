@@ -246,7 +246,6 @@ class RSC(
         """Empty the caches that fill on first use, so the next use reads its source again."""
         self.invalidate_elevated_role_cache(guild)
         self._reportmatch_mentions.pop(guild.id, None)
-        self._bc_group_cache.pop(guild.id, None)
         self._llm_tool_cache.forget(guild.id)
 
     async def _prepare_caches(self) -> CacheRefresh:

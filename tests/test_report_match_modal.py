@@ -197,7 +197,6 @@ class TestEarlyLookup:
             patch("rsc.ballchasing.ballchasing.EARLY_MATCH_LOOKUP", 0.01),
             patch("rsc.ballchasing.ballchasing.ReportMatchModal", return_value=modal),
             patch("rsc.ballchasing.ballchasing.validation.is_replay_file", AsyncMock(return_value=True)),
-            patch("rsc.ballchasing.ballchasing.process.build_candidates", AsyncMock(return_value=[])),
         ):
             await command_callback(BallchasingMixIn._reportmatch_cmd)(
                 _mixin(_find_report_match=slow_then_unknown_team), interaction, "Quantum", "Voltage", None, False

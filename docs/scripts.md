@@ -37,9 +37,7 @@ Scripts that change data (uploads, tests that run a draft) say so in their descr
 | [find_duplicate_bc_groups.py](../scripts/find_duplicate_bc_groups.py) | Finds sibling groups that share a name under a top-level group |
 | [bc_check_duplicates.py](../scripts/bc_check_duplicates.py) | Finds duplicate recordings of the same game in a group |
 | [bc_replay_fields.py](../scripts/bc_replay_fields.py) | Compares the shallow and deep group listings' fields |
-| [bc_verify_fingerprints.py](../scripts/bc_verify_fingerprints.py) | Checks that local replay parsing and ballchasing agree on each game's fingerprint |
 | [get_replay.py](../scripts/get_replay.py) | Fetches one replay by ID |
-| [dump_replay_header.py](../scripts/dump_replay_header.py) | Prints the header properties the bot relies on from `.replay` files |
 
 ## League data checks
 

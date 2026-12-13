@@ -1,16 +1,19 @@
 import asyncio
+from uuid import uuid4
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import discord
 import pytest
 from discord import ui
+from rscapi.models.match_results import MatchResults
+from rscapi.models.score_report_accepted import ScoreReportAccepted
 
 from tests.memory_store import api_bot
 from rsc.ballchasing import ballchasing as bc
 from rsc.ballchasing.ballchasing import BallchasingMixIn, PrerenderedBanner
 from rsc.ballchasing.views import ChampionsCard, MatchResultCard
 from rsc.enums import MatchType, PostSeasonType, Status, SubStatus
-from rsc.exceptions import ApiError, ConflictError
+from rsc.exceptions import ApiError
 from rsc.matches.series import FinalWin, final_win, is_final
 from rsc.utils.champions_banner import ChampionsBanner
 from tests.utils import command_callback
@@ -64,10 +67,6 @@ def _match(*, match_type=MatchType.FINALS, day=1, num_games=7) -> MagicMock:
     )
     match.away_team = _team("Voltage", franchise="Solstice Esports", gm_id=22, players=[_player("Rival", 201, Status.ROSTERED)])
     return match
-
-
-def _result(home: int, away: int) -> MagicMock:
-    return MagicMock(home_wins=home, away_wins=away)
 
 
 def _guild() -> MagicMock:
@@ -176,7 +175,7 @@ class TestFinalWin:
 
 class TestCardChoice:
     async def test_clinching_final_gets_the_champions_card(self):
-        card = await _mixin().match_result_card(_guild(), _match(), _result(4, 2), link="https://ballchasing.com/group/abc")
+        card = await _mixin().match_result_card(_guild(), _match(), 4, 2, link="https://ballchasing.com/group/abc")
         assert card == _card(
             champions=["<@101>", "<@102>", r"Sub\_In", "Benched", "Perm", "Hurt", "AgmHurt"],
             gm_mentions=["<@11>"],
@@ -185,22 +184,22 @@ class TestCardChoice:
     async def test_away_winner_puts_their_gm_first(self):
         guild = _guild()
         guild.get_member.side_effect = lambda i: MagicMock(mention=f"<@{i}>") if i in IN_SERVER | {22} else None
-        card = await _mixin().match_result_card(guild, _match(), _result(2, 4))
+        card = await _mixin().match_result_card(guild, _match(), 2, 4)
         assert isinstance(card, ChampionsCard)
         assert (card.winner, card.runner_up, card.winner_wins, card.runner_up_wins) == ("Voltage", "Quantum", 4, 2)
         assert card.gm_mentions == ["<@22>", "<@11>"]
         assert card.champions == ["Rival"]
 
     @pytest.mark.parametrize(
-        ("match", "result"),
+        ("match", "score"),
         [
-            (_match(), _result(3, 2)),
-            (_match(match_type=MatchType.POSTSEASON, day=PostSeasonType.SEMIFINALS), _result(4, 2)),
+            (_match(), (3, 2)),
+            (_match(match_type=MatchType.POSTSEASON, day=PostSeasonType.SEMIFINALS), (4, 2)),
         ],
     )
-    async def test_otherwise_the_match_result_card(self, match, result):
+    async def test_otherwise_the_match_result_card(self, match, score):
         banner = AsyncMock()
-        card = await _mixin(champions_banner=banner).match_result_card(_guild(), match, result)
+        card = await _mixin(champions_banner=banner).match_result_card(_guild(), match, *score)
         assert isinstance(card, MatchResultCard)
         banner.assert_not_awaited()
 
@@ -210,7 +209,7 @@ class TestPrerenderedBanner:
         banner = AsyncMock()
         task = asyncio.create_task(AsyncMock(return_value=b"prerendered")())
         card = await _mixin(champions_banner=banner).match_result_card(
-            _guild(), _match(), _result(4, 2), prerendered=PrerenderedBanner(submitted_score=(4, 2), task=task)
+            _guild(), _match(), 4, 2, prerendered=PrerenderedBanner(submitted_score=(4, 2), task=task)
         )
         assert isinstance(card, ChampionsCard)
         assert card.banner == b"prerendered"
@@ -221,7 +220,7 @@ class TestPrerenderedBanner:
         task = asyncio.create_task(AsyncMock(return_value=b"submitted")())
         guild, match = _guild(), _match()
         card = await _mixin(champions_banner=banner).match_result_card(
-            guild, match, _result(4, 3), prerendered=PrerenderedBanner(submitted_score=(4, 2), task=task)
+            guild, match, 4, 3, prerendered=PrerenderedBanner(submitted_score=(4, 2), task=task)
         )
         assert isinstance(card, ChampionsCard)
         assert card.banner == b"recorded"
@@ -343,9 +342,26 @@ class TestChampionsBanner:
         logged.assert_called_once()
 
 
+GROUP_URL = "https://ballchasing.com/group/abc"
+
+
+def _accepted(*, files: int = 1, group_url: str = "") -> ScoreReportAccepted:
+    return ScoreReportAccepted(
+        submission_id=uuid4(),
+        match_id=1,
+        state="RCV",
+        files_received=files,
+        detail="Replays accepted. The games are being recorded now.",
+        ballchasing_group=group_url.rsplit("/", 1)[-1] if group_url else "",
+        ballchasing_url=group_url,
+        group_status="ready" if group_url else "pending",
+    )
+
+
 class _Report:
-    def __init__(self, *, submitted: tuple[int, int], recorded: tuple[int, int] | Exception):
+    def __init__(self, *, submitted: tuple[int, int], answer: ScoreReportAccepted | MatchResults | Exception, override: bool = False):
         self.match = _match()
+        self.override = override
         self.banner_calls: list[tuple[int, int]] = []
         self.banner_cancelled = False
         self.interaction = MagicMock()
@@ -358,25 +374,28 @@ class _Report:
         unknown_message = discord.NotFound(MagicMock(status=404, reason="Not Found"), {"code": 10008, "message": "Unknown Message"})
         self.interaction.edit_original_response = AsyncMock(side_effect=unknown_message)
         self.announce = AsyncMock()
+        self.warn = AsyncMock()
         self.modal = MagicMock(wait=AsyncMock(return_value=False), valid=True, home_wins=submitted[0], away_wins=submitted[1])
-        self.modal.replays = [MagicMock()]
-        report = AsyncMock(side_effect=recorded) if isinstance(recorded, Exception) else AsyncMock(return_value=_result(*recorded))
+        self.modal.replays = [MagicMock(filename="game1.replay", read=AsyncMock(return_value=b"game one"))]
+        self.report = AsyncMock(side_effect=self._answer(answer))
         self.mixin = _mixin(
             _find_report_match=AsyncMock(return_value=self.match),
-            discord_member_in_match=AsyncMock(return_value=True),
-            is_match_franchise_gm=AsyncMock(return_value=False),
-            has_bc_permissions=AsyncMock(return_value=False),
-            _bc_match_locks={},
-            process_match_replays=self._upload,
-            report_match=report,
-            report_upload_failures=AsyncMock(),
+            has_bc_permissions=AsyncMock(return_value=override),
+            report_match_replays=self.report,
+            warn_replays_not_archived=self.warn,
             announce_to_score_reporting=self.announce,
             champions_banner=self._banner,
         )
 
-    async def _upload(self, guild, match, candidates) -> MagicMock:
-        await asyncio.sleep(0.01)
-        return MagicMock(group="abc", uploaded=6, skipped=0, failed=0)
+    @staticmethod
+    def _answer(answer: ScoreReportAccepted | MatchResults | Exception):
+        async def respond(*args, **kwargs):
+            await asyncio.sleep(0.01)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+
+        return respond
 
     async def _banner(self, guild, match, home_wins, away_wins) -> bytes:
         self.banner_calls.append((home_wins, away_wins))
@@ -391,11 +410,11 @@ class _Report:
         with (
             patch.object(bc, "ReportMatchModal", return_value=self.modal),
             patch.object(bc.validation, "is_replay_file", AsyncMock(return_value=True)),
-            patch.object(bc.process, "build_candidates", AsyncMock(return_value=[MagicMock()])),
-            patch.object(bc.process, "duplicate_in_batch", return_value=None),
             patch.object(bc, "score_error", return_value=None),
         ):
-            await command_callback(BallchasingMixIn._reportmatch_cmd)(self.mixin, self.interaction, "Quantum", "Voltage", None, False)
+            await command_callback(BallchasingMixIn._reportmatch_cmd)(
+                self.mixin, self.interaction, "Quantum", "Voltage", None, self.override
+            )
         # Let a cancelled banner task see its cancellation
         await asyncio.sleep(0)
 
@@ -404,25 +423,37 @@ class _Report:
         assert call is not None
         return call.kwargs["view"], call.kwargs["files"]
 
+    def reporter_copy(self) -> ui.LayoutView:
+        call = self.processing.edit.await_args
+        assert call is not None
+        return call.kwargs["view"]
+
 
 class TestReportFlow:
-    async def test_posts_the_banner_rendered_during_the_upload(self):
-        report = _Report(submitted=(4, 2), recorded=(4, 2))
+    async def test_the_replays_and_typed_score_go_to_the_api(self):
+        report = _Report(submitted=(4, 2), answer=_accepted(), override=True)
+        await report.run()
+        call = report.report.await_args
+        assert call is not None
+        assert call.kwargs == {
+            "match_id": report.match.id,
+            "replays": [("game1.replay", b"game one")],
+            "home_score": 4,
+            "away_score": 2,
+            "executor": report.interaction.user,
+            "override": True,
+        }
+
+    async def test_posts_the_banner_rendered_while_the_replays_were_sent(self):
+        report = _Report(submitted=(4, 2), answer=_accepted())
         await report.run()
         assert report.banner_calls == [(4, 2)]
         view, files = report.posted()
         assert _texts(view)[0] == "### Congratulations to the Season 23 Elite champions"
         assert files[0].fp.read() == b"4-2"
 
-    async def test_renders_for_the_recorded_score_when_it_differs(self):
-        report = _Report(submitted=(4, 2), recorded=(4, 3))
-        await report.run()
-        assert report.banner_calls == [(4, 2), (4, 3)]
-        _, files = report.posted()
-        assert files[0].fp.read() == b"4-3"
-
     async def test_no_banner_for_a_score_that_doesnt_clinch(self):
-        report = _Report(submitted=(3, 2), recorded=(3, 2))
+        report = _Report(submitted=(3, 2), answer=_accepted())
         await report.run()
         assert report.banner_calls == []
         view, files = report.posted()
@@ -430,20 +461,48 @@ class TestReportFlow:
         assert texts[0] == "-# Elite · Finals · Final"
         assert files == []
 
-    async def test_already_reported_cancels_the_banner(self):
-        conflict = ConflictError(409, "This match is already reported 1-3. Send override to change it.")
-        report = _Report(submitted=(4, 2), recorded=conflict)
+    async def test_links_the_ballchasing_group_once_the_api_has_one(self):
+        report = _Report(submitted=(3, 2), answer=_accepted(group_url=GROUP_URL))
+        await report.run()
+        view, _ = report.posted()
+        assert [b.url for b in view.walk_children() if isinstance(b, ui.Button) and b.label == "Ballchasing"] == [GROUP_URL]
+
+    async def test_no_ballchasing_link_while_the_group_is_pending(self):
+        report = _Report(submitted=(3, 2), answer=_accepted())
+        await report.run()
+        view, _ = report.posted()
+        assert [b for b in view.walk_children() if isinstance(b, ui.Button) and b.label == "Ballchasing"] == []
+
+    async def test_the_reporter_is_told_the_replays_were_sent(self):
+        report = _Report(submitted=(3, 2), answer=_accepted(files=3))
+        await report.run()
+        texts = [i.content for i in report.reporter_copy().walk_children() if isinstance(i, ui.TextDisplay)]
+        assert texts[-1] == "-# Replays: **3** sent. The website is recording the games."
+        report.warn.assert_not_awaited()
+
+    async def test_with_replay_processing_off_the_recorded_score_is_shown_and_staff_are_warned(self):
+        report = _Report(submitted=(4, 2), answer=MatchResults(home_wins=4, away_wins=3, ballchasing_group=""))
+        await report.run()
+        assert report.banner_calls == [(4, 2), (4, 3)]
+        _, files = report.posted()
+        assert files[0].fp.read() == b"4-3"
+        report.warn.assert_awaited_once_with(report.interaction.guild, match=report.match, count=1)
+        texts = [i.content for i in report.reporter_copy().walk_children() if isinstance(i, ui.TextDisplay)]
+        assert texts[-1] == "-# Replays: Replay processing is switched off, so only the score was recorded."
+
+    async def test_a_refused_report_cancels_the_banner(self):
+        refused = ApiError(403, "Quantum's GM is not on either team in this match.")
+        report = _Report(submitted=(4, 2), answer=refused)
         await report.run()
         assert report.banner_calls == [(4, 2)]
         assert report.banner_cancelled
         report.announce.assert_not_awaited()
         call = report.processing.edit.await_args
         assert call is not None
-        assert call.kwargs["embed"].title == "Match Already Reported"
-        assert "already reported 1-3" in call.kwargs["embed"].description
+        assert call.kwargs["embed"].description == "Quantum's GM is not on either team in this match."
 
     async def test_api_error_replaces_the_processing_message(self):
-        report = _Report(submitted=(3, 2), recorded=ApiError(500, "Match is locked"))
+        report = _Report(submitted=(3, 2), answer=ApiError(500, "Match is locked"))
         await report.run()
         report.announce.assert_not_awaited()
         call = report.processing.edit.await_args
@@ -452,7 +511,7 @@ class TestReportFlow:
         assert call.kwargs["embed"].description == "Match is locked"
 
     async def test_result_card_replaces_the_processing_message(self):
-        report = _Report(submitted=(3, 2), recorded=(3, 2))
+        report = _Report(submitted=(3, 2), answer=_accepted())
         await report.run()
         assert report.interaction.followup.send.await_count == 1
         call = report.processing.edit.await_args

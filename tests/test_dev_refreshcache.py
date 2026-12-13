@@ -4,11 +4,9 @@ import asyncio
 import logging
 import shutil
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import Any
 
 import asyncpg
-import ballchasing
 import discord
 import pytest
 from aiohttp import web
@@ -16,7 +14,6 @@ from aiohttp.test_utils import TestServer
 from pydantic import SecretStr
 from sqlalchemy.engine import URL
 
-from rsc.ballchasing import groups
 from rsc.bot import DEV_EXTENSION, RSCBot
 from rsc.config import BotSettings
 from rsc.const import RSC_COG_NAME
@@ -662,31 +659,6 @@ class TestWhatIsLookedUpAgainOnNextUse:
 
         assert (first, remembered) == ("old tiers", "old tiers")
         assert await tool_answer(OCEAN) == "new tiers"
-
-    async def test_a_ballchasing_group_is_searched_for_again(self, bot, monkeypatch):
-        connect_wire(bot, monkeypatch)
-        on_ballchasing = {"Match Day 01": "old-group"}
-
-        async def get_groups(group: str, name: str | None):
-            for group_name, group_id in on_ballchasing.items():
-                yield SimpleNamespace(name=group_name, id=group_id)
-
-        # Building the client opens no connection. Only its listing of groups is replaced.
-        client = ballchasing.Api(auth_key="not-a-key")
-        monkeypatch.setattr(client, "get_groups", get_groups)
-
-        async def match_group() -> str:
-            cache = _cog(bot)._bc_group_cache.setdefault(OCEAN.id, {})
-            return await groups.find_or_create_group(client, name="Match Day 01", parent="top", cache=cache)
-
-        first = await match_group()
-        on_ballchasing["Match Day 01"] = "new-group"
-        remembered = await match_group()
-
-        await deliver_interaction(bot, _refresh())
-
-        assert (first, remembered) == ("old-group", "old-group")
-        assert await match_group() == "new-group"
 
 
 class TestWithoutTheCog:

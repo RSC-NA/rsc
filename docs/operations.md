@@ -138,7 +138,7 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 | Ballchasing client | Opens one for a server that has a token and no client, as when Ballchasing was down at startup. A client whose token has not changed is kept |
 | Activity check buttons and PermFA poll timers | Attaches the buttons to the stored message again, and arms a timer for a poll that has none. A timer that is running is left alone |
 | LIVE emoji | Looks it up only when startup could not find it |
-| Staff positions for permission checks, LLM tool answers, Ballchasing group IDs, and the `/reportmatch` link on the `/match` card | Empties them for each server that refreshed. The next use reads them again |
+| Staff positions for permission checks, LLM tool answers, and the `/reportmatch` link on the `/match` card | Empties them for each server that refreshed. The next use reads them again |
 
 ### What it leaves alone
 
@@ -155,7 +155,7 @@ Expected. Shutdown discards the queue rather than draining it, so stopping the b
 The reply is one card, visible to the channel. It has a block for each server with what was loaded, such as `6 tiers · 28 franchises · 112 teams · 14 seasons`. A server with no API URL and key, or no league, says so and loads nothing.
 
 - **Green, "Caches refreshed".** Every read succeeded.
-- **Red, "Cache refresh failed".** At least one read failed. The servers that failed come first. Each names what was not refreshed and gives the error, with API keys, tokens and the database password removed. Whatever was not refreshed keeps the value it had, and the other caches of that server still load. A server that failed also keeps its staff positions, LLM tool answers, Ballchasing group IDs and `/reportmatch` link. Fix the cause and run the command again.
+- **Red, "Cache refresh failed".** At least one read failed. The servers that failed come first. Each names what was not refreshed and gives the error, with API keys, tokens and the database password removed. Whatever was not refreshed keeps the value it had, and the other caches of that server still load. A server that failed also keeps its staff positions, LLM tool answers and `/reportmatch` link. Fix the cause and run the command again.
 - **Red, "Already refreshing".** A refresh is running. Only you see this card. Wait for the first one's card.
 - **Red, "Nothing to refresh".** The RSC cog is not loaded, so the bot holds no caches. Fix the cog and restart the bot.
 
