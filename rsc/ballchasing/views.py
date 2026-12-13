@@ -7,7 +7,6 @@ from typing import TypeAlias
 import discord
 from discord import ui
 from rscapi.models.match import Match
-from rscapi.models.match_results import MatchResults
 
 from rsc.enums import MatchType, PostSeasonType
 from rsc.utils.champions_banner import CHAMPIONS_BANNER_FILENAME
@@ -63,7 +62,8 @@ class MatchResultCard:
     reporter's copy render the same thing."""
 
     match: Match
-    result: MatchResults
+    home_wins: int
+    away_wins: int
     colour: discord.Colour
     # Winning franchise logo or server icon. None falls back to the bundled RSC logo.
     logo_url: str | None
@@ -76,7 +76,7 @@ class MatchResultCard:
 
         `replays` adds the upload summary for the reporter's private copy.
         """
-        home_wins, away_wins = self.result.home_wins or 0, self.result.away_wins or 0
+        home_wins, away_wins = self.home_wins, self.away_wins
         label = " · ".join(filter(None, [self.match.home_team.tier, match_label(self.match), "Final"]))
         headline = scoreline(self.match, home_wins, away_wins)
 

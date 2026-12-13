@@ -43,7 +43,7 @@ PermFAs may get a DM poll from admins asking whether they want to convert; answe
 |---|---|
 | Find a sub for tonight | `/freeagent availability <tier>` for who's checked in, `/freeagents <tier>` for every FA with MMR |
 | See another team's next match | `/match team:<team>` (GMs and AGMs of either franchise in the match) |
-| Report a match | `/reportmatch`, the same as players. AGMs can only report matches they play in |
+| Report a match | `/reportmatch`, the same as players. GMs and AGMs can report their franchise's matches |
 | Check who's coming back | `/intent search` |
 
 Transactions themselves (signings, cuts, trades) are processed by the transaction committee. You'll be pinged on the transaction card.
@@ -68,7 +68,7 @@ If a league player leaves the server, the bot retires them automatically. If tha
 
 ## Stats committee
 
-- Match reports land in each tier's `<tier>-score-reporting` channel. The log channel set with `/ballchasing log` collects "Replay Upload Failures" to follow up on.
+- Match reports land in each tier's `<tier>-score-reporting` channel. The log channel set with `/ballchasing log` gets a "Replays Not Archived" warning when a match is reported while replay processing is switched off on the API.
 - Members with the ballchasing manager role (and admins) can report any match with `/reportmatch ... override:True`.
 - See [ballchasing](modules/ballchasing.md).
 
@@ -112,7 +112,7 @@ The bot operator first connects the server to the RSC API with `/rsc url`, `/rsc
 1. **Welcome:** `/welcome channel`, `message`, `roles`. These roles are also re-added by cuts and syncs. ([welcome](modules/welcome.md))
 2. **Roles and tiers:** a Discord role named exactly like each tier, plus `<Tier>FA`. Then `/admin sync requiredroles`, `sync tiers`, `sync franchiseroles`, `sync transactionchannels`. ([admin](modules/admin.md), [tiers](modules/tiers.md))
 3. **Transactions:** `/transactions transactionchannel`, `logchannel`, `role`, and the notification toggles. ([transactions](modules/transactions.md))
-4. **Match reporting:** `/ballchasing key`, `toplevelgroup`, `category`, `log`, `manager`. ([ballchasing](modules/ballchasing.md))
+4. **Match reporting:** `/ballchasing category`, `log`, `manager`. ([ballchasing](modules/ballchasing.md))
 5. **Events feed** (bot owner): `/rsc events channel`, then `/rsc events toggle`. `/rsc events status` shows its health. ([events](modules/events.md))
 6. **Rules assistant** (bot owner): `/llm apikey`, then `/llm toggle`. ([llm](modules/llm.md))
 7. **Tickets:** `/thread category`, `/thread role`, `/thread groups add`. ([moderator](modules/moderator.md))

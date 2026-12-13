@@ -17,7 +17,7 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/admin](#admin) | Admin Only Commands | 73 |
 | [/ask](#ask) | Ask a question about RSC rules, players, teams or schedules | 1 |
 | [/assign](#assign) | Assign the current modmail to a specific group | 1 |
-| [/ballchasing](#ballchasing) | Ballchasing commands and configuration | 8 |
+| [/ballchasing](#ballchasing) | Ballchasing commands and configuration | 4 |
 | [/bulkaddrole](#bulkaddrole) | Add a role to a list of user(s) or another role | 1 |
 | [/bulkremoverole](#bulkremoverole) | Remove a role from a list of user(s) | 1 |
 | [/captains](#captains) | Get information on team captains | 3 |
@@ -895,16 +895,6 @@ Configure the score reporting category for the server
 |---|---|---|---|
 | `category` | Channel | Yes | Category that holds the tier score reporting channels |
 
-### /ballchasing key
-
-Configure the Ballchasing API key for the server
-
-**Who can run it:** Administrator
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `key` | Text | Yes | Ballchasing API key |
-
 ### /ballchasing log
 
 Configure the logging channel for Ballchasing commands (Ex: #stats-committee)
@@ -925,38 +915,11 @@ Configure the ballchasing management role (Ex: @Stats Committee)
 |---|---|---|---|
 | `role` | Role | Yes | Role that may use override on /reportmatch |
 
-### /ballchasing ping
-
-Test the Ballchasing API key connectivity
-
-**Who can run it:** Administrator
-
-### /ballchasing scanmissing
-
-Find missing matches in ballchasing
-
-**Who can run it:** Administrator
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `matchday` | Whole number | No | Match day to report (Optional: Defaults to current match day) |
-| `matchtype` | Text | No | Match type to find. (Default: Regular Season). One of: REGULAR, PRESEASON, POSTSEASON, FINALS, ANY |
-
 ### /ballchasing settings
 
 Display settings for ballchasing replay management
 
 **Who can run it:** Administrator
-
-### /ballchasing toplevelgroup
-
-Configure the top level ballchasing group for RSC
-
-**Who can run it:** Administrator
-
-| Option | Type | Required | Description |
-|---|---|---|---|
-| `group` | Text | Yes | Ballchasing group string (Ex: "rsc-v4rxmuxj6o") |
 
 ## /bulkaddrole
 

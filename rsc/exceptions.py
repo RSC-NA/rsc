@@ -139,6 +139,13 @@ class NoSignupSeasonError(SignupsClosedError, NotFoundError, codes={ErrorCodeEnu
     """
 
 
+class AlreadySignedUpError(ConflictError, codes={ErrorCodeEnum.ALREADY_SIGNED_UP}):
+    """The member already has a league player this season.
+
+    Signup also answers 409 `intent_conflict` for a returning player, which is not this.
+    """
+
+
 class PlayerNotInLeagueError(ApiError, codes={ErrorCodeEnum.PLAYER_NOT_IN_LEAGUE}):
     """The player is already out of the league"""
 

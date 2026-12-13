@@ -20,13 +20,12 @@ uv run pre-commit install  # ruff, ty, codespell, and the uv lock, audit and syn
 
 `uv sync --group scripts` adds the extra packages the one-off utilities in [scripts/](../scripts/) need (OpenCV, matplotlib, and so on). The bot doesn't need them.
 
-Three dependencies come from git rather than PyPI (see `[tool.uv.sources]` in [pyproject.toml](../pyproject.toml)):
+Two dependencies come from git rather than PyPI (see `[tool.uv.sources]` in [pyproject.toml](../pyproject.toml)):
 
 | Package | Repo | Used for |
 |---|---|---|
 | `rscapi` | [RSC-NA/rsc-api-client](https://github.com/RSC-NA/rsc-api-client) | Generated client for the RSC website API |
-| `python-ballchasing` | [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing) | ballchasing.com API client |
-| `replay-parser` | [xentrick/python-replay-parser](https://github.com/xentrick/python-replay-parser) | Reading Rocket League `.replay` headers |
+| `python-ballchasing` | [xentrick/python-ballchasing](https://github.com/xentrick/python-ballchasing) | ballchasing.com API client for the scripts (in the `scripts` group) |
 
 ## Run a development bot
 

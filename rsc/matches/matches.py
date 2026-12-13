@@ -11,6 +11,7 @@ from rscapi.models.match import Match
 from rscapi.models.match_list import MatchList
 from rscapi.models.match_results import MatchResults
 from rscapi.models.match_score_report_request import MatchScoreReportRequest
+from rscapi.models.score_report_accepted import ScoreReportAccepted
 from rscapi.models.match_submission import MatchSubmission
 from rscapi.models.match_team import MatchTeam
 from rscapi.models.pending_series import PendingSeries
@@ -703,6 +704,33 @@ class MatchMixIn(RSCMixIn):
             )
             log.debug(f"Match Score Report ({match_id}): {data}")
             return await api.matches_score_report_create(match_id, data)
+
+    async def report_match_replays(
+        self,
+        guild: discord.Guild,
+        match_id: int,
+        replays: list[tuple[str, bytes]],
+        home_score: int,
+        away_score: int,
+        executor: discord.Member,
+        override: bool = False,
+    ) -> ScoreReportAccepted | MatchResults:
+        """Hand the replays to the API, which parses them and files them into the match's ballchasing group on a worker.
+
+        A `MatchResults` back means replay processing is switched off: the API recorded the score and dropped the files.
+        """
+        async with self.bot.api.client(guild.id) as client:
+            api = MatchesApi(client)
+            log.debug(f"Match Replay Report ({match_id}): {len(replays)} replay(s), {home_score}-{away_score}")
+            # The generated signature names only the 201 body. The 202 body it also deserializes is a MatchResults.
+            return await api.matches_score_report_replays_create(
+                match_id,
+                executor=executor.id,
+                replays=[*replays],
+                home_score=home_score,
+                away_score=away_score,
+                override=override,
+            )
 
     async def create_match(
         self,

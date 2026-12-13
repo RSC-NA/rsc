@@ -27,7 +27,7 @@ The RSC bot runs league operations for the [Rocket Soccar Confederation](https:/
 - [Operations](operations.md): logs, health checks, and fixes for common problems.
 - [Move the production bot off Red-DiscordBot](migration-from-red.md): the one-time move of the production bot off Red-DiscordBot, the checks after it, and the rollback to Red.
 - [Member data](member-data.md): what the bot stores about members, where, and for how long.
-- [External services](external-services.md): the RSC API, the Dev League site, ballchasing.com and OpenAI.
+- [External services](external-services.md): the RSC API, the Dev League site and OpenAI, and why the bot no longer calls ballchasing.com.
 - [Scripts](scripts.md): the one-off utilities in `scripts/`.
 
 **Working on the bot**
