@@ -70,6 +70,8 @@ class League:
     positions: list[str] = field(default_factory=list)
     # When set, every read of this league is answered 403 with this message.
     refused: str | None = None
+    # Endpoints that answer with rows the client cannot parse.
+    garbled: set[str] = field(default_factory=set)
 
 
 def _error(status: int, code: str, message: str) -> web.Response:
@@ -99,7 +101,7 @@ class Api:
             ),
             web.get(
                 "/api/v1/franchises/",
-                self._lists("franchises", lambda league: [{"id": n, "name": name} for n, name in enumerate(league.franchises)]),
+                self._lists("franchises", lambda league: [_franchise(n, name) for n, name in enumerate(league.franchises)]),
             ),
             web.get("/api/v1/teams/", self._lists("teams", lambda league: [_team(n, name) for n, name in enumerate(league.teams)])),
             web.get(
@@ -124,6 +126,8 @@ class Api:
                 league = self.leagues[read[1]]
                 if league.refused is not None:
                     return _error(403, "permission_denied", league.refused)
+                if endpoint in league.garbled:
+                    return web.json_response([{"id": "not a number"}])
                 return web.json_response(rows(league))
             finally:
                 self._in_flight[read] -= 1
@@ -142,16 +146,52 @@ def _tier(number: int, name: str, position: int) -> Any:
     return {"id": number, "name": name, "position": position}
 
 
+def _franchise(number: int, name: str) -> Any:
+    return {
+        "id": number,
+        "name": name,
+        "prefix": name[:3].upper(),
+        "gm": None,
+        "agms": [],
+        "league": 1,
+        "tiers": [],
+        "active": True,
+        "teams": [],
+        "logo": None,
+    }
+
+
 def _team(number: int, name: str) -> Any:
-    return {"id": number, "name": name, "franchise": {"name": "A franchise"}, "tier": _tier(0, "A tier", 1)}
+    return {
+        "id": number,
+        "team_season_id": number,
+        "name": name,
+        "franchise": {"id": 0, "gm": None, "name": "A franchise"},
+        "tier": _tier(0, "A tier", 1),
+    }
 
 
 def _season(number: int) -> Any:
-    return {"id": 100 + number, "number": number, "league": {"name": "A league"}, "season_tier_data": []}
+    dates = ("start_date", "end_date", "preseason_start_date", "regular_season_start", "regular_season_end", "signup_close", "signups_open", "draft_date")
+    return {
+        "id": 100 + number,
+        "number": number,
+        "league": {"id": 1, "name": "A league"},
+        "season_tier_data": [],
+        "current": False,
+    } | dict.fromkeys(dates)
 
 
 def _position(name: str) -> Any:
-    return {"league": {"name": "A league", "guild_id": 1}, "position": name, "project_role": "staff"}
+    return {
+        "id": 1,
+        "member": {"rsc_id": "RSC000001", "discord_id": STAFF_ID},
+        "league": {"id": 1, "name": "A league", "guild_id": 1},
+        "position": name,
+        "arbiter": False,
+        "project_role": "staff",
+        "franchise_id": None,
+    }
 
 
 def _guild(server: Server) -> Any:
@@ -367,9 +407,7 @@ class TestRefresh:
 
     async def test_one_read_that_fails_leaves_that_cache_alone_and_the_others_load(self, bot, api, monkeypatch):
         wire = connect_wire(bot, monkeypatch)
-        api.leagues[DESERT.league] = League(
-            tiers=["Master", "Elite"], franchises=["Camels", "Foxes"], teams=["A team name that is too long for the API"]
-        )
+        api.leagues[DESERT.league] = League(tiers=["Master", "Elite"], franchises=["Camels", "Foxes"], teams=["Oasis"], garbled={"teams"})
 
         await deliver_interaction(bot, _refresh())
 

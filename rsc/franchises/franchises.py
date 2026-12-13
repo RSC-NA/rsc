@@ -10,7 +10,9 @@ from rscapi import FranchisesApi
 from rscapi.models.franchise import Franchise
 from rscapi.models.franchise_agm_request import FranchiseAGMRequest
 from rscapi.models.franchise_gm import FranchiseGM
-from rscapi.models.franchise_league import FranchiseLeague
+from rscapi.models.franchise_gm_request import FranchiseGMRequest
+from rscapi.models.franchise_league_request import FranchiseLeagueRequest
+from rscapi.models.franchise_request import FranchiseRequest
 from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.franchise_rebrand import FranchiseRebrand
 from rscapi.models.franchise_transfer_request import FranchiseTransferRequest
@@ -171,7 +173,6 @@ class FranchiseMixIn(RSCMixIn):
         gm_name: str | None = None,
         gm_discord_id: int | None = None,
         name: str | None = None,
-        tier: int | None = None,
         tier_name: str | list[str] | None = None,
     ) -> list[FranchiseList]:
         tier_names = [tier_name] if isinstance(tier_name, str) else tier_name
@@ -180,7 +181,7 @@ class FranchiseMixIn(RSCMixIn):
         # is rebuilt from it. A filtered one can only add. Merging in both cases
         # meant a rebranded or deleted franchise lingered in autocomplete until
         # the process restarted.
-        full_refresh = not any((prefix, gm_name, gm_discord_id, name, tier, tier_names))
+        full_refresh = not any((prefix, gm_name, gm_discord_id, name, tier_names))
 
         async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
@@ -188,9 +189,8 @@ class FranchiseMixIn(RSCMixIn):
                 prefix=prefix,
                 league=self.bot.api.league_id(guild.id),
                 gm_name=gm_name,
-                gm_discord_id=gm_discord_id,
+                gm_discord_id=str(gm_discord_id) if gm_discord_id is not None else None,
                 name=name,
-                tier=tier,
                 tier_name=tier_names,
                 _request_timeout=API_TIMEOUT,
             )
@@ -235,13 +235,12 @@ class FranchiseMixIn(RSCMixIn):
         async with self.bot.api.client(guild.id) as client:
             api = FranchisesApi(client)
 
-            # Remaining fields are read-only and excluded from the request body
             try:
-                data = Franchise(
+                data = FranchiseRequest(
                     name=name,
                     prefix=prefix,
-                    league=FranchiseLeague(id=self.bot.api.league_id(guild.id)),
-                    gm=FranchiseGM(discord_id=gm.id, rsc_name=gm.display_name),
+                    league=FranchiseLeagueRequest(id=self.bot.api.league_id(guild.id)),
+                    gm=FranchiseGMRequest(discord_id=gm.id),
                 )
             except ValidationError as exc:
                 raise RscException(message=f"Invalid franchise data: {exc.errors()[0]['msg']}")

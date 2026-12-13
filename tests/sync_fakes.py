@@ -20,7 +20,7 @@ from rsc.enums import Status, SubStatus
 MEMBER_ID = 138778232802508801
 OCEAN_ROLE = "The Ocean (someone)"
 DESERT_ROLE = "The Desert (someoneelse)"
-TIERS = [Tier(name="Premier", position=1), Tier(name="Elite", position=2)]
+TIERS = [Tier(id=1, name="Premier", position=1), Tier(id=2, name="Elite", position=2)]
 ROLE_NAMES = (
     const.LEAGUE_ROLE,
     const.SPECTATOR_ROLE,
@@ -120,25 +120,24 @@ def forget_writes(member: MagicMock) -> None:
 def league_player(
     status: Status, name: str = "nickm", sub_status: SubStatus = SubStatus.NOT, *, season: int = 28, discord_id: int = MEMBER_ID
 ) -> LeaguePlayer:
-    franchise = PlayerFranchise(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=7))
+    franchise = PlayerFranchise(id=1, name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=7))
     return LeaguePlayer.model_construct(
         season=season,
         status=LeaguePlayerStatusEnum(status.value),
         captain=False,
         tier=TIERS[0],
-        team=PlayerTeam(name="Waves", franchise=franchise),
-        player=LeaguePlayerMember(name=name, discord_id=discord_id),
+        team=PlayerTeam(id=1, team_season_id=1, name="Waves", franchise=franchise),
+        player=LeaguePlayerMember(name=name, rsc_id="RSC000001", discord_id=discord_id),
         sub_status=SubStatusEnum(sub_status),
     )
 
 
+def franchise_list(name: str, prefix: str, gm: FranchiseGM | None, agms: Sequence[FranchiseGM] = ()) -> FranchiseList:
+    return FranchiseList(id=1, name=name, prefix=prefix, gm=gm, agms=list(agms), league=1, tiers=[], active=True, teams=[], logo=None)
+
+
 def agm_franchise() -> FranchiseList:
-    return FranchiseList(
-        name="The Ocean",
-        prefix="OCE",
-        gm=FranchiseGM(rsc_name="someone", discord_id=7),
-        agms=[FranchiseGM(rsc_name="nickm", discord_id=MEMBER_ID)],
-    )
+    return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=7), [FranchiseGM(rsc_name="nickm", discord_id=MEMBER_ID)])
 
 
 STAFF_ID = 42

@@ -127,20 +127,13 @@ class LeagueEventData:
         return self.league is None
 
     @classmethod
-    def from_api(cls, event: "LeagueEventList | LeagueEventDetail") -> "LeagueEventData | None":
+    def from_api(cls, event: "LeagueEventList | LeagueEventDetail") -> "LeagueEventData":
         """Build from a generated `LeagueEventList` or `LeagueEventDetail`.
-
-        Returns `None` for an event with no id. Every field on the generated
-        model is `Optional`, and an event without an id cannot be tracked by the
-        cursor, so it is unprocessable rather than merely incomplete.
 
         Note this reads attributes directly. Do not use the generated
         `to_dict()`/`to_json()` on these models: every field is marked
         `readOnly` so both return `{"actor": None}`.
         """
-        if event.id is None:
-            return None
-
         actor = getattr(event, "actor", None)
 
         return cls(

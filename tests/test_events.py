@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from typing import ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -18,6 +19,7 @@ from rsc.events.models import (
 )
 
 NOW = 10_000.0
+CREATED = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 def text(card: discord.ui.Container) -> str:
@@ -193,12 +195,22 @@ class TestLeagueEventData:
         assert event.event_category is None
         assert event.event_action is None
 
-    def test_from_api_rejects_an_event_without_an_id(self):
-        assert LeagueEventData.from_api(LeagueEventList(category="TRN")) is None
-
     def test_from_api_normalizes_enums_to_plain_str(self):
         """Filters compare against config values, which are plain strings."""
-        event = LeagueEventData.from_api(LeagueEventList(id=1, category="TRN", action="PTR"))
+        event = LeagueEventData.from_api(
+            LeagueEventList(
+                id=1,
+                league=1,
+                category="TRN",
+                action="PTR",
+                severity="INF",
+                actor=None,
+                object_id=None,
+                payload=None,
+                is_public=True,
+                created_at=CREATED,
+            )
+        )
         assert event is not None
         assert type(event.category) is str
         assert event.category == "TRN"

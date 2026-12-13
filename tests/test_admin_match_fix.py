@@ -45,6 +45,10 @@ def _create_mixin(**attrs):
     return m
 
 
+def _team(team: tuple[int, str], tier: str | None) -> MatchTeam:
+    return MatchTeam(id=team[0], team_season_id=None, name=team[1], franchise=None, tier=tier, players=[], latest_season=28)
+
+
 def _match(
     *,
     id: int = 10,
@@ -61,12 +65,15 @@ def _match(
     return Match(
         id=id,
         day=day,
+        game_name="rsc10",
+        season_number=28,
+        game_pass="rsc10",
         num_games=num_games,
         match_format=match_format,
         match_type=match_type,
-        home_team=MatchTeam(id=home[0], name=home[1], tier=tier),
-        away_team=MatchTeam(id=away[0], name=away[1], tier=tier),
-        results=MatchResults(home_wins=score[0], away_wins=score[1], ballchasing_group="stored-group") if score else None,
+        home_team=_team(home, tier),
+        away_team=_team(away, tier),
+        results=MatchResults(home_wins=score[0], away_wins=score[1], manual=False, ballchasing_group="stored-group") if score else None,
         date=date,
     )
 
@@ -92,7 +99,7 @@ def _pending() -> PendingSeries:
             "team": {"id": 2, "name": "Bravo"},
             "possible_opponents": [{"id": 3, "name": "Charlie"}, {"id": 4, "name": "Delta"}],
             "feeder_match": PendingSeriesFeeder(
-                id=20, day=3, home_team=BaseTeam(id=3, name="Charlie"), away_team=BaseTeam(id=4, name="Delta")
+                id=20, day=3, date=None, match_format=MatchFormatEnum.BO5, home_team=BaseTeam(id=3, name="Charlie"), away_team=BaseTeam(id=4, name="Delta")
             ),
         }
     )

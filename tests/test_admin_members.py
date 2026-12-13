@@ -496,14 +496,29 @@ def _player() -> MagicMock:
 
 
 def _ban(**fields) -> MemberBan:
-    return MemberBan(kind=BanKindEnum.LG, **fields)
+    return MemberBan.model_validate(
+        {
+            "id": 1,
+            "member": SimpleMember(rsc_name="Nimbus", rsc_id="RSC000201", discord_id=PLAYER_ID),
+            "kind": BanKindEnum.LG,
+            "note": "",
+            "banned_at": datetime(2026, 6, 1, tzinfo=UTC),
+            "expires_at": None,
+            "banned_by": None,
+            "lifted_at": None,
+            "lifted_by": None,
+            "lift_note": "",
+            "state": BanStateEnum.ACTIVE,
+            **fields,
+        }
+    )
 
 
 def _ban_release(team: str = "Waves", franchise: str = "Hex", league: LeaguePlayerLeague = THREES) -> TransactionResponse:
     """The API's record of a ban releasing the player from `team`, shaped as rscapi 2.6.0 returns it."""
     released = LeaguePlayer.model_construct(
         league=league,
-        player=LeaguePlayerMember(name="Nimbus", discord_id=PLAYER_ID),
+        player=LeaguePlayerMember(name="Nimbus", rsc_id="RSC000201", discord_id=PLAYER_ID),
         status=LeaguePlayerStatusEnum.BN,
     )
     return TransactionResponse.model_construct(
@@ -800,16 +815,16 @@ class TestAdminBanCommands:
                 state=BanStateEnum.ACTIVE,
                 note="Second offence",
                 banned_at=banned_at,
-                banned_by=SimpleMember(discord_id=ADMIN_ID),
+                banned_by=SimpleMember(rsc_id="RSC000001", discord_id=ADMIN_ID),
             ),
             _ban(
                 state=BanStateEnum.LIFTED,
                 note="First offence",
                 banned_at=banned_at,
                 expires_at=datetime(2026, 9, 1, tzinfo=UTC),
-                banned_by=SimpleMember(rsc_name="WebAdmin"),
+                banned_by=SimpleMember(rsc_name="WebAdmin", rsc_id="RSC000002"),
                 lifted_at=lifted_at,
-                lifted_by=SimpleMember(discord_id=ADMIN_ID),
+                lifted_by=SimpleMember(rsc_id="RSC000001", discord_id=ADMIN_ID),
                 lift_note="Appeal accepted",
             ),
         ]

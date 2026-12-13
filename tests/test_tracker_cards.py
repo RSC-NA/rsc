@@ -48,6 +48,9 @@ def _row(**overrides: Any) -> dict[str, Any]:
         "status": "PLD",
         "last_updated": NOV_28.isoformat(),
         "last_attempt_at": None,
+        "failure_streak": 0,
+        "last_failure_at": None,
+        "last_failure_reason": "",
         "member_name": "KingRaven",
         "platform_id": "f3a9c2",
         "rscid": "RSC004512",
@@ -184,7 +187,7 @@ class TestTrackerConflictCard:
         )
 
     async def test_one_owner_with_two_trackers_is_one_block(self):
-        conflict = _conflict(_row(), _row(id=5211, status="NEW", last_updated=None, pulls=0))
+        conflict = _conflict(_row(), _row(id=5211, status="NEW", pulls=0))
 
         view = await tracker_conflict_card(conflict, outcome="Not added.", site=SITE, league_id=1)
 
@@ -197,7 +200,7 @@ class TestTrackerConflictCard:
         )
 
     async def test_unowned(self):
-        conflict = _conflict(_row(member=None, rscid=None, member_name=None, status="NEW", last_updated=None, pulls=0))
+        conflict = _conflict(_row(member=None, rscid=None, member_name=None, status="NEW", pulls=0))
 
         view = await tracker_conflict_card(conflict, outcome=f"Not added to <@{TARGET_ID}>.", site=SITE, league_id=1)
 
@@ -217,7 +220,7 @@ class TestTrackerConflictCard:
 
 class TestTrackerAddedCard:
     async def test_names_the_player_and_the_new_tracker(self):
-        tracker = _tracker(id=5211, status="NEW", last_updated=None, pulls=0)
+        tracker = _tracker(id=5211, status="NEW", pulls=0)
 
         view = await tracker_added_card(player_id=TARGET_ID, tracker=tracker)
 
@@ -238,7 +241,7 @@ def _jaxon(tid: int, platform: str, name: str, status: str, when: datetime | Non
         platform=platform,
         platform_id=name,
         status=status,
-        last_updated=when.isoformat() if when else None,
+        last_updated=(when or NOV_28).isoformat(),
         pulls=pulls,
     )
 
@@ -403,7 +406,7 @@ class TestCommandsSendTheConflictCard:
         assert owner.startswith("### Linked to [KingRaven](https://api.example.test/player/4512/?league=1)")
 
     async def test_trackers_add_success(self, mock_guild):
-        added = _tracker(id=5211, member=None, status="NEW", last_updated=None, pulls=0)
+        added = _tracker(id=5211, member=None, status="NEW", pulls=0)
         mixin = _mixin(TrackerMixIn, add_tracker=AsyncMock(return_value=added))
         interaction = _interaction(mock_guild)
 

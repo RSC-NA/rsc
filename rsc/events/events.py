@@ -818,16 +818,7 @@ class EventMixIn(RSCMixIn):
                 _request_timeout=API_TIMEOUT,
             )
 
-        events = []
-        for raw in page.results:
-            event = LeagueEventData.from_api(raw)
-            if event is None:
-                # The id is the cursor and cannot be substituted.
-                log.warning("Skipping league event with no id", guild=guild)
-                continue
-            events.append(event)
-
-        return EventPage(events=events, count=page.count)
+        return EventPage(events=[LeagueEventData.from_api(raw) for raw in page.results], count=page.count)
 
     async def league_event(self, guild: discord.Guild, event_id: int) -> LeagueEventData | None:
         """Fetch a single league event by id."""

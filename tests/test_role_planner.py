@@ -28,6 +28,7 @@ from .sync_fakes import (
     ROLE_NAMES,
     TIERS,
     agm_franchise,
+    franchise_list,
     discord_requests,
     forget_writes,
     league_player,
@@ -326,7 +327,7 @@ class TestSubbedOut:
 
 
 def gm_franchise() -> FranchiseList:
-    return FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID), agms=[])
+    return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
 
 
 async def sync(member, standing: Status | NoRow, *, agm: bool = False, sub_status: SubStatus = SubStatus.NOT) -> None:

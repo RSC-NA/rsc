@@ -11,9 +11,9 @@ from rscapi.models.ban_kind_enum import BanKindEnum
 from rscapi.models.ban_state_enum import BanStateEnum
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.franchise_gm import FranchiseGM
-from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.member import Member
 from rscapi.models.member_ban import MemberBan
+from rscapi.models.simple_member import SimpleMember
 
 from rsc import const
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
@@ -34,7 +34,7 @@ from rsc.members.views.signup import (
     SignupSuccessView,
 )
 
-from .sync_fakes import MEMBER_ID, OCEAN_ROLE, TIERS, league_player, role_names, sync_guild, sync_member
+from .sync_fakes import MEMBER_ID, OCEAN_ROLE, TIERS, franchise_list, league_player, role_names, sync_guild, sync_member
 from .utils import api_error, api_exception, command_callback
 
 GUILD_ID = 395806681994493964
@@ -896,7 +896,7 @@ class TestIntentToPlayFlowSync:
     @pytest.mark.parametrize("row", [None, league_player(Status.UNSIGNED_GM, name="someone")], ids=["no row", "unsigned GM row"])
     async def test_gm_is_synced_as_the_gm_of_their_franchise(self, row):
         member = sync_member(sync_guild(), held=[const.GM_ROLE], nick="someone")
-        ocean = FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
+        ocean = franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
 
         await _declare(_intent_mixin(row, franchises=AsyncMock(return_value=[ocean])), member, returning=row is not None)
 
@@ -1375,7 +1375,19 @@ BAN_ENDS = datetime(2027, 1, 5, tzinfo=UTC)
 
 
 def _ban(state: BanStateEnum, expires_at: datetime | None = BAN_ENDS) -> MemberBan:
-    return MemberBan(state=state, expires_at=expires_at, note="Smurfing on an alt")
+    return MemberBan(
+        id=1,
+        member=SimpleMember(rsc_name="nickm", rsc_id="RSC000001", discord_id=MEMBER_ID),
+        kind=BanKindEnum.LG,
+        note="Smurfing on an alt",
+        banned_at=datetime(2026, 11, 5, tzinfo=UTC),
+        expires_at=expires_at,
+        banned_by=None,
+        lifted_at=None,
+        lifted_by=None,
+        lift_note="",
+        state=state,
+    )
 
 
 NOT_BANNED = {

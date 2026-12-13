@@ -31,12 +31,12 @@ def _row(season: Season, status: str, discord_id: int = MEMBER) -> LeaguePlayer:
     return LeaguePlayer.model_construct(
         season=season.number,
         status=LeaguePlayerStatusEnum(status),
-        player=LeaguePlayerMember(name="someone", discord_id=discord_id),
+        player=LeaguePlayerMember(name="someone", rsc_id="RSC000111", discord_id=discord_id),
     )
 
 
 def _intent(discord_id: int, *, missing: bool, returning: bool) -> IntentToPlay:
-    player = MemberIntent(player=MemberIntentData(rsc_name="someone", discord_id=discord_id))
+    player = MemberIntent(player=MemberIntentData(rsc_name="someone", discord_id=discord_id), team="Waves", franchise="The Ocean")
     return IntentToPlay(season=28, missing=missing, returning=returning, player=player)
 
 
