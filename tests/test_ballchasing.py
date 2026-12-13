@@ -2,34 +2,8 @@
 
 from unittest.mock import MagicMock
 
-
-from rsc.ballchasing.ballchasing import BallchasingMixIn, normalize_scores
+from rsc.ballchasing.ballchasing import normalize_scores
 from rsc.enums import MatchType
-
-
-GUILD_ID = 1234
-
-
-def _create_mixin(**attrs) -> BallchasingMixIn:
-    """Create a BallchasingMixIn bypassing ABC restrictions and __init__."""
-    saved = BallchasingMixIn.__abstractmethods__
-    BallchasingMixIn.__abstractmethods__ = frozenset()
-    try:
-        mixin = object.__new__(BallchasingMixIn)
-    finally:
-        BallchasingMixIn.__abstractmethods__ = saved
-
-    mixin._ballchasing_api = {}
-    for k, v in attrs.items():
-        setattr(mixin, k, v)
-    return mixin
-
-
-def _guild(guild_id: int = GUILD_ID) -> MagicMock:
-    guild = MagicMock()
-    guild.id = guild_id
-    guild.name = "Test Guild"
-    return guild
 
 
 def _match(

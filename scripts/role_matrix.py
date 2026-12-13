@@ -112,13 +112,30 @@ GUILD_ID = 1
 MEMBER_ID = 42
 OTHER_GM_ID = 7
 
-TIERS = [Tier(name="Premier", position=1), Tier(name="Elite", position=2)]
-ALPHA = FranchiseList(name="Alpha", prefix="ALP", gm=FranchiseGM(rsc_name="GmA", discord_id=MEMBER_ID), agms=[])
+TIERS = [Tier(id=1, name="Premier", position=1), Tier(id=2, name="Elite", position=2)]
+ALPHA = FranchiseList(
+    id=1,
+    name="Alpha",
+    prefix="ALP",
+    gm=FranchiseGM(rsc_name="GmA", discord_id=MEMBER_ID),
+    agms=[],
+    league=1,
+    tiers=[],
+    active=True,
+    teams=[],
+    logo=None,
+)
 BETA = FranchiseList(
     name="Beta",
     prefix="BET",
     gm=FranchiseGM(rsc_name="GmB", discord_id=8),
     agms=[FranchiseGM(rsc_name="Player", discord_id=MEMBER_ID)],
+    id=2,
+    league=1,
+    tiers=[],
+    active=True,
+    teams=[],
+    logo=None,
 )
 
 
@@ -239,13 +256,13 @@ def make_member(guild: MagicMock, variant: Variant, *, cached: bool = True) -> M
 
 
 def league_player(status: Status, *, sub_status: int = 0, captain: bool = False, tier: Tier | None = TIERS[0]) -> LeaguePlayer:
-    franchise = PlayerFranchise(name="Alpha", prefix="ALP", gm=FranchiseGM(rsc_name="GmA", discord_id=OTHER_GM_ID))
+    franchise = PlayerFranchise(id=1, name="Alpha", prefix="ALP", gm=FranchiseGM(rsc_name="GmA", discord_id=OTHER_GM_ID))
     return LeaguePlayer.model_construct(
         status=LeaguePlayerStatusEnum(status.value),
         captain=captain,
         tier=tier,
-        team=PlayerTeam(name="Team", franchise=franchise),
-        player=LeaguePlayerMember(name="Player", discord_id=MEMBER_ID),
+        team=PlayerTeam(id=1, team_season_id=1, name="Team", franchise=franchise),
+        player=LeaguePlayerMember(name="Player", rsc_id="RSC000042", discord_id=MEMBER_ID),
         sub_status=SubStatusEnum(sub_status),
     )
 

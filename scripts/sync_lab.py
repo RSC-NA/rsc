@@ -145,11 +145,14 @@ class Lab:
         return LeaguePlayer.model_construct(
             status=LeaguePlayerStatusEnum(status.value),
             captain=False,
-            tier=Tier(name=self.tier, position=1),
+            tier=Tier(id=1, name=self.tier, position=1),
             team=PlayerTeam(
-                name="Lab", franchise=PlayerFranchise(name=franchise, prefix=LAB_PREFIX, gm=FranchiseGM(rsc_name=gm, discord_id=0))
+                id=1,
+                team_season_id=1,
+                name="Lab",
+                franchise=PlayerFranchise(id=1, name=franchise, prefix=LAB_PREFIX, gm=FranchiseGM(rsc_name=gm, discord_id=0)),
             ),
-            player=LeaguePlayerMember(name=self.name, discord_id=member.id),
+            player=LeaguePlayerMember(name=self.name, rsc_id="RSC000001", discord_id=member.id),
             sub_status=SubStatusEnum.NUMBER_0,
         )
 
@@ -277,7 +280,7 @@ async def sync(guild: discord.Guild, fetch_member: Callable[[], Awaitable[discor
     wall_s = 0.0
     if scenario.status:
         row = lab.row(member, scenario.status)
-        tiers = [Tier(name=name, position=position) for position, name in enumerate(lab.tiers, start=1)]
+        tiers = [Tier(id=position, name=name, position=position) for position, name in enumerate(lab.tiers, start=1)]
         with writer.sync_run(writer.SyncKind.MEMBER, guild) if writer else contextlib.nullcontext() as stats:
             if writer:
                 writer.member_visited()

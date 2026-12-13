@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 import inspect
 import json
 from pathlib import Path
@@ -6,6 +7,9 @@ import pytest
 from rscapi import IntegrationsApi
 from rscapi.models.league_event_list import LeagueEventList
 from rscapi.models.paginated_league_event_list_list import PaginatedLeagueEventListList
+
+
+CREATED = datetime(2026, 12, 1, tzinfo=UTC)
 
 
 class TestIntegrationsApiContract:
@@ -110,11 +114,33 @@ class TestLeagueEventListModel:
         test starts failing the client was regenerated correctly and the note in
         `LeagueEventData.from_api` can be dropped.
         """
-        event = LeagueEventList(id=5, league=1, category="TRN", action="PTR", object_id=9, is_public=True)
+        event = LeagueEventList(
+            id=5,
+            league=1,
+            category="TRN",
+            action="PTR",
+            severity="INF",
+            actor=None,
+            object_id=9,
+            payload=None,
+            is_public=True,
+            created_at=CREATED,
+        )
         assert "id" not in event.to_dict()
 
     def test_model_dump_is_usable(self):
-        event = LeagueEventList(id=5, league=1, category="TRN", action="PTR", object_id=9, is_public=True)
+        event = LeagueEventList(
+            id=5,
+            league=1,
+            category="TRN",
+            action="PTR",
+            severity="INF",
+            actor=None,
+            object_id=9,
+            payload=None,
+            is_public=True,
+            created_at=CREATED,
+        )
         dumped = event.model_dump(mode="json")
         assert dumped["id"] == 5
         assert dumped["category"] == "TRN"

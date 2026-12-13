@@ -179,23 +179,6 @@ class TestTierIdByName:
             with patch("rsc.tiers.tiers.TiersApi", return_value=mock_api), pytest.raises(ValueError, match="more than one"):
                 await mixin.tier_id_by_name(mock_guild, "Premier")
 
-    async def test_raises_when_tier_has_no_id(self, mock_guild):
-        tier = _make_tier(id=None, name="Premier")
-        mixin = _create_mixin(
-            bot=api_bot(mock_guild.id, league=1),
-            _tier_cache={},
-        )
-        with patch("rsc.api.ApiClient") as mock_client:
-            mock_api = AsyncMock()
-            mock_api.tiers_list.return_value = [tier]
-            mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
-            mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
-            with patch("rsc.tiers.tiers.TiersApi", return_value=mock_api), pytest.raises(ValueError, match="does not have an ID"):
-                await mixin.tier_id_by_name(mock_guild, "Premier")
-
-
-# --- API method tests ---
-
 
 class TestTierByIdApi:
     async def test_returns_tier(self, mock_guild):

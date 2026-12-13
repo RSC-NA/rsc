@@ -137,7 +137,9 @@ def franchise_list(name: str, prefix: str, gm: FranchiseGM | None, agms: Sequenc
 
 
 def agm_franchise() -> FranchiseList:
-    return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=7), [FranchiseGM(rsc_name="nickm", discord_id=MEMBER_ID)])
+    return franchise_list(
+        "The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=7), [FranchiseGM(rsc_name="nickm", discord_id=MEMBER_ID)]
+    )
 
 
 STAFF_ID = 42

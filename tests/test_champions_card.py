@@ -481,7 +481,7 @@ class TestReportFlow:
         report.warn.assert_not_awaited()
 
     async def test_with_replay_processing_off_the_recorded_score_is_shown_and_staff_are_warned(self):
-        report = _Report(submitted=(4, 2), answer=MatchResults(home_wins=4, away_wins=3, ballchasing_group=""))
+        report = _Report(submitted=(4, 2), answer=MatchResults(home_wins=4, away_wins=3, manual=False, ballchasing_group=""))
         await report.run()
         assert report.banner_calls == [(4, 2), (4, 3)]
         _, files = report.posted()

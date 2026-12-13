@@ -169,7 +169,16 @@ def _team(number: int, name: str) -> Any:
 
 
 def _season(number: int) -> Any:
-    dates = ("start_date", "end_date", "preseason_start_date", "regular_season_start", "regular_season_end", "signup_close", "signups_open", "draft_date")
+    dates = (
+        "start_date",
+        "end_date",
+        "preseason_start_date",
+        "regular_season_start",
+        "regular_season_end",
+        "signup_close",
+        "signups_open",
+        "draft_date",
+    )
     return {
         "id": 100 + number,
         "number": number,
