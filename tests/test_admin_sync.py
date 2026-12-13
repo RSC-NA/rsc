@@ -9,7 +9,6 @@ import discord
 import pytest
 from rscapi.models.error_code_enum import ErrorCodeEnum
 from rscapi.models.franchise_gm import FranchiseGM
-from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.intent_to_play import IntentToPlay
 from rscapi.models.member_intent import MemberIntent
 from rscapi.models.member_intent_data import MemberIntentData
@@ -32,6 +31,7 @@ from .sync_fakes import (
     OCEAN_ROLE,
     TIERS,
     agm_franchise,
+    franchise_list,
     discord_requests,
     league_player,
     role_names,
@@ -116,7 +116,7 @@ def _member(guild, discord_id, held=(), nick="someone"):
 
 
 def _ocean(gm_id=7):
-    return FranchiseList(name="The Ocean", prefix="OCE", gm=FranchiseGM(rsc_name="someone", discord_id=gm_id))
+    return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=gm_id))
 
 
 def _preview(interaction, confirm):
@@ -363,7 +363,7 @@ class TestNonPlayingSyncGeneralManager:
     async def test_a_franchise_without_its_role_is_reported_and_the_run_goes_on(self, guild):
         gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
         other = _member(guild, MEMBER_ID + 1, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | other")
-        tundra = FranchiseList(name="The Tundra", prefix="TUN", gm=FranchiseGM(rsc_name="someone", discord_id=gm.id))
+        tundra = franchise_list("The Tundra", "TUN", FranchiseGM(rsc_name="someone", discord_id=gm.id))
 
         interaction, _ = await self._run(guild, [gm, other], tundra)
 

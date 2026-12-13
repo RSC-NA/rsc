@@ -165,7 +165,6 @@ class RSCMixIn(ABC):
         gm_name: str | None = None,
         gm_discord_id: int | None = None,
         name: str | None = None,
-        tier: int | None = None,
         tier_name: str | None = None,
     ) -> list[FranchiseList]: ...
 

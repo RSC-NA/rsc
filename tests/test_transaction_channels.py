@@ -12,7 +12,7 @@ from rsc.admin.transaction_channels import INVALID_PREFIX
 from rsc.embeds import EmbedLimits
 from rsc.transactions.transactions import TransactionMixIn
 
-from .sync_fakes import sync_interaction
+from .sync_fakes import franchise_list, sync_interaction
 from .utils import command_callback
 
 CATEGORY_ID = 500
@@ -107,7 +107,7 @@ class Server:
 
 
 def _franchise(name: str) -> FranchiseList:
-    return FranchiseList(name=name, prefix="XX", gm=FranchiseGM(rsc_name="someone", discord_id=GM_ID))
+    return franchise_list(name, "XX", FranchiseGM(rsc_name="someone", discord_id=GM_ID))
 
 
 async def _sync(server: Server, franchises: Sequence[str], *, delete_stale: bool = False) -> discord.Embed:

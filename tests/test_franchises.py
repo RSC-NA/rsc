@@ -427,15 +427,14 @@ class TestFranchisesApi:
             mock_client.return_value.__aenter__ = AsyncMock(return_value=MagicMock())
             mock_client.return_value.__aexit__ = AsyncMock(return_value=False)
             with patch("rsc.franchises.franchises.FranchisesApi", return_value=mock_api):
-                await mixin.franchises(mock_guild, prefix="TF", name="Test", gm_name="GM1")
+                await mixin.franchises(mock_guild, prefix="TF", name="Test", gm_name="GM1", gm_discord_id=123)
 
         mock_api.franchises_list.assert_awaited_once_with(
             prefix="TF",
             league=1,
             gm_name="GM1",
-            gm_discord_id=None,
+            gm_discord_id="123",
             name="Test",
-            tier=None,
             tier_name=None,
             _request_timeout=API_TIMEOUT,
         )

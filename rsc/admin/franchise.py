@@ -1,6 +1,6 @@
 import logging
 import tempfile
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 import discord
 from discord import app_commands
@@ -435,7 +435,7 @@ class AdminFranchiseMixIn(AdminMixIn):
             )
 
         rebrands = []
-        fdata.tiers.sort(key=lambda x: tier_positions[cast("int", x.id)], reverse=True)
+        fdata.tiers.sort(key=lambda x: tier_positions[x.id], reverse=True)
         for t in fdata.tiers:
             if t.name and t.id:
                 rebrands.append(RebrandTeamDict(name=rebrand_modal.teams.pop(0), tier=t.name, tier_id=t.id))

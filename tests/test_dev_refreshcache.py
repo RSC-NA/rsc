@@ -70,6 +70,8 @@ class League:
     positions: list[str] = field(default_factory=list)
     # When set, every read of this league is answered 403 with this message.
     refused: str | None = None
+    # Endpoints that answer with rows the client cannot parse.
+    garbled: set[str] = field(default_factory=set)
 
 
 def _error(status: int, code: str, message: str) -> web.Response:
@@ -124,6 +126,8 @@ class Api:
                 league = self.leagues[read[1]]
                 if league.refused is not None:
                     return _error(403, "permission_denied", league.refused)
+                if endpoint in league.garbled:
+                    return web.json_response([{"id": "not a number"}])
                 return web.json_response(rows(league))
             finally:
                 self._in_flight[read] -= 1
@@ -367,9 +371,7 @@ class TestRefresh:
 
     async def test_one_read_that_fails_leaves_that_cache_alone_and_the_others_load(self, bot, api, monkeypatch):
         wire = connect_wire(bot, monkeypatch)
-        api.leagues[DESERT.league] = League(
-            tiers=["Master", "Elite"], franchises=["Camels", "Foxes"], teams=["A team name that is too long for the API"]
-        )
+        api.leagues[DESERT.league] = League(tiers=["Master", "Elite"], franchises=["Camels", "Foxes"], teams=["Oasis"], garbled={"teams"})
 
         await deliver_interaction(bot, _refresh())
 

@@ -11,12 +11,13 @@ from rscapi.models.match import Match
 from rscapi.models.pending_series import PendingSeries
 from rscapi.models.team import Team
 from rscapi.models.team_create import TeamCreate
+from rscapi.models.team_create_request import TeamCreateRequest
 from rscapi.models.team_detail import TeamDetail
-from rscapi.models.team_franchise import TeamFranchise
+from rscapi.models.team_franchise_request import TeamFranchiseRequest
 from rscapi.models.team_list import TeamList
 from rscapi.models.team_player import TeamPlayer
 from rscapi.models.team_season_stats import TeamSeasonStats
-from rscapi.models.tier_reference import TierReference
+from rscapi.models.tier_reference_request import TierReferenceRequest
 
 from rsc.abc import RSCMixIn
 from rsc.const import API_TIMEOUT
@@ -39,6 +40,10 @@ from rsc.views import ResultView
 
 logger = logging.getLogger("rsc.teams")
 log = GuildLogAdapter(logger)
+
+
+def _tier_position(item: TeamList | LeaguePlayer) -> int:
+    return item.tier.position if item.tier and item.tier.position is not None else 0
 
 
 class TeamMixIn(RSCMixIn):
@@ -347,8 +352,7 @@ class TeamMixIn(RSCMixIn):
         # Get Franchise Team names
         fteams = await self.teams(guild, franchise=captains[0].team.franchise.name)
 
-        # This is validated in franchise_captains()
-        fteams.sort(key=lambda t: t.tier.position, reverse=True)
+        fteams.sort(key=_tier_position, reverse=True)
 
         cpt_fmt: list[tuple[str, str, str]] = []
         for t in fteams:
@@ -467,7 +471,7 @@ class TeamMixIn(RSCMixIn):
             if not (c.tier and c.tier.position is not None):
                 raise AttributeError(f"LeaguePlayer {c.id} captain is missing tier data.")
 
-        captains.sort(key=lambda c: c.tier.position if c.tier and c.tier.position is not None else 0, reverse=True)
+        captains.sort(key=_tier_position, reverse=True)
         return captains
 
     async def build_franchise_teams_embed(self, guild: discord.Guild, teams: list[TeamList]) -> discord.Embed:
@@ -499,7 +503,7 @@ class TeamMixIn(RSCMixIn):
         except (RscException, ValueError) as exc:
             log.warning(f"Unable to fetch AGMs for {teams[0].franchise.name}: {exc}", guild=guild)
 
-        teams.sort(key=lambda t: t.tier.position, reverse=True)
+        teams.sort(key=_tier_position, reverse=True)
 
         desc = f"GM: {f'<@!{gm_id}>' if gm_id else 'None'}"
         if agm_ids:
@@ -697,10 +701,10 @@ class TeamMixIn(RSCMixIn):
         async with self.bot.api.client(guild.id) as client:
             api = TeamsApi(client)
             try:
-                data = TeamCreate(
+                data = TeamCreateRequest(
                     name=name,
-                    franchise=TeamFranchise(name=franchise),
-                    tier=TierReference(name=tier),
+                    franchise=TeamFranchiseRequest(name=franchise),
+                    tier=TierReferenceRequest(name=tier),
                     league=self.bot.api.league_id(guild.id),
                 )
             except ValidationError as exc:

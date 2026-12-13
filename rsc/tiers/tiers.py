@@ -9,6 +9,7 @@ from rscapi import TiersApi
 from rscapi.models.player_season_stats_in_depth import PlayerSeasonStatsInDepth
 from rscapi.models.season import Season
 from rscapi.models.tier import Tier
+from rscapi.models.tier_request import TierRequest
 from rscapi.models.tier_playoff_hunt import TierPlayoffHunt
 from rscapi.models.team_season_stats import TeamSeasonStats
 from rscapi.models.team_standings import TeamStandings
@@ -240,7 +241,7 @@ class TierMixIn(RSCMixIn):
         async with self.bot.api.client(guild.id) as client:
             api = TiersApi(client)
             try:
-                data = Tier(name=name, color=color, position=position)
+                data = TierRequest(name=name, color=color, position=position)
             except ValidationError as exc:
                 raise RscException(message=f"Invalid tier data: {exc.errors()[0]['msg']}")
 
