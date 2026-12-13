@@ -289,7 +289,7 @@ class TestNonPlayingCandidatesAcrossSeasons:
         guild.get_member = MagicMock(side_effect={MEMBER_ID: pending}.get)
         rows = [league_player(Status.ROSTERED, season=27), league_player(Status.FREE_AGENT, season=28, discord_id=999)]
         number_of = {S27.id: S27.number, S28.id: S28.number}
-        declared = MemberIntent(player=MemberIntentData(rsc_name="nickm", discord_id=MEMBER_ID))
+        declared = MemberIntent(player=MemberIntentData(rsc_name="nickm", discord_id=MEMBER_ID), team="Waves", franchise="The Ocean")
         closed = api_error(404, "Signups are closed.", code=ErrorCodeEnum.NO_SIGNUP_SEASON)
 
         mixin = object.__new__(_SyncOverTheLeague)
@@ -301,7 +301,7 @@ class TestNonPlayingCandidatesAcrossSeasons:
         mixin.seasons = AsyncMock(side_effect=lambda _guild, number=None: [s for s in (S27, S28) if s.number == number])
         intents = [IntentToPlay(season=28, missing=False, returning=False, player=declared)] if not_returning else []
         mixin.player_intents = AsyncMock(return_value=intents)
-        mixin.paged_players = MagicMock(side_effect=lambda _guild, season=None: _rows(*(r for r in rows if r.season == number_of[season])))
+        mixin.paged_players = MagicMock(side_effect=lambda _guild, season: _rows(*(r for r in rows if r.season == number_of[season])))
 
         with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
             confirm.return_value.prompt = AsyncMock()
