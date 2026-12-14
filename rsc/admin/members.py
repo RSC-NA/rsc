@@ -292,6 +292,30 @@ class AdminMembersMixIn(AdminMixIn):
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
+        # The franchise role name carries the GM's RSC name, which the API already
+        # changed. Rename the role first so the sync below finds it under the new name.
+        if gm_of:
+            frole = await utils.franchise_role_from_disord_member(member)
+            if not frole:
+                return await interaction.followup.send(
+                    embed=ErrorEmbed(
+                        description=(
+                            f"Name change was successful but could not find {member.mention} franchise role. "
+                            "Unable to update GM name in role, Please open a modmail ticket."
+                        )
+                    )
+                )
+
+            fsplit = frole.name.split("(", maxsplit=1)
+            if len(fsplit) != 2:
+                return await interaction.followup.send(
+                    embed=ErrorEmbed(description=f"Error updating franchise role {frole.mention}. Unable to parse name and GM.")
+                )
+
+            log.debug("Updating Franchise Role")
+            fname = fsplit[0].strip()
+            await frole.edit(name=f"{fname} ({name})")
+
         try:
             if not plist:
                 # Not a league player. Only update the name, leave roles/prefix alone.
@@ -330,29 +354,6 @@ class AdminMembersMixIn(AdminMixIn):
             return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
         except discord.Forbidden as exc:
             await interaction.followup.send(content=f"Unable to update nickname {member.mention}: {exc}")
-
-        # Update franchise role if player is GM
-        if gm_of:
-            frole = await utils.franchise_role_from_disord_member(member)
-            if not frole:
-                return await interaction.followup.send(
-                    embed=ErrorEmbed(
-                        description=(
-                            f"Name change was successful but could not find {member.mention} franchise role. "
-                            "Unable to update GM name in role, Please open a modmail ticket."
-                        )
-                    )
-                )
-
-            fsplit = frole.name.split("(", maxsplit=1)
-            if len(fsplit) != 2:
-                return await interaction.followup.send(
-                    embed=ErrorEmbed(description=f"Error updating franchise role {frole.mention}. Unable to parse name and GM.")
-                )
-
-            log.debug("Updating Franchise Role")
-            fname = fsplit[0].strip()
-            await frole.edit(name=f"{fname} ({name})")
 
         await interaction.followup.send(embed=SuccessEmbed(description=f"Player RSC name has been updated to {member.mention}"))
 
