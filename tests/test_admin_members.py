@@ -24,7 +24,9 @@ from rscapi.models.transaction_response import TransactionResponse
 from rscapi.models.transaction_response_type_enum import TransactionResponseTypeEnum
 from rscapi.models.transaction_team import TransactionTeam
 
+from rsc.utils import utils
 from rsc.admin.members import AdminMembersMixIn
+from rsc.embeds import SuccessEmbed
 from rsc.enums import ACTIVE_STATUSES, INACTIVE_STATUSES, PlayerType, StaffPositions, Status, is_inactive_status
 from rsc.transactions import TransactionMixIn
 from rsc.views import ConfirmLayoutView
@@ -878,3 +880,46 @@ class TestAdminSignupDevLeagueRole:
     async def test_a_permfa_in_waiting_sign_up_records_no_grant(self, store, mock_guild, mock_member):
         assert await self._signup(store, mock_guild, mock_member, Status.PERMFA_W) is False
         assert not await store.devleague_roles.contains(mock_guild.id, mock_member.id)
+
+
+class TestAdminChangeNameOfAGM:
+    """`/admin members changename` on a GM renames their franchise role before the role sync looks it up by the new name."""
+
+    async def test_an_unsigned_gm_rename_syncs_against_the_renamed_franchise_role(self, mock_guild):
+        frole = MagicMock(spec=discord.Role)
+        frole.name = "Pawverse (Makaveli)"
+
+        async def _rename(*, name):
+            frole.name = name
+
+        frole.edit = AsyncMock(side_effect=_rename)
+        mock_guild.roles = [frole]
+
+        member = MagicMock(spec=discord.Member)
+        member.id = 310146268766928897
+        member.roles = [frole]
+
+        franchise = MagicMock()
+        franchise.name = "Pawverse"
+        franchise.gm = MagicMock()
+        franchise.gm.rsc_name = "logixaal"
+
+        mixin = _create_mixin(
+            change_member_name=AsyncMock(),
+            players=AsyncMock(return_value=[_league_player("logixaal", member.id, Status.UNSIGNED_GM)]),
+            tiers=AsyncMock(return_value=[]),
+            franchises=AsyncMock(return_value=[franchise]),
+            agm_franchise_of=AsyncMock(return_value=None),
+        )
+        interaction = _mock_interaction(mock_guild)
+        interaction.user = MagicMock(spec=discord.Member)
+
+        async def _sync(*, guild, franchise, **_):
+            await utils.franchise_role_from_model(guild, franchise=franchise)
+
+        with patch("rsc.admin.members.update_league_player_discord", AsyncMock(side_effect=_sync)):
+            await command_callback(AdminMembersMixIn._member_changename)(mixin, interaction, member, "logixaal")
+
+        [embed] = [c.kwargs["embed"] for c in interaction.followup.send.await_args_list]
+        assert isinstance(embed, SuccessEmbed), embed.description
+        assert frole.name == "Pawverse (logixaal)"
