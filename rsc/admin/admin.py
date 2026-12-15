@@ -44,6 +44,18 @@ MEMBER_FETCH_LIMIT = 25
 # expires. Bound it and fall through to the capped per-member fetch instead.
 CHUNK_TIMEOUT = 30.0
 
+GM_CHANNEL_OVERWRITE = discord.PermissionOverwrite(
+    view_channel=True,
+    send_messages=True,
+    embed_links=True,
+    attach_files=True,
+    add_reactions=True,
+    use_external_emojis=False,
+    read_message_history=True,
+    read_messages=True,
+    use_application_commands=True,
+)
+
 
 class AdminGroup(app_commands.Group):
     """`/admin` and each of its subgroups.
@@ -62,6 +74,26 @@ class AdminMixIn(RSCMixIn):
         log.debug("Initializing AdminMixIn")
 
         super().__init__()
+
+    async def _post_gm_welcome(self, guild: discord.Guild, tchannel: discord.TextChannel, gm: discord.Member) -> str:
+        """Ping the GM in their transaction channel with the configured GM message.
+
+        Callers have already changed the franchise or the channel, so a missing message or a failed send is
+        reported to staff, not raised.
+        """
+        gm_msg = self.store.settings.get(AdminSettings, guild.id).gm_transfer_message
+        if not gm_msg:
+            return "Not posted. Set one with `/admin franchise transfermessage`."
+
+        try:
+            await tchannel.send(
+                content=f"{gm.mention}\n\n{gm_msg}",
+                allowed_mentions=discord.AllowedMentions(users=True),
+            )
+        except discord.HTTPException as exc:
+            log.warning(f"Unable to post GM transfer message in {tchannel.id}: {exc}", guild=guild)
+            return f"Could not post in {tchannel.mention}: {exc.text or exc.status}"
+        return f"Posted in {tchannel.mention}"
 
     # Top Level Group
 
