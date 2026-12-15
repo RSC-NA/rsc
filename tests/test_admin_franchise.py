@@ -7,6 +7,7 @@ from rscapi.models.franchise_rebrand import FranchiseRebrand
 from rscapi.models.team_rebrand import TeamRebrand
 
 from rsc import const
+from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.franchise import AdminFranchiseMixIn, rebrand_length_errors
 from rsc.admin.modals import GmTransferMessageModal
 from rsc.db import AdminSettings
@@ -509,12 +510,31 @@ class TestFranchiseCreate:
         role.name = const.GM_ROLE
         return role
 
-    def _guild(self, *roles):
+    def _guild(self, *roles, text_channels=()):
         guild = MagicMock(spec=discord.Guild)
         guild.id = 395806681994493964
         guild.roles = list(roles)
         guild.create_role = AsyncMock()
+        guild.text_channels = list(text_channels)
+        guild.create_text_channel = AsyncMock(side_effect=lambda name, **_kwargs: self._channel(name, None, guild.events))
+        guild.events = []
         return guild
+
+    @staticmethod
+    def _channel(name, category, events):
+        channel = MagicMock(spec=discord.TextChannel)
+        channel.name = name
+        channel.category = category
+        channel.mention = f"#{name}"
+        channel.permissions_for = MagicMock(return_value=discord.Permissions.none())
+        channel.set_permissions = AsyncMock(side_effect=lambda member, **kwargs: events.append(("grant", member, kwargs["overwrite"])))
+        channel.send = AsyncMock(side_effect=lambda content, **_kwargs: events.append(("send", content)))
+        return channel
+
+    @staticmethod
+    def _transaction_field(interaction):
+        embed = interaction.edit_original_response.await_args.kwargs["embed"]
+        return next(f.value for f in embed.fields if f.name == "Transaction Channel")
 
     def _interaction(self, guild):
         interaction = MagicMock(spec=discord.Interaction)
@@ -522,7 +542,7 @@ class TestFranchiseCreate:
         interaction.edit_original_response = AsyncMock()
         return interaction
 
-    async def run(self, guild, gm, monkeypatch):
+    async def run(self, guild, gm, monkeypatch, *, existing_channel=None):
         view = MagicMock()
         view.prompt = AsyncMock()
         view.wait = AsyncMock()
@@ -531,7 +551,13 @@ class TestFranchiseCreate:
         monkeypatch.setattr("rsc.admin.franchise.utils.remove_prefix", AsyncMock(return_value="Nick"))
         franchise = MagicMock()
         franchise.gm.rsc_name = "Nick"
-        mixin = _create_mixin(create_franchise=AsyncMock(return_value=franchise))
+        mixin = _create_mixin(
+            create_franchise=AsyncMock(return_value=franchise),
+            get_franchise_transaction_channel=AsyncMock(return_value=existing_channel),
+            get_franchise_transaction_channel_name=AsyncMock(return_value="hex-systems-transactions"),
+            _trans_role=AsyncMock(return_value=None),
+            store=MemoryStore(guild.id, AdminSettings(gm_transfer_message="Welcome aboard.")),
+        )
         interaction = self._interaction(guild)
 
         await command_callback(AdminFranchiseMixIn._franchise_create)(mixin, interaction, name="Hex Systems", prefix="HX", gm=gm)
@@ -558,3 +584,43 @@ class TestFranchiseCreate:
 
         guild.create_role.assert_awaited_once()
         gm.add_roles.assert_awaited_once_with(new_role, gm_role)
+
+    async def test_creates_the_transaction_channel_beside_the_others_then_lets_the_gm_in_and_welcomes_them(self, gm, gm_role, monkeypatch):
+        transactions = MagicMock(spec=discord.CategoryChannel)
+        lounge = MagicMock(spec=discord.CategoryChannel)
+        guild = self._guild(gm_role)
+        guild.text_channels = [
+            self._channel("amber-foxes-transactions", transactions, guild.events),
+            self._channel("birch-owls-transactions", transactions, guild.events),
+            self._channel("trade-transactions", lounge, guild.events),
+            self._channel("invalid-old-pines-transactions", lounge, guild.events),
+            self._channel("invalid-lost-rivers-transactions", lounge, guild.events),
+        ]
+
+        interaction = await self.run(guild, gm, monkeypatch)
+
+        create = guild.create_text_channel.await_args.kwargs
+        assert create["name"] == "hex-systems-transactions"
+        assert create["category"] is transactions
+        assert create["overwrites"][guild.default_role].view_channel is False
+        assert guild.events == [("grant", gm, GM_CHANNEL_OVERWRITE), ("send", f"{gm.mention}\n\nWelcome aboard.")]
+        assert self._transaction_field(interaction) == "#hex-systems-transactions\nPosted in #hex-systems-transactions"
+
+    async def test_an_existing_transaction_channel_is_reused_and_opened_to_the_gm(self, gm, gm_role, monkeypatch):
+        guild = self._guild(gm_role)
+        existing = self._channel("hex-systems-transactions", MagicMock(spec=discord.CategoryChannel), guild.events)
+
+        await self.run(guild, gm, monkeypatch, existing_channel=existing)
+
+        guild.create_text_channel.assert_not_awaited()
+        assert guild.events == [("grant", gm, GM_CHANNEL_OVERWRITE), ("send", f"{gm.mention}\n\nWelcome aboard.")]
+
+    async def test_without_other_transaction_channels_the_franchise_is_still_created_and_staff_are_told(self, gm, gm_role, monkeypatch):
+        guild = self._guild(gm_role)
+
+        interaction = await self.run(guild, gm, monkeypatch)
+
+        guild.create_text_channel.assert_not_awaited()
+        assert guild.events == []
+        assert interaction.edit_original_response.await_args.kwargs["embed"].description == "Franchise has been created."
+        assert "/admin sync transactionchannels" in self._transaction_field(interaction)
