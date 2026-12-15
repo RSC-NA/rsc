@@ -95,6 +95,49 @@ class AdminMixIn(RSCMixIn):
             return f"Could not post in {tchannel.mention}: {exc.text or exc.status}"
         return f"Posted in {tchannel.mention}"
 
+    async def _create_transaction_channel(
+        self, guild: discord.Guild, category: discord.CategoryChannel, name: str, *, reason: str
+    ) -> discord.TextChannel:
+        overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
+            guild.default_role: discord.PermissionOverwrite(view_channel=False)
+        }
+
+        trole = await self._trans_role(guild)
+        if trole:
+            overwrites[trole] = discord.PermissionOverwrite(
+                manage_channels=True,
+                manage_permissions=True,
+                manage_messages=True,
+                view_channel=True,
+                send_messages=True,
+                embed_links=True,
+                attach_files=True,
+                read_messages=True,
+                read_message_history=True,
+                add_reactions=True,
+            )
+
+        return await guild.create_text_channel(
+            name=name,
+            category=category,
+            overwrites=overwrites,
+            reason=reason,
+        )
+
+    async def _grant_gm_access(self, guild: discord.Guild, channel: discord.TextChannel, gm: discord.Member, *, reason: str) -> str | None:
+        """Give the GM their transaction channel, then welcome them as a transfer does.
+
+        Returns how the welcome went for a GM who was let in, or None when they could already see the channel.
+        Effective permissions, not the member overwrite, decide that: a GM who sees the channel through a
+        role must not be pinged on every sync.
+        """
+        if channel.permissions_for(gm).view_channel:
+            return None
+
+        log.info("Giving %s access to transaction channel %s", gm.id, channel.name, guild=guild)
+        await channel.set_permissions(gm, overwrite=GM_CHANNEL_OVERWRITE, reason=reason)
+        return await self._post_gm_welcome(guild, channel, gm)
+
     # Top Level Group
 
     _admin: app_commands.Group = AdminGroup(

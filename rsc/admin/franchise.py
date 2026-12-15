@@ -1,5 +1,6 @@
 import logging
 import tempfile
+from collections import Counter
 from typing import TYPE_CHECKING
 
 import discord
@@ -11,6 +12,7 @@ from rsc import const
 from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.modals import FranchiseRebrandModal, GmTransferMessageModal
+from rsc.admin.transaction_channels import INVALID_PREFIX
 from rsc.admin.views import (
     CreateFranchiseView,
     DeleteFranchiseView,
@@ -48,6 +50,16 @@ log = GuildLogAdapter(logger)
 # The website's franchise endpoint leaves out DELETE, so `/admin franchise delete` only
 # says so. Flip this once the API can delete franchises; the full flow is kept below.
 FRANCHISE_DELETE_SUPPORTED = False
+
+
+def transaction_category(guild: discord.Guild) -> discord.CategoryChannel | None:
+    """The category most franchise transaction channels sit in, which `/admin sync transactionchannels` was pointed at."""
+    counts = Counter(
+        c.category
+        for c in guild.text_channels
+        if c.category and c.name.endswith(const.TRANSACTION_CHANNEL_SUFFIX) and not c.name.startswith(INVALID_PREFIX)
+    )
+    return counts.most_common(1)[0][0] if counts else None
 
 
 def rebrand_length_errors(prefix: str, teams: list[str]) -> list[str]:
@@ -799,7 +811,32 @@ class AdminFranchiseMixIn(AdminMixIn):
         embed = SuccessEmbed(description="Franchise has been created.")
         embed.add_field(name="Name", value=name, inline=True)
         embed.add_field(name="GM", value=gm.mention, inline=True)
+        embed.add_field(name="Transaction Channel", value=await self._open_transaction_channel(guild, name, gm), inline=False)
         await interaction.edit_original_response(embed=embed, view=None)
+
+    async def _open_transaction_channel(self, guild: discord.Guild, franchise: str, gm: discord.Member) -> str:
+        """Give a new franchise its transaction channel and let the GM in, as the channel sync would.
+
+        The franchise already exists, so a channel that cannot be made is reported to staff, not raised.
+        """
+        tchannel = await self.get_franchise_transaction_channel(guild, franchise)
+        if not tchannel:
+            category = transaction_category(guild)
+            if category is None:
+                return "Not created. No other franchise transaction channels to place it beside. Run `/admin sync transactionchannels`."
+            name = await self.get_franchise_transaction_channel_name(franchise)
+            try:
+                tchannel = await self._create_transaction_channel(guild, category, name, reason="New franchise created")
+            except discord.HTTPException as exc:
+                log.warning(f"Unable to create transaction channel {name}: {exc}", guild=guild)
+                return f"Could not create `{name}`: {exc.text or exc.status}"
+
+        try:
+            welcome = await self._grant_gm_access(guild, tchannel, gm, reason="New franchise created")
+        except discord.HTTPException as exc:
+            log.warning(f"Unable to give {gm.id} access to {tchannel.name}: {exc}", guild=guild)
+            return f"{tchannel.mention}\nCould not give the GM access: {exc.text or exc.status}"
+        return f"{tchannel.mention}\n{welcome or 'The GM could already see it.'}"
 
     async def _clear_former_agms(
         self,

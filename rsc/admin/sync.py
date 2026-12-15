@@ -10,7 +10,6 @@ from discord import app_commands
 
 from rsc import const
 from rsc.admin import AdminGroup, AdminMixIn
-from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.models import NonPlayingSyncPlan
 from rsc.admin.sync_job import (
     NO_PINGS,
@@ -73,6 +72,7 @@ CARD_FIELDS = {
     Fate.ALREADY_MARKED: "Already marked invalid",
 }
 CARD_FULL = "Some channels did not fit on this card."
+CHANNEL_SYNC_REASON = "Syncing franchise transaction channels from API"
 RENAME_REASONS = {
     Fate.MARKED: "No active franchise matches this transaction channel",
     Fate.RESTORED: "The franchise of this transaction channel is active again",
@@ -833,7 +833,7 @@ class AdminSyncMixIn(AdminMixIn):
         for entry in plan.listing:
             if entry.id is None:
                 log.info("Creating new transaction channel: %s", entry.name, guild=guild)
-                ordered.append(await self._create_transaction_channel(guild, category, entry.name))
+                ordered.append(await self._create_transaction_channel(guild, category, entry.name, reason=CHANNEL_SYNC_REASON))
                 continue
             channel = by_id[entry.id]
             if entry.fate in RENAME_REASONS:
@@ -860,8 +860,8 @@ class AdminSyncMixIn(AdminMixIn):
             gm = guild.get_member(franchise_gm.discord_id) if franchise_gm and franchise_gm.discord_id else None
             if gm is None:
                 no_gm.append(channel.mention)
-            elif line := await self._grant_gm_access(guild, channel, gm):
-                granted.append(line)
+            elif welcome := await self._grant_gm_access(guild, channel, gm, reason=CHANNEL_SYNC_REASON):
+                granted.append(f"{gm.mention} · {welcome}")
 
         mentions: dict[Fate, list[str]] = {fate: [] for fate in CARD_FIELDS}
         for entry, channel in zip(plan.listing, ordered, strict=True):
@@ -888,47 +888,6 @@ class AdminSyncMixIn(AdminMixIn):
             embed.set_footer(text=CARD_FULL)
 
         await interaction.edit_original_response(embed=embed)
-
-    async def _create_transaction_channel(self, guild: discord.Guild, category: discord.CategoryChannel, name: str) -> discord.TextChannel:
-        overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
-            guild.default_role: discord.PermissionOverwrite(view_channel=False)
-        }
-
-        trole = await self._trans_role(guild)
-        if trole:
-            overwrites[trole] = discord.PermissionOverwrite(
-                manage_channels=True,
-                manage_permissions=True,
-                manage_messages=True,
-                view_channel=True,
-                send_messages=True,
-                embed_links=True,
-                attach_files=True,
-                read_messages=True,
-                read_message_history=True,
-                add_reactions=True,
-            )
-
-        return await guild.create_text_channel(
-            name=name,
-            category=category,
-            overwrites=overwrites,
-            reason="Syncing franchise transaction channels from API",
-        )
-
-    async def _grant_gm_access(self, guild: discord.Guild, channel: discord.TextChannel, gm: discord.Member) -> str | None:
-        """Give the GM their transaction channel, then welcome them as a transfer does.
-
-        Returns the card line for a GM who was let in, or None when they could already see the channel.
-        Effective permissions, not the member overwrite, decide that: a GM who sees the channel through a
-        role must not be pinged on every sync.
-        """
-        if channel.permissions_for(gm).view_channel:
-            return None
-
-        log.info("Giving %s access to transaction channel %s", gm.id, channel.name, guild=guild)
-        await channel.set_permissions(gm, overwrite=GM_CHANNEL_OVERWRITE, reason="Syncing franchise transaction channels from API")
-        return f"{gm.mention} · {await self._post_gm_welcome(guild, channel, gm)}"
 
     @_sync.command(
         name="nonplaying",
