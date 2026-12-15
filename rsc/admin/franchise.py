@@ -9,6 +9,7 @@ from rscapi.models.team_rebrand import TeamRebrand
 
 from rsc import const
 from rsc.admin import AdminGroup, AdminMixIn
+from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.modals import FranchiseRebrandModal, GmTransferMessageModal
 from rsc.admin.views import (
     CreateFranchiseView,
@@ -845,22 +846,6 @@ class AdminFranchiseMixIn(AdminMixIn):
 
         return cleared, unresolved
 
-    async def _post_gm_welcome(self, guild: discord.Guild, tchannel: discord.TextChannel, gm: discord.Member) -> str:
-        """The transfer has already happened, so a missing message or a failed send is reported to staff, not raised."""
-        gm_msg = self.store.settings.get(AdminSettings, guild.id).gm_transfer_message
-        if not gm_msg:
-            return "Not posted. Set one with `/admin franchise transfermessage`."
-
-        try:
-            await tchannel.send(
-                content=f"{gm.mention}\n\n{gm_msg}",
-                allowed_mentions=discord.AllowedMentions(users=True),
-            )
-        except discord.HTTPException as exc:
-            log.warning(f"Unable to post GM transfer message in {tchannel.id}: {exc}", guild=guild)
-            return f"Could not post in {tchannel.mention}: {exc.text or exc.status}"
-        return f"Posted in {tchannel.mention}"
-
     @_franchise.command(name="transfermessage", description="Configure the message posted to a new GM after a transfer")
     async def _franchise_transfer_message(self, interaction: discord.Interaction):
         guild = interaction.guild
@@ -1050,19 +1035,7 @@ class AdminFranchiseMixIn(AdminMixIn):
             )
 
         # Update transaction channel permissions
-        gm_overwrite = discord.PermissionOverwrite(
-            view_channel=True,
-            send_messages=True,
-            embed_links=True,
-            attach_files=True,
-            add_reactions=True,
-            use_external_emojis=False,
-            read_message_history=True,
-            read_messages=True,
-            use_application_commands=True,
-        )
-
-        await tchannel.set_permissions(gm, overwrite=gm_overwrite)
+        await tchannel.set_permissions(gm, overwrite=GM_CHANNEL_OVERWRITE)
         if old_gm:
             await tchannel.set_permissions(old_gm, overwrite=None)
 

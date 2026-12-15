@@ -7,16 +7,20 @@ import pytest
 from rscapi.models.franchise_gm import FranchiseGM
 from rscapi.models.franchise_list import FranchiseList
 
+from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.sync import AdminSyncMixIn
 from rsc.admin.transaction_channels import INVALID_PREFIX
+from rsc.db import AdminSettings
 from rsc.embeds import EmbedLimits
 from rsc.transactions.transactions import TransactionMixIn
 
+from .memory_store import MemoryStore
 from .sync_fakes import franchise_list, sync_interaction
 from .utils import command_callback
 
 CATEGORY_ID = 500
 GM_ID = 77
+GM_MESSAGE = "Your transaction channel is ready."
 FIRST_POSITION = 7
 POSITION_GAP = 3
 VOICE_POSITION = FIRST_POSITION
@@ -34,6 +38,7 @@ class Server:
         self.all: list[MagicMock] = []
         self.requests: list[tuple[str, ...]] = []
         self.welcomes: list[str] = []
+        self.gm_overwrites: dict[int, discord.PermissionOverwrite] = {}
 
         self.guild = MagicMock(spec=discord.Guild)
         self.guild.id = 1
@@ -78,11 +83,22 @@ class Server:
             self.all.remove(channel)
 
         async def send(content: str, **_kwargs):
+            self.requests.append(("send", channel.name))
             self.welcomes.append(content)
+
+        async def set_permissions(target, *, overwrite, **_kwargs):
+            self.requests.append(("grant", channel.name))
+            self.gm_overwrites[channel.id] = overwrite
+
+        def permissions_for(_member):
+            granted = self.gm_overwrites.get(channel.id)
+            return discord.Permissions(view_channel=bool(granted and granted.view_channel))
 
         channel.edit = AsyncMock(side_effect=edit)
         channel.delete = AsyncMock(side_effect=delete)
         channel.send = AsyncMock(side_effect=send)
+        channel.set_permissions = AsyncMock(side_effect=set_permissions)
+        channel.permissions_for = MagicMock(side_effect=permissions_for)
         self.all.append(channel)
         return channel
 
@@ -95,6 +111,16 @@ class Server:
         by_id = {c.id: c for c in self.all}
         for update in payload:
             by_id[update["id"]].position = update["position"]
+
+    def seat_gm(self) -> MagicMock:
+        gm = MagicMock(spec=discord.Member)
+        gm.id = GM_ID
+        gm.mention = f"<@{GM_ID}>"
+        self.guild.get_member = MagicMock(side_effect={GM_ID: gm}.get)
+        return gm
+
+    def channel(self, name: str) -> MagicMock:
+        return next(c for c in self.all if c.name == name)
 
     def client_order(self) -> list[str]:
         listed = [c for c in self._inside() if not isinstance(c, discord.VoiceChannel)]
@@ -110,9 +136,12 @@ def _franchise(name: str) -> FranchiseList:
     return franchise_list(name, "XX", FranchiseGM(rsc_name="someone", discord_id=GM_ID))
 
 
-async def _sync(server: Server, franchises: Sequence[str], *, delete_stale: bool = False) -> discord.Embed:
+async def _sync(
+    server: Server, franchises: Sequence[str], *, delete_stale: bool = False, gm_message: str | None = GM_MESSAGE
+) -> discord.Embed:
     server.requests.clear()
     mixin = object.__new__(_Sync)
+    mixin.store = MemoryStore(server.guild.id, AdminSettings(gm_transfer_message=gm_message))
     mixin.franchises = AsyncMock(return_value=[_franchise(name) for name in franchises])
     mixin._trans_role = AsyncMock(return_value=None)
     interaction = sync_interaction(server.guild)
@@ -231,7 +260,7 @@ class TestStaleChannels:
         assert server.client_order() == after_first
         assert server.listed_under(second, "Already marked invalid") == server.listed_under(first, "Marked invalid")
         assert server.listed_under(second, "Found") == ["amber-foxes-transactions", "dune-hawks-transactions"]
-        assert _field_names(second) == {"Found", "Already marked invalid"}
+        assert _field_names(second) == {"Found", "Already marked invalid", "GM Not In Server"}
         assert "archive" in (second.description or "")
 
     async def test_a_channel_that_is_no_franchise_channel_is_not_marked(self):
@@ -240,7 +269,7 @@ class TestStaleChannels:
         card = await _sync(server, ["Amber Foxes"])
 
         assert server.requests == []
-        assert _field_names(card) == {"Found"}
+        assert _field_names(card) == {"Found", "GM Not In Server"}
 
     async def test_a_returning_franchise_gets_its_marked_channel_back(self):
         server = Server(["amber-foxes-transactions", "cedar-wolves-transactions", "invalid-birch-owls-transactions"])
@@ -270,7 +299,7 @@ class TestDeleteStale:
         assert server.requests == [("delete", "old-pines-transactions"), ("delete", "invalid-lost-rivers-transactions")]
         assert server.client_order() == ["amber-foxes-transactions"]
         assert server.listed_under(card, "Deleted") == ["old-pines-transactions", "invalid-lost-rivers-transactions"]
-        assert _field_names(card) == {"Found", "Deleted"}
+        assert _field_names(card) == {"Found", "Deleted", "GM Not In Server"}
 
     async def test_a_returning_franchise_keeps_its_marked_channel(self):
         server = Server(["invalid-birch-owls-transactions"])
@@ -291,16 +320,77 @@ class TestExistingChannels:
 
     async def test_a_new_channel_is_private_to_its_gm_and_welcomes_them(self):
         server = Server([])
-        gm = MagicMock(spec=discord.Member)
-        gm.mention = f"<@{GM_ID}>"
-        server.guild.get_member = MagicMock(side_effect={GM_ID: gm}.get)
+        server.seat_gm()
 
-        await _sync(server, ["Amber Foxes"])
+        card = await _sync(server, ["Amber Foxes"])
 
         overwrites = server.guild.create_text_channel.await_args.kwargs["overwrites"]
         assert overwrites[server.guild.default_role].view_channel is False
-        assert overwrites[gm].view_channel is True
-        assert server.welcomes == [f"Welcome to your new transaction channel <@{GM_ID}>"]
+        channel = server.channel("amber-foxes-transactions")
+        assert server.gm_overwrites[channel.id] == GM_CHANNEL_OVERWRITE
+        assert server.requests == [("create", channel.name), ("grant", channel.name), ("send", channel.name)]
+        assert server.welcomes == [f"<@{GM_ID}>\n\n{GM_MESSAGE}"]
+        assert server.listed_under(card, "GM Access Added") == [f"<@{GM_ID}> · Posted in {channel.mention}"]
+
+
+class TestGmAccess:
+    async def test_an_existing_channel_the_gm_cannot_see_is_opened_to_them_then_they_are_welcomed(self):
+        server = Server(["amber-foxes-transactions"])
+        server.seat_gm()
+
+        await _sync(server, ["Amber Foxes"])
+
+        assert server.requests == [("grant", "amber-foxes-transactions"), ("send", "amber-foxes-transactions")]
+        assert server.welcomes == [f"<@{GM_ID}>\n\n{GM_MESSAGE}"]
+
+    async def test_a_restored_channel_is_opened_to_the_new_gm(self):
+        server = Server([f"{INVALID_PREFIX}amber-foxes-transactions"])
+        server.seat_gm()
+
+        await _sync(server, ["Amber Foxes"])
+
+        channel = server.channel("amber-foxes-transactions")
+        assert server.gm_overwrites[channel.id] == GM_CHANNEL_OVERWRITE
+        assert server.welcomes == [f"<@{GM_ID}>\n\n{GM_MESSAGE}"]
+
+    async def test_a_channel_outside_the_category_is_opened_to_its_gm(self):
+        server = Server([], outside=["amber-foxes-transactions"])
+        server.seat_gm()
+
+        await _sync(server, ["Amber Foxes"])
+
+        assert server.requests == [("grant", "amber-foxes-transactions"), ("send", "amber-foxes-transactions")]
+
+    async def test_a_gm_who_can_already_see_their_channel_is_not_pinged_again(self):
+        server = Server([])
+        server.seat_gm()
+        await _sync(server, ["Amber Foxes"])
+
+        card = await _sync(server, ["Amber Foxes"])
+
+        assert server.requests == []
+        assert len(server.welcomes) == 1
+        assert "GM Access Added" not in _field_names(card)
+
+    async def test_a_gm_missing_from_the_server_is_reported(self):
+        server = Server(["amber-foxes-transactions"])
+
+        card = await _sync(server, ["Amber Foxes"])
+
+        assert server.requests == []
+        assert server.listed_under(card, "GM Not In Server") == ["amber-foxes-transactions"]
+
+    async def test_without_a_gm_message_the_gm_still_gets_access_and_staff_are_told(self):
+        server = Server(["amber-foxes-transactions"])
+        server.seat_gm()
+
+        card = await _sync(server, ["Amber Foxes"], gm_message=None)
+
+        assert server.requests == [("grant", "amber-foxes-transactions")]
+        assert server.welcomes == []
+        assert server.listed_under(card, "GM Access Added") == [
+            f"<@{GM_ID}> · Not posted. Set one with `/admin franchise transfermessage`."
+        ]
 
 
 class TestCardLimits:
