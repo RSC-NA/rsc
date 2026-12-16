@@ -22,6 +22,25 @@ class Accolades:
     devleague: int = 0
     combine_cup: int = 0
 
+    @classmethod
+    def counted_in(cls, text: str) -> "Accolades":
+        """Every accolade emoji in `text`, wherever it sits."""
+        return cls(
+            trophy=text.count(TROPHY_EMOJI),
+            star=text.count(STAR_EMOJI),
+            devleague=text.count(DEV_LEAGUE_EMOJI) + text.count(COOKIE_EMOJI) * COOKIE_COUNT,
+            combine_cup=text.count(COMBINE_CUP_EMOJI),
+        )
+
+    def without(self, other: "Accolades") -> "Accolades":
+        """These accolades less `other`, none below zero."""
+        return Accolades(
+            trophy=max(self.trophy - other.trophy, 0),
+            star=max(self.star - other.star, 0),
+            devleague=max(self.devleague - other.devleague, 0),
+            combine_cup=max(self.combine_cup - other.combine_cup, 0),
+        )
+
     @property
     def total(self) -> int:
         return self.trophy + self.star + self.devleague + self.combine_cup

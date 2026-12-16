@@ -86,7 +86,8 @@ async def discord_name_change(member: discord.Member, name: str, prefix: str | N
     The member's accolades are kept. Raises `DiscordNameTooLong` when the
     nickname would pass Discord's limit.
     """
-    accolades = await member_accolades(member)
+    # Accolade emoji in the name are the name's own. Counting them as well would append them again on every rename.
+    accolades = (await member_accolades(member)).without(Accolades.counted_in(name))
     final = f"{name} {accolades}".strip()
     if prefix:
         final = f"{prefix} | {name} {accolades}".strip()
@@ -607,24 +608,6 @@ async def emoji_from_prefix(guild: discord.Guild, prefix: str) -> discord.Emoji 
     return discord.utils.get(guild.emojis, name=prefix)
 
 
-async def trophy_count(member: discord.Member) -> int:
-    return member.display_name.count(const.TROPHY_EMOJI)
-
-
-async def star_count(member: discord.Member) -> int:
-    return member.display_name.count(const.STAR_EMOJI)
-
-
-async def devleague_count(member: discord.Member) -> int:
-    count = member.display_name.count(const.DEV_LEAGUE_EMOJI)
-    cookies = member.display_name.count(const.COOKIE_EMOJI) * 4
-    return count + cookies
-
-
-async def combine_cup_count(member: discord.Member) -> int:
-    return member.display_name.count(const.COMBINE_CUP_EMOJI)
-
-
 async def format_discord_prefix(member: discord.Member, prefix: str) -> str:
     accolades = await member_accolades(member)
     no_pfx = await remove_prefix(member)
@@ -646,12 +629,7 @@ async def strip_discord_accolades(value: str) -> str:
 
 
 async def member_accolades(member: discord.Member) -> Accolades:
-    return Accolades(
-        trophy=await trophy_count(member),
-        star=await star_count(member),
-        devleague=await devleague_count(member),
-        combine_cup=await combine_cup_count(member),
-    )
+    return Accolades.counted_in(member.display_name)
 
 
 async def remove_emoji(member: discord.Member | str) -> str:
