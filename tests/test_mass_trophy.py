@@ -101,6 +101,16 @@ class TestGetMembers:
         assert members == [member]
         assert errors == []
 
+    async def test_an_id_listed_twice_gets_one_accolade(self, guild):
+        member, other = _make_member(555), _make_member(111)
+        guild.get_member = MagicMock(side_effect={555: member, 111: other}.get)
+
+        members, errors = await self._modal("555\n111\n555\n0555").get_members(guild)
+
+        assert members == [member, other]
+        assert len(errors) == 1
+        assert "<@555>" in errors[0]
+
     async def test_empty_submission_raises(self, guild):
         with pytest.raises(ValueError, match="No Discord IDs"):
             await self._modal("   \n\n").get_members(guild)
