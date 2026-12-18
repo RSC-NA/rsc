@@ -171,6 +171,7 @@ def _transfer_mixin(guild, channel, settings, *, old_gm_id=None, agms=(), sync_m
     after.name = FRANCHISE
     after.gm.rsc_name = "NewGM"
     return _create_mixin(
+        bot=MagicMock(),
         store=MemoryStore(guild.id, settings),
         franchises=AsyncMock(return_value=[before]),
         transfer_franchise=AsyncMock(return_value=after),
@@ -193,6 +194,7 @@ def transfer_discord():
         franchise_role = MagicMock(spec=discord.Role)
         franchise_role.edit = AsyncMock()
         utils.franchise_role_from_name = AsyncMock(return_value=franchise_role)
+        utils.rename_role = AsyncMock()
         for getter in ("get_gm_role", "get_free_agent_role", "get_agm_role", "get_captain_role"):
             setattr(utils, getter, AsyncMock(return_value=MagicMock(spec=discord.Role)))
         utils.get_former_gm_role = AsyncMock(return_value=MagicMock(spec=discord.Role))
@@ -278,7 +280,7 @@ class TestTransferSync:
         guild = _mock_guild_with({})
         order = MagicMock()
         frole = transfer_discord.franchise_role_from_name.return_value
-        order.attach_mock(frole.edit, "rename")
+        order.attach_mock(transfer_discord.rename_role, "rename")
         sync = AsyncMock()
         order.attach_mock(sync, "sync")
         mixin = _transfer_mixin(guild, _transaction_channel(), AdminSettings(), sync_member=sync)
@@ -287,7 +289,7 @@ class TestTransferSync:
         await CMD_TRANSFER(mixin, _transfer_interaction(guild), FRANCHISE, gm)
 
         assert [name for name, *_ in order.mock_calls] == ["rename", "sync"]
-        frole.edit.assert_awaited_once_with(name=f"{FRANCHISE} (NewGM)")
+        transfer_discord.rename_role.assert_awaited_once_with(mixin.bot, frole, f"{FRANCHISE} (NewGM)")
         sync.assert_awaited_once_with(guild, gm)
         gm.add_roles.assert_not_awaited()
         gm.edit.assert_not_awaited()

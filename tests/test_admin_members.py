@@ -898,10 +898,11 @@ class TestAdminChangeNameOfAGM:
         frole = MagicMock(spec=discord.Role)
         frole.name = "Pawverse (Makaveli)"
 
-        async def _rename(*, name):
+        async def _rename(*, name, reason=None):
             frole.name = name
 
         frole.edit = AsyncMock(side_effect=_rename)
+        frole.guild.get_role = MagicMock(return_value=frole)
         mock_guild.roles = [frole]
 
         member = MagicMock(spec=discord.Member)
@@ -914,6 +915,7 @@ class TestAdminChangeNameOfAGM:
         franchise.gm.rsc_name = "logixaal"
 
         mixin = _create_mixin(
+            bot=MagicMock(wait_for=AsyncMock()),
             change_member_name=AsyncMock(),
             players=AsyncMock(return_value=[_league_player("logixaal", member.id, Status.UNSIGNED_GM)]),
             tiers=AsyncMock(return_value=[]),

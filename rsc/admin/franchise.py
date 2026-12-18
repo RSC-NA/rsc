@@ -554,7 +554,7 @@ class AdminFranchiseMixIn(AdminMixIn):
                 ephemeral=True,
             )
 
-        await frole.edit(name=f"{rebrand_modal.name} ({new_fdata.gm.rsc_name})")
+        await utils.rename_role(self.bot, frole, f"{rebrand_modal.name} ({new_fdata.gm.rsc_name})")
 
         # Update all prefix
         try:
@@ -962,7 +962,7 @@ class AdminFranchiseMixIn(AdminMixIn):
             msg = f"Franchise was transferred to {gm.mention} but the API returned no GM. Franchise role must be renamed manually."
             return await interaction.edit_original_response(embed=ErrorEmbed(description=msg))
 
-        await frole.edit(name=f"{f.name} ({f.gm.rsc_name})")
+        await utils.rename_role(self.bot, frole, f"{f.name} ({f.gm.rsc_name})")
 
         sync_failed: list[discord.Member] = []
         if not await self._sync_after_franchise_change(guild, gm):

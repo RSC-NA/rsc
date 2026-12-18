@@ -1,3 +1,4 @@
+import asyncio
 import io
 import logging
 import re
@@ -550,6 +551,34 @@ async def franchise_role_from_league_player(guild: discord.Guild, player: League
         log.error(f"[{guild.name}] Expected franchise role does not exist: {rname}")
         raise ValueError(f"[{guild.name}] Expected franchise role does not exist: {rname}")
     return r
+
+
+ROLE_RENAME_WAIT = 5
+
+
+async def rename_role(bot: discord.Client, role: discord.Role, name: str, *, reason: str | None = None) -> None:
+    """Rename a role, then wait until the guild's role cache shows the new name.
+
+    `Role.edit` leaves `guild.roles` alone until Discord's role update event
+    arrives, and the role sync finds a franchise role by its name.
+    """
+    renamed = asyncio.ensure_future(
+        bot.wait_for(
+            "guild_role_update",
+            check=lambda _before, after: after.id == role.id and after.name == name,
+            timeout=ROLE_RENAME_WAIT,
+        )
+    )
+    try:
+        await role.edit(name=name, reason=reason)
+        cached = role.guild.get_role(role.id)
+        if cached and cached.name == name:
+            return
+        await renamed
+    except TimeoutError:
+        log.warning(f"Role {role.id} was renamed to {name}, but no role update event arrived within {ROLE_RENAME_WAIT}s.")
+    finally:
+        renamed.cancel()
 
 
 async def franchise_role_from_model(guild: discord.Guild, franchise: Franchise | FranchiseList) -> discord.Role:

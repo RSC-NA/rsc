@@ -312,7 +312,7 @@ class AdminMembersMixIn(AdminMixIn):
 
             log.debug("Updating Franchise Role")
             fname = fsplit[0].strip()
-            await frole.edit(name=f"{fname} ({name})")
+            await utils.rename_role(self.bot, frole, f"{fname} ({name})")
 
         try:
             if not plist:
