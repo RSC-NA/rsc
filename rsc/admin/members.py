@@ -284,17 +284,15 @@ class AdminMembersMixIn(AdminMixIn):
             plist = await self.players(guild, discord_id=member.id, limit=1)
             tier_list = await self.tiers(guild)
             # GMs are FranchiseStaff now, so the rename response no longer says
-            # whether this member is one. Ask the franchise endpoint once and
-            # reuse the answer for both the unsigned GM path and the role rename.
-            gm_of = await self.franchises(guild, gm_discord_id=member.id)
-            # A rename must not cost a non-playing AGM their franchise prefix.
-            agm_franchise = await self.agm_franchise_of(guild, member.id)
+            # whether this member is one. Ask the franchise list once and reuse
+            # the answer for the role rename and the sync.
+            staff = await self.staff_of(guild, member.id)
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
 
         # The franchise role name carries the GM's RSC name, which the API already
         # changed. Rename the role first so the sync below finds it under the new name.
-        if gm_of:
+        if staff.gm:
             frole = await utils.franchise_role_from_disord_member(member)
             if not frole:
                 return await interaction.followup.send(
@@ -322,32 +320,14 @@ class AdminMembersMixIn(AdminMixIn):
                 log.debug(f"{member.id} is not a league player. Only updating nickname.")
                 await utils.update_discord_name(member=member, name=name, prefix=await utils.get_prefix(member))
             else:
-                lplayer = plist.pop(0)
-                if lplayer.status == Status.UNSIGNED_GM:
-                    # Need to pull franchise information for unsigned GMs
-                    # Data not available in `LeaguePlayer`
-                    flist = list(gm_of)
-                    if len(flist) != 1:
-                        return await interaction.followup.send(
-                            embed=ErrorEmbed(
-                                description=(
-                                    "Name change was successful but unable to find a single franchise for un-signed GM in API. "
-                                    "Discord roles and nickname were not updated."
-                                )
-                            )
-                        )
-                    await update_league_player_discord(
-                        guild=guild,
-                        player=member,
-                        league_player=lplayer,
-                        tiers=tier_list,
-                        franchise=flist.pop(0),
-                        agm_franchise=agm_franchise,
-                    )
-                else:
-                    await update_league_player_discord(
-                        guild=guild, player=member, league_player=lplayer, tiers=tier_list, agm_franchise=agm_franchise
-                    )
+                await update_league_player_discord(
+                    guild=guild,
+                    player=member,
+                    league_player=plist.pop(0),
+                    tiers=tier_list,
+                    gm_franchise=staff.gm,
+                    agm_franchise=staff.agm,
+                )
         except RscException as exc:
             return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=False)
         except (ValueError, AttributeError) as exc:
@@ -608,33 +588,15 @@ class AdminMembersMixIn(AdminMixIn):
         # Update discord roles, etc
         try:
             log.debug("Updating player in discord")
-            lplayer = plist.pop(0)
-            agm_franchise = await self.agm_franchise_of(guild, player.id)
-            if lplayer.status == Status.UNSIGNED_GM:
-                # Need to pull franchise information for unsigned GMs
-                # Data not available in `LeaguePlayer`
-                flist = await self.franchises(guild, gm_discord_id=lplayer.player.discord_id)
-                if not flist:
-                    return await interaction.followup.send(
-                        embed=ErrorEmbed(description="Unable to find franchise for un-signed GM in API.")
-                    )
-                elif len(flist) > 1:
-                    return await interaction.followup.send(
-                        embed=ErrorEmbed(description="Multiple franchises found for un-signed GM in API.")
-                    )
-                franchise = flist.pop(0)
-                await update_league_player_discord(
-                    guild=guild,
-                    player=player,
-                    league_player=lplayer,
-                    tiers=tier_list,
-                    franchise=franchise,
-                    agm_franchise=agm_franchise,
-                )
-            else:
-                await update_league_player_discord(
-                    guild=guild, player=player, league_player=lplayer, tiers=tier_list, agm_franchise=agm_franchise
-                )
+            staff = await self.staff_of(guild, player.id)
+            await update_league_player_discord(
+                guild=guild,
+                player=player,
+                league_player=plist.pop(0),
+                tiers=tier_list,
+                gm_franchise=staff.gm,
+                agm_franchise=staff.agm,
+            )
         except (ValueError, AttributeError) as exc:
             return await interaction.followup.send(embed=ExceptionErrorEmbed(exc_message=str(exc)))
         except RscException as exc:
@@ -855,18 +817,20 @@ class AdminMembersMixIn(AdminMixIn):
 
         # Sync roles and name in discord.
         #
-        # A fresh signup lands as DE or PermFA, neither of which an AGM can hold,
-        # so there is no franchise staff record to preserve here.
         # The sign up is already recorded in the API, so a nickname that cannot
         # fit is reported to the executor rather than failing the command.
         try:
+            staff = await self.staff_of(interaction.guild, member.id)
             await update_league_player_discord(
                 guild=interaction.guild,
                 player=member,
                 league_player=lplayer,
                 devleague=add_devleague_role,
-                agm_franchise=None,
+                gm_franchise=staff.gm,
+                agm_franchise=staff.agm,
             )
+        except RscException:
+            log.exception(f"Unable to read franchise staff to sync {member.id} after sign up", guild=interaction.guild)
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {member.id}: {exc}", guild=interaction.guild)
             return await interaction.followup.send(

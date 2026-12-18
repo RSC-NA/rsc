@@ -280,9 +280,9 @@ def status_sync(
             player=member,
             league_player=row,
             tiers=TIERS,
-            franchise=ALPHA,
             default_roles=[role for role in guild.roles if role.name == "Spectator"] if welcome else None,
             devleague=devleague,
+            gm_franchise=ALPHA if status is Status.UNSIGNED_GM else None,
             agm_franchise=setup.agm_franchise,
         )
 
@@ -290,7 +290,7 @@ def status_sync(
 
 
 async def nonplaying_gm(guild: MagicMock, member: MagicMock, _setup: Setup) -> None:
-    await roles.update_nonplaying_gm_discord(guild=guild, player=member, franchise=ALPHA, tiers=TIERS)
+    await roles.update_league_player_discord(guild=guild, player=member, tiers=TIERS, gm_franchise=ALPHA, agm_franchise=None)
 
 
 async def sign(guild: MagicMock, member: MagicMock, setup: Setup) -> None:

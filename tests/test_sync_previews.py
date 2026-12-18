@@ -143,7 +143,11 @@ class TestPlayerSyncCounts:
             if status == row.status:
                 yield row
 
-        mixin = _mixin(tiers=AsyncMock(return_value=TIERS), agm_franchise_map=AsyncMock(return_value={}), paged_players=players_with)
+        mixin = _mixin(
+            tiers=AsyncMock(return_value=TIERS),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
+            paged_players=players_with,
+        )
         interaction = sync_interaction(member.guild, choice=Choice.DRY_RUN)
 
         await command_callback(command)(mixin, interaction, False)
@@ -153,6 +157,7 @@ class TestPlayerSyncCounts:
         assert len(reads) == (2 if status == Status.FREE_AGENT else 1)
         assert mixin.tiers.await_count == 1
         assert "Dry Run" in summary_card(interaction)
+        assert "**Failed** 0" in summary_card(interaction)
 
 
 class Server:

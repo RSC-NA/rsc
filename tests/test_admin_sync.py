@@ -508,30 +508,26 @@ class TestMemberSyncAcrossSeasons:
         mixin.franchise_staff = AsyncMock(return_value=FranchiseStaff(gms={}, agms={}))
         mixin.effective_player = AsyncMock(return_value=effective_row)
 
-        with (
-            patch("rsc.admin.sync.update_league_player_discord", AsyncMock()) as sync,
-            patch("rsc.admin.sync.update_nonplaying_discord", AsyncMock()) as strip,
-        ):
+        with patch("rsc.admin.sync.update_league_player_discord", AsyncMock()) as sync:
             await command_callback(AdminSyncMixIn._sync_member_cmd)(mixin, interaction, mock_member)
-        return sync, strip
+        sync.assert_awaited_once()
+        assert sync.await_args is not None
+        return sync.await_args.kwargs
 
     async def test_syncs_from_the_older_season_row_when_the_default_season_has_none(self, interaction, mock_member):
         row = _league_player(mock_member.id, Status.ROSTERED)
 
-        sync, strip = await self._run(interaction, mock_member, row)
+        synced = await self._run(interaction, mock_member, row)
 
-        sync.assert_awaited_once()
-        assert sync.await_args is not None
-        assert sync.await_args.kwargs["league_player"] is row
-        strip.assert_not_awaited()
+        assert synced["league_player"] is row
         card = view_text(interaction.followup.send.await_args.kwargs["view"])
         assert card.startswith(f"## Member Sync\nFinished. Synced {mock_member.mention}.")
 
     async def test_a_member_with_no_row_becomes_non_playing(self, interaction, mock_member):
-        sync, strip = await self._run(interaction, mock_member, None)
+        synced = await self._run(interaction, mock_member, None)
 
-        sync.assert_not_awaited()
-        strip.assert_awaited_once()
+        assert synced["league_player"] is None
+        assert (synced["gm_franchise"], synced["agm_franchise"]) == (None, None)
 
     @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
     async def test_a_general_manager_whose_row_says_they_left_keeps_the_franchise_role_and_prefix(self, status):
@@ -701,7 +697,6 @@ class TestSyncSummaryLine:
         return _create_mixin(
             bot=MagicMock(guilds=[member.guild]),
             tiers=AsyncMock(return_value=TIERS),
-            agm_franchise_map=AsyncMock(return_value={}),
             franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
             store=_never_grants(),
             _get_welcome_roles=AsyncMock(return_value=[]),
@@ -832,7 +827,11 @@ class TestSyncCommandsRunAsOneJob:
             if status == row.status:
                 yield row
 
-        return _create_mixin(tiers=AsyncMock(return_value=TIERS), agm_franchise_map=AsyncMock(return_value={}), paged_players=players_with)
+        return _create_mixin(
+            tiers=AsyncMock(return_value=TIERS),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={})),
+            paged_players=players_with,
+        )
 
     @staticmethod
     async def _freeagent(mixin, interaction):

@@ -814,14 +814,14 @@ class TestAgmFranchiseOf:
         assert "multiple franchises" in caplog.text
 
 
-class TestAgmFranchiseMap:
+class TestFranchiseStaffAgms:
     async def test_keys_every_agm_by_discord_id(self, mock_guild):
         ocean = _franchise_with_agms(7, "The Ocean", 111, 222)
         desert = _franchise_with_agms(9, "The Desert", 333)
         mixin = _create_mixin()
         mixin.franchises = AsyncMock(return_value=[ocean, desert])
 
-        assert await mixin.agm_franchise_map(mock_guild) == {111: ocean, 222: ocean, 333: desert}
+        assert (await mixin.franchise_staff(mock_guild)).agms == {111: ocean, 222: ocean, 333: desert}
 
     async def test_uses_a_single_list_call(self, mock_guild):
         """The reason this exists. Bulk syncs loop over hundreds of members, and
@@ -830,7 +830,7 @@ class TestAgmFranchiseMap:
         mixin = _create_mixin()
         mixin.franchises = AsyncMock(return_value=[_franchise_with_agms(i, f"F{i}", i) for i in range(1, 31)])
 
-        result = await mixin.agm_franchise_map(mock_guild)
+        result = (await mixin.franchise_staff(mock_guild)).agms
 
         assert mixin.franchises.await_count == 1
         assert len(result) == 30
@@ -844,7 +844,7 @@ class TestAgmFranchiseMap:
         mixin = _create_mixin()
         mixin.franchises = AsyncMock(return_value=[f])
 
-        assert await mixin.agm_franchise_map(mock_guild) == {}
+        assert (await mixin.franchise_staff(mock_guild)).agms == {}
 
     async def test_duplicate_records_keep_the_first_and_warn(self, mock_guild, caplog):
         ocean = _franchise_with_agms(7, "The Ocean", 111)
@@ -852,7 +852,7 @@ class TestAgmFranchiseMap:
         mixin.franchises = AsyncMock(return_value=[ocean, _franchise_with_agms(9, "The Desert", 111)])
 
         with caplog.at_level("WARNING"):
-            result = await mixin.agm_franchise_map(mock_guild)
+            result = (await mixin.franchise_staff(mock_guild)).agms
 
         assert result == {111: ocean}
         assert "multiple franchises" in caplog.text
@@ -864,7 +864,7 @@ class TestAgmFranchiseMap:
         mixin.franchises = AsyncMock(return_value=[])
 
         with pytest.raises(RuntimeError, match="Refusing to build an AGM map"):
-            await mixin.agm_franchise_map(mock_guild)
+            await mixin.franchise_staff(mock_guild)
 
 
 class TestFranchiseStaff:
@@ -881,6 +881,19 @@ class TestFranchiseStaff:
         assert staff.gms == {10: ocean, 20: desert}
         assert staff.agms == {111: ocean}
         assert mixin.franchises.await_count == 1
+
+    async def test_one_member_s_seats_cost_one_list_call(self, mock_guild):
+        ocean = _franchise_with_agms(7, "The Ocean", 111)
+        ocean.gm = _agm_member(10)
+        mixin = _create_mixin()
+        mixin.franchises = AsyncMock(return_value=[ocean])
+
+        gm, agm, neither = [await mixin.staff_of(mock_guild, d) for d in (10, 111, 999)]
+
+        assert (gm.gm, gm.agm) == (ocean, None)
+        assert (agm.gm, agm.agm) == (None, ocean)
+        assert (neither.gm, neither.agm) == (None, None)
+        assert mixin.franchises.await_count == 3
 
     async def test_leaves_out_a_franchise_with_no_gm(self, mock_guild):
         mixin = _create_mixin()

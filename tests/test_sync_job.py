@@ -63,7 +63,9 @@ def free_agents(count: int):
 
 
 async def to_free_agent(member, row):
-    await update_free_agent_discord(guild=member.guild, player=member, league_player=row, tiers=TIERS, agm_franchise=None)
+    await update_free_agent_discord(
+        guild=member.guild, player=member, league_player=row, tiers=TIERS, gm_franchise=None, agm_franchise=None
+    )
 
 
 def staff_press(user_id: int = STAFF_ID, *, manage_guild: bool = False) -> MagicMock:

@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from rsc.combines.models import CombinesLobby
     from rsc.developer.recorder import ExceptionRecorder
     from rsc.events.models import EventPage, LeagueEventData
-    from rsc.franchises.franchises import FranchiseStaff
+    from rsc.franchises.franchises import FranchiseStaff, StaffSeats
     from rsc.lobbies.runner import LobbyRunner
     from rsc.matches.views import MatchCard, PendingSeriesCard
     from rsc.members.views.player_info import PlayerCard
@@ -235,10 +235,10 @@ class RSCMixIn(ABC):
     async def agm_franchise_of(self, guild: discord.Guild, discord_id: int) -> FranchiseList | None: ...
 
     @abstractmethod
-    async def agm_franchise_map(self, guild: discord.Guild) -> dict[int, FranchiseList]: ...
+    async def franchise_staff(self, guild: discord.Guild) -> "FranchiseStaff": ...
 
     @abstractmethod
-    async def franchise_staff(self, guild: discord.Guild) -> "FranchiseStaff": ...
+    async def staff_of(self, guild: discord.Guild, discord_id: int) -> "StaffSeats": ...
 
     # League
 
@@ -529,6 +529,9 @@ class RSCMixIn(ABC):
 
     @abstractmethod
     async def member_bans(self, guild: discord.Guild, discord_id: int) -> list[MemberBan]: ...
+
+    @abstractmethod
+    async def sync_member(self, guild: discord.Guild, member: discord.Member) -> None: ...
 
     @abstractmethod
     async def _best_effort_sync_member(self, guild: discord.Guild, user: discord.Member) -> None: ...

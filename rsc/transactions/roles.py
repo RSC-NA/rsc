@@ -309,6 +309,8 @@ async def status_role(guild: discord.Guild, name: str) -> discord.Role:
             return await utils.get_captain_role(guild)
         case const.AGM_ROLE:
             return await utils.get_agm_role(guild)
+        case const.GM_ROLE:
+            return await utils.get_gm_role(guild)
         case const.SUBBED_OUT_ROLE:
             return await utils.get_subbed_out_role(guild)
         case _ if name.endswith("FA"):
@@ -346,6 +348,19 @@ async def agm_seat(
         )
         return planner.SeatWithoutRole(franchise.prefix, agm_rsc_name(member, franchise)), []
     return planner.Seat(role.name, franchise.prefix, agm_rsc_name(member, franchise)), [role]
+
+
+async def gm_seat(
+    guild: discord.Guild, member: discord.Member, franchise: Franchise | FranchiseList | None
+) -> tuple[planner.Seat | None, list[discord.Role]]:
+    if not franchise:
+        return None, []
+    if not franchise.gm:
+        raise AttributeError(f"{franchise.name} ({franchise.id}) has no GM data.")
+    if franchise.gm.discord_id != member.id:
+        raise ValueError(f"{member.display_name} ({member.id}) is not the GM of {franchise.name}.")
+    role = await utils.franchise_role_from_model(guild, franchise=franchise)
+    return planner.Seat(role.name, franchise.prefix, franchise.gm.rsc_name), [role]
 
 
 async def role_changes(
@@ -393,32 +408,38 @@ async def update_nonplaying_discord(
     tiers: list[Tier],
     default_roles: list[discord.Role] | None = None,
     *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
 ):
     """Sync a member who is not playing in the league.
 
-    `agm_franchise` is the franchise the API says this member is an AGM of, or
-    `None`. It is the *only* AGM signal used here. Reading it off the discord
-    "Assistant GM" role instead -- which is what this did before -- is circular:
-    once that role goes missing the sync decides they were never an AGM, strips
-    the franchise role and prefix, and nothing can put them back. A non-playing
-    AGM has no `LeaguePlayer` at all, so this function is the only thing that
-    ever sees them.
+    `gm_franchise` and `agm_franchise` are the franchises the API lists this
+    member as GM or AGM of, or `None`. They are the *only* staff signals used
+    here. Reading them off the discord roles instead is circular: once a role
+    goes missing the sync decides they were never staff, strips the franchise
+    role and prefix, and nothing can put them back. Non-playing staff have no
+    `LeaguePlayer` at all, so this function is the only thing that ever sees them.
 
-    Keyword only and deliberately not defaulted: a call site that forgets it
-    should fail loudly rather than quietly strip someone's AGM state.
+    Keyword only and deliberately not defaulted: a call site that forgets them
+    should fail loudly rather than quietly strip someone's staff state.
     """
-    agm, resolved = await agm_seat(guild, member, agm_franchise)
+    gm, gm_roles = await gm_seat(guild, member, gm_franchise)
+    agm, resolved = await agm_seat(guild, member, None if gm else agm_franchise)
     welcome = default_roles or []
     plan = planner.plan_member(
         planner.NoRow.NON_PLAYING,
         member_state(member),
+        gm=gm,
         agm=agm,
         tiers=[tier.name for tier in tiers],
         welcome_roles=[role.name for role in welcome],
     )
-    if not agm_franchise:
-        return await sync_to_plan(guild, member, plan, welcome)
+    if gm_franchise and gm_franchise.gm and not gm_franchise.gm.rsc_name:
+        remove, add = await role_changes(guild, member, plan, [*gm_roles, *welcome])
+        await apply_member_changes(member, remove=remove, add=add)
+        raise ValueError("Franchise GM has no name in API...")
+    if not agm:
+        return await sync_to_plan(guild, member, plan, [*gm_roles, *welcome])
 
     remove, add = await role_changes(guild, member, plan, [*resolved, *welcome])
     # ValueError is swallowed alongside a refused nickname because the roles
@@ -431,39 +452,13 @@ async def update_nonplaying_discord(
         log.error(f"Unable to restore AGM nickname {member.display_name} ({member.id}): {exc}", guild=guild)
 
 
-async def update_nonplaying_gm_discord(
-    guild: discord.Guild,
-    player: discord.Member,
-    franchise: Franchise | FranchiseList,
-    tiers: list[Tier],
-):
-    if not franchise.gm:
-        raise AttributeError(f"{franchise.name} ({franchise.id}) has no GM data.")
-
-    if franchise.gm.discord_id != player.id:
-        raise ValueError(f"{player.display_name} ({player.id}) is not the GM of {franchise.name}.")
-
-    frole = await utils.franchise_role_from_model(guild, franchise=franchise)
-    plan = planner.plan_member(
-        planner.NoRow.NON_PLAYING_GM,
-        member_state(player),
-        gm=planner.Seat(frole.name, franchise.prefix, franchise.gm.rsc_name),
-        tiers=[tier.name for tier in tiers],
-    )
-    if not franchise.gm.rsc_name:
-        remove, add = await role_changes(guild, player, plan, [frole])
-        await apply_member_changes(player, remove=remove, add=add)
-        raise ValueError("Franchise GM has no name in API...")
-
-    await sync_to_plan(guild, player, plan, [frole])
-
-
 async def update_unsigned_gm_discord(
     guild: discord.Guild,
     player: discord.Member,
     league_player: LeaguePlayer,
-    franchise: Franchise | FranchiseList,
     tiers: list[Tier],
+    *,
+    gm_franchise: Franchise | FranchiseList | None,
 ):
     if league_player.status != Status.UNSIGNED_GM:
         raise ValueError(f"{player.display_name} ({player.id}) is not an unsigned GM.")
@@ -471,16 +466,19 @@ async def update_unsigned_gm_discord(
     if not league_player.tier:
         raise AttributeError(f"{player.display_name} ({player.id}) has no tier data.")
 
+    if not gm_franchise:
+        raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
+
     tier_role = await utils.get_tier_role(guild, name=league_player.tier.name)
-    frole = await utils.franchise_role_from_model(guild, franchise=franchise)
+    gm, gm_roles = await gm_seat(guild, player, gm_franchise)
     plan = planner.plan_member(
         Status.UNSIGNED_GM,
         member_state(player),
         row=league_player_row(league_player),
-        gm=planner.Seat(frole.name, franchise.prefix),
+        gm=gm,
         tiers=[tier.name for tier in tiers],
     )
-    await sync_to_plan(guild, player, plan, [tier_role, frole])
+    await sync_to_plan(guild, player, plan, [tier_role, *gm_roles])
 
 
 async def update_rostered_discord(
@@ -489,7 +487,8 @@ async def update_rostered_discord(
     league_player: LeaguePlayer,
     tiers: list[Tier],
     *,
-    agm_franchise: Franchise | FranchiseList | None = None,
+    gm_franchise: Franchise | FranchiseList | None,
+    agm_franchise: Franchise | FranchiseList | None,
 ):
     if league_player.status not in (Status.ROSTERED, Status.RENEWED, Status.IR, Status.AGMIR):
         raise ValueError(f"{player.display_name} ({player.id}) is not rostered.")
@@ -504,14 +503,16 @@ async def update_rostered_discord(
         raise AttributeError(f"{player.display_name} ({player.id}) has no franchise data.")
 
     frole = await utils.franchise_role_from_league_player(guild, league_player)
+    gm, gm_roles = await gm_seat(guild, player, gm_franchise)
     plan = planner.plan_member(
         Status(league_player.status),
         member_state(player),
         row=league_player_row(league_player, planner.Seat(frole.name, league_player.team.franchise.prefix)),
+        gm=gm,
         agm=planner.SeatWithoutRole(agm_franchise.prefix) if agm_franchise else None,
         tiers=[tier.name for tier in tiers],
     )
-    await sync_to_plan(guild, player, plan, [frole])
+    await sync_to_plan(guild, player, plan, [frole, *gm_roles])
 
 
 async def claim_devleague_role(store: Store, guild_id: int, member_id: int, league_player: LeaguePlayer) -> bool:
@@ -531,10 +532,14 @@ async def sync_unsigned_player(
     player: discord.Member,
     league_player: LeaguePlayer,
     tiers: list[Tier],
+    *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
     devleague: bool = False,
 ) -> None:
-    agm, resolved = await agm_seat(guild, player, agm_franchise)
+    gm, gm_roles = await gm_seat(guild, player, gm_franchise)
+    agm, resolved = await agm_seat(guild, player, None if gm else agm_franchise)
+    resolved += gm_roles
     dev_league_role = discord.utils.get(guild.roles, name=const.DEV_LEAGUE_ROLE) if devleague else None
     if dev_league_role:
         resolved.append(dev_league_role)
@@ -543,6 +548,7 @@ async def sync_unsigned_player(
         Status(league_player.status),
         member_state(player),
         row=league_player_row(league_player),
+        gm=gm,
         agm=agm,
         tiers=[tier.name for tier in tiers],
         devleague=dev_league_role is not None,
@@ -557,6 +563,7 @@ async def update_free_agent_discord(
     tiers: list[Tier],
     devleague: bool = False,
     *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
 ):
     if league_player.status not in (Status.FREE_AGENT, Status.PERM_FA, Status.WAIVERS, Status.WAIVER_RELEASE, Status.WAIVER_CLAIM):
@@ -565,7 +572,9 @@ async def update_free_agent_discord(
     if not league_player.tier:
         raise AttributeError(f"{player.display_name} ({player.id}) has no tier data.")
 
-    await sync_unsigned_player(guild, player, league_player, tiers, agm_franchise, devleague)
+    await sync_unsigned_player(
+        guild, player, league_player, tiers, gm_franchise=gm_franchise, agm_franchise=agm_franchise, devleague=devleague
+    )
 
 
 async def update_draft_eligible_discord(
@@ -575,6 +584,7 @@ async def update_draft_eligible_discord(
     tiers: list[Tier],
     devleague: bool = False,
     *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
 ):
     if league_player.status != Status.DRAFT_ELIGIBLE:
@@ -583,7 +593,9 @@ async def update_draft_eligible_discord(
     if tiers and not (league_player.tier and league_player.tier.name):
         log.warning(f"{player.display_name} ({player.id}) has no tier data.", guild=guild)
 
-    await sync_unsigned_player(guild, player, league_player, tiers, agm_franchise, devleague)
+    await sync_unsigned_player(
+        guild, player, league_player, tiers, gm_franchise=gm_franchise, agm_franchise=agm_franchise, devleague=devleague
+    )
 
 
 async def update_permfa_waiting_discord(
@@ -592,12 +604,13 @@ async def update_permfa_waiting_discord(
     league_player: LeaguePlayer,
     tiers: list[Tier],
     *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
 ):
     if league_player.status != Status.PERMFA_W:
         raise ValueError(f"{player.display_name} ({player.id}) is not a permfa in waiting...")
 
-    await sync_unsigned_player(guild, player, league_player, tiers, agm_franchise)
+    await sync_unsigned_player(guild, player, league_player, tiers, gm_franchise=gm_franchise, agm_franchise=agm_franchise)
 
 
 async def update_league_player_discord(
@@ -605,60 +618,51 @@ async def update_league_player_discord(
     player: discord.Member,
     league_player: LeaguePlayer | None = None,
     tiers: list[Tier] | None = None,
-    franchise: Franchise | FranchiseList | None = None,
     default_roles: list[discord.Role] | None = None,
     devleague: bool = False,
     *,
+    gm_franchise: Franchise | FranchiseList | None,
     agm_franchise: Franchise | FranchiseList | None,
 ):
     """Sync a member's discord state to whatever the API says about them.
 
-    `agm_franchise` is the franchise the API lists this member as an AGM of, or
-    `None`. Callers resolve it with `FranchiseMixIn.agm_franchise_of` (or, in a
-    loop, `agm_franchise_map`), since these are module level functions with no
-    cog to ask.
+    `gm_franchise` and `agm_franchise` are the franchises the API lists this
+    member as GM or AGM of, or `None`. Callers resolve them with
+    `FranchiseMixIn.staff_of` (or, in a loop, `franchise_staff`), since these
+    are module level functions with no cog to ask.
 
-    Keyword only and deliberately not defaulted: forgetting it at a call site
-    would silently strip an AGM's role, franchise role and prefix, which is the
-    exact failure this parameter exists to stop.
+    Keyword only and deliberately not defaulted: forgetting one at a call site
+    would silently strip a GM's or AGM's role, franchise role and prefix, which
+    is the exact failure these parameters exist to stop.
     """
     if not tiers:
         tiers = []
+    staff = {"gm_franchise": gm_franchise, "agm_franchise": agm_franchise}
 
     if not league_player:
-        return await update_nonplaying_discord(
-            guild=guild, member=player, tiers=tiers, default_roles=default_roles, agm_franchise=agm_franchise
-        )
+        return await update_nonplaying_discord(guild=guild, member=player, tiers=tiers, default_roles=default_roles, **staff)
 
     if not league_player.status:
         raise ValueError("API returned league player with no status value")
 
     match league_player.status:
         case Status.ROSTERED | Status.RENEWED | Status.AGMIR | Status.IR:
-            return await update_rostered_discord(
-                guild=guild, player=player, league_player=league_player, tiers=tiers, agm_franchise=agm_franchise
-            )
+            return await update_rostered_discord(guild=guild, player=player, league_player=league_player, tiers=tiers, **staff)
         case Status.DRAFT_ELIGIBLE:
             return await update_draft_eligible_discord(
-                guild=guild, player=player, league_player=league_player, tiers=tiers, devleague=devleague, agm_franchise=agm_franchise
+                guild=guild, player=player, league_player=league_player, tiers=tiers, devleague=devleague, **staff
             )
         case Status.FREE_AGENT | Status.PERM_FA | Status.WAIVERS | Status.WAIVER_RELEASE | Status.WAIVER_CLAIM:
             return await update_free_agent_discord(
-                guild=guild, player=player, league_player=league_player, tiers=tiers, devleague=devleague, agm_franchise=agm_franchise
+                guild=guild, player=player, league_player=league_player, tiers=tiers, devleague=devleague, **staff
             )
         case Status.UNSIGNED_GM:
-            if not franchise:
-                raise ValueError("Must provide franchise data to sync un-signed GM")
             return await update_unsigned_gm_discord(
-                guild=guild, player=player, league_player=league_player, franchise=franchise, tiers=tiers
+                guild=guild, player=player, league_player=league_player, tiers=tiers, gm_franchise=gm_franchise
             )
         case Status.DROPPED | Status.FORMER | Status.BANNED:
-            return await update_nonplaying_discord(
-                guild=guild, member=player, tiers=tiers, default_roles=default_roles, agm_franchise=agm_franchise
-            )
+            return await update_nonplaying_discord(guild=guild, member=player, tiers=tiers, default_roles=default_roles, **staff)
         case Status.PERMFA_W:
-            return await update_permfa_waiting_discord(
-                guild=guild, player=player, league_player=league_player, tiers=tiers, agm_franchise=agm_franchise
-            )
+            return await update_permfa_waiting_discord(guild=guild, player=player, league_player=league_player, tiers=tiers, **staff)
         case _:
             raise ValueError(f"**{league_player.status}** is not currently supported.")

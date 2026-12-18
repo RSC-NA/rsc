@@ -77,7 +77,7 @@ from rsc.members.views.signup import (
 )
 from rsc.teams import TeamMixIn
 from rsc.tiers import TierMixIn
-from rsc.transactions.roles import claim_devleague_role, update_league_player_discord, update_nonplaying_gm_discord
+from rsc.transactions.roles import claim_devleague_role, update_league_player_discord
 from rsc.utils import utils
 from rsc.utils.images import signup_banner_file
 from rsc.pagination import API_MAX_PAGE_SIZE, check_page_limit, iter_pages
@@ -713,22 +713,24 @@ class MemberMixIn(RSCMixIn):
 
         # Sync roles and name in discord.
         #
-        # A signup lands as DE or PermFA, neither of which an AGM can hold, so
-        # there is no franchise staff record to preserve here.
         # The sign up itself is already recorded in the API, so a discord
         # problem here must not be reported back as a failed sign up.
         nickname_too_long = False
         try:
+            staff = await self.staff_of(guild, user.id)
             await update_league_player_discord(
                 guild=guild,
                 player=user,
                 league_player=result,
                 devleague=add_devleague_role,
-                agm_franchise=None,
+                gm_franchise=staff.gm,
+                agm_franchise=staff.agm,
             )
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {user.id}: {exc}", guild=guild)
             nickname_too_long = True
+        except RscException:
+            log.exception(f"Unable to read franchise staff to sync {user.id} after sign up", guild=guild)
 
         # The banner is a nice-to-have. A failed render still shows the sign-up went through.
         text = banner_text(answers, context)
@@ -957,26 +959,23 @@ class MemberMixIn(RSCMixIn):
             )
         )
 
+    async def sync_member(self, guild: discord.Guild, member: discord.Member) -> None:
+        """Bring one member's roles and nickname in line with the API: their effective row and the franchises they staff."""
+        staff = await self.staff_of(guild, member.id)
+        await update_league_player_discord(
+            guild=guild,
+            player=member,
+            league_player=await self.effective_player(guild, member.id),
+            tiers=await self.tiers(guild),
+            default_roles=await self._get_welcome_roles(guild),
+            gm_franchise=staff.gm,
+            agm_franchise=staff.agm,
+        )
+
     async def _best_effort_sync_member(self, guild: discord.Guild, user: discord.Member) -> None:
         """Bring one member's roles and nickname in line with the API. Logs a failure instead of raising."""
         try:
-            lp = await self.effective_player(guild, user.id)
-            tiers = await self.tiers(guild)
-            gm_of = await self.franchises(guild, gm_discord_id=user.id)
-            gm_franchise = gm_of[0] if gm_of else None
-
-            if not lp and gm_franchise:
-                return await update_nonplaying_gm_discord(guild=guild, player=user, franchise=gm_franchise, tiers=tiers)
-
-            await update_league_player_discord(
-                guild=guild,
-                player=user,
-                league_player=lp,
-                tiers=tiers,
-                franchise=gm_franchise,
-                default_roles=await self._get_welcome_roles(guild),
-                agm_franchise=await self.agm_franchise_of(guild, user.id),
-            )
+            await self.sync_member(guild, user)
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {user.id}: {exc}", guild=guild)
         except Exception:

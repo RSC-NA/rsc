@@ -45,6 +45,7 @@ from types import ModuleType, SimpleNamespace
 import aiohttp
 import discord
 from rscapi.models.franchise_gm import FranchiseGM
+from rscapi.models.franchise_list import FranchiseList
 from rscapi.models.league_player import LeaguePlayer
 from rscapi.models.league_player_member import LeaguePlayerMember
 from rscapi.models.league_player_status_enum import LeaguePlayerStatusEnum
@@ -57,28 +58,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from rsc import const
 from rsc.enums import Status
-from rsc.transactions import roles
+from rsc.transactions import planner, roles
 from rsc.utils import utils
 
 PRODUCTION_GUILD_ID = 395806681994493964
 ENV = ("RSC_LAB_BOT_TOKEN", "RSC_LAB_GUILD_ID", "RSC_LAB_MEMBER_ID")
 LAB_PREFIX = "LAB"
 PYTHON = re.compile(r"python[\d.]*")
-STATUS_ROLES = frozenset(
-    {
-        const.LEAGUE_ROLE,
-        const.SPECTATOR_ROLE,
-        const.FORMER_PLAYER_ROLE,
-        const.FREE_AGENT_ROLE,
-        const.PERM_FA_ROLE,
-        const.PERM_FA_WAITING_ROLE,
-        const.DRAFT_ELIGIBLE,
-        const.IR_ROLE,
-        const.CAPTAIN_ROLE,
-        const.SUBBED_OUT_ROLE,
-        const.AGM_ROLE,
-    }
-)
 
 
 class LabError(Exception):
@@ -156,12 +142,19 @@ class Lab:
             sub_status=SubStatusEnum.NUMBER_0,
         )
 
+    def gm_franchise(self, member: discord.Member) -> FranchiseList:
+        """The lab franchise with the lab member as its GM."""
+        franchise, gm = self.franchise_role.removesuffix(")").split(" (", 1)
+        return FranchiseList.model_construct(
+            id=1, name=franchise, prefix=LAB_PREFIX, gm=FranchiseGM(rsc_name=gm, discord_id=member.id), agms=[]
+        )
+
     def managed(self, member: discord.Member) -> frozenset[str]:
         tier_roles = {name for tier in self.tiers for name in (tier, f"{tier}FA")}
         return frozenset(
             role.name
             for role in member.roles
-            if role.name in STATUS_ROLES or role.name in tier_roles or utils.FRANCHISE_ROLE_REGEX.match(role.name)
+            if role.name in planner.STATUS_ROLES or role.name in tier_roles or utils.FRANCHISE_ROLE_REGEX.match(role.name)
         )
 
     def unmanaged(self, member: discord.Member) -> frozenset[str]:
@@ -194,6 +187,10 @@ def free_agent(lab: Lab) -> State:
     return State(frozenset({const.LEAGUE_ROLE, lab.tier, const.FREE_AGENT_ROLE, f"{lab.tier}FA"}), "FA")
 
 
+def unsigned_gm(lab: Lab) -> State:
+    return State(frozenset({const.LEAGUE_ROLE, const.GM_ROLE, lab.tier, lab.franchise_role}), LAB_PREFIX)
+
+
 @dataclass(frozen=True)
 class Scenario:
     start: Callable[[Lab], State]
@@ -201,6 +198,7 @@ class Scenario:
     end: Callable[[Lab], State]
     nickname_refused: bool = False
     needs_owner: bool = False
+    gm: bool = False
 
 
 SCENARIOS = {
@@ -211,6 +209,9 @@ SCENARIOS = {
     "no-change": Scenario(draft_eligible, Status.DRAFT_ELIGIBLE, draft_eligible),
     "nick-forbidden": Scenario(fresh, Status.DRAFT_ELIGIBLE, draft_eligible, nickname_refused=True, needs_owner=True),
     "nick-outranked": Scenario(fresh, Status.DRAFT_ELIGIBLE, draft_eligible, nickname_refused=True),
+    "fa-gm": Scenario(free_agent, Status.FREE_AGENT, unsigned_gm, gm=True),
+    "rostered-gm": Scenario(rostered, Status.ROSTERED, unsigned_gm, gm=True),
+    "gm-to-rostered": Scenario(unsigned_gm, Status.ROSTERED, rostered),
 }
 
 
@@ -286,7 +287,14 @@ async def sync(guild: discord.Guild, fetch_member: Callable[[], Awaitable[discor
                 writer.member_visited()
             started = time.perf_counter()
             try:
-                await roles.update_league_player_discord(guild=guild, player=member, league_player=row, tiers=tiers, agm_franchise=None)
+                await roles.update_league_player_discord(
+                    guild=guild,
+                    player=member,
+                    league_player=row,
+                    tiers=tiers,
+                    gm_franchise=lab.gm_franchise(member) if scenario.gm else None,
+                    agm_franchise=None,
+                )
             except (discord.HTTPException, ValueError, AttributeError) as exc:
                 error = f"{type(exc).__name__}: {exc}"
             wall_s = time.perf_counter() - started

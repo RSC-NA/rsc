@@ -12,7 +12,6 @@ from rsc.enums import Status
 from rsc.exceptions import NotFoundError, RscException
 from rsc.franchises import FranchiseMixIn
 from rsc.logs import GuildLogAdapter
-from rsc.transactions.roles import update_league_player_discord
 from rsc.utils import utils
 
 logger = logging.getLogger("rsc.admin.agm")
@@ -263,22 +262,8 @@ class AdminAGMMixIn(AdminMixIn):
         # someone happened to run a sync.
         sync_failed: str | None = None
         try:
-            plist = await self.players(guild, discord_id=agm.id, limit=1)
-            tiers = await self.tiers(guild)
-            default_roles = await self._get_welcome_roles(guild)
-        except RscException as exc:
-            return await interaction.followup.send(embed=ApiExceptionErrorEmbed(exc), ephemeral=True)
-
-        try:
-            await update_league_player_discord(
-                guild=guild,
-                player=agm,
-                league_player=plist[0] if plist else None,
-                tiers=tiers,
-                default_roles=default_roles,
-                agm_franchise=None,
-            )
-        except (ValueError, AttributeError) as exc:
+            await self.sync_member(guild, agm)
+        except (RscException, ValueError, AttributeError) as exc:
             # The API record is already gone, so report rather than abort: the
             # AGM role still has to come off.
             log.warning(f"Unable to fully sync {agm.id} after AGM removal: {exc}", guild=guild)
