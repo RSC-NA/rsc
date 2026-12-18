@@ -484,6 +484,23 @@ class RSC(
             ephemeral=True,
         )
 
+    @RSCSettingsMixIn.rsc_settings.command(name="disconnect", description="Clear the RSC API key and web address for this server.")
+    @bot_owner_required()
+    async def _rsc_disconnect(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return
+
+        await self.store.settings.update(GuildSettings, interaction.guild.id, lambda s: s.replace(api_key=None, api_url=None))
+        await interaction.response.send_message(
+            embed=SuccessEmbed(
+                description=(
+                    "RSC API key and web address have been cleared. "
+                    "The bot will make no RSC API calls in this server until `/rsc setup` runs again."
+                ),
+            ),
+            ephemeral=True,
+        )
+
     @RSCSettingsMixIn.rsc_settings.command(name="modmailbot", description="Configure the ModMail bot players are directed to.")
     @bot_owner_required()
     @app_commands.describe(member="The ModMail bot's Discord account")
@@ -518,14 +535,13 @@ class RSC(
         if not settings.modmail_bot:
             modmail_str = f"{modmail_str} (default)"
 
-        # Find league name if it is configured/exists
-        league = None
-        if self.bot.api.league_id(guild.id):
-            league = await self.league(guild)
-
         league_str = "Not Configured"
-        if league:
-            league_str = league.name
+        if self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id):
+            league = await self.league(guild)
+            if league:
+                league_str = league.name
+        elif settings.league:
+            league_str = f"{settings.league} (API not configured)"
 
         settings_embed = discord.Embed(
             title="RSC API Settings",
