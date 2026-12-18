@@ -61,107 +61,82 @@ def _mock_channel():
     return channel
 
 
-@pytest.fixture
-def agm_role():
-    return MagicMock(spec=discord.Role)
-
-
 class TestClearFormerAgms:
-    async def test_strips_role_and_channel_access_for_each_agm(self, agm_role):
-        """`transfer_franchise` drops the AGM rows server side and the API has no
-        discord side effects, so the bot owns this half of the cleanup."""
+    async def test_syncs_each_agm_and_removes_their_channel_access(self):
+        """`transfer_franchise` drops the AGM rows server side, so the shared sync takes the AGM role off."""
         first, second = _guild_member(111), _guild_member(222)
         guild = _mock_guild_with({111: first, 222: second})
         channel = _mock_channel()
-        mixin = _create_mixin()
+        mixin = _create_mixin(sync_member=AsyncMock())
 
-        cleared, unresolved = await mixin._clear_former_agms(
-            guild,
-            [_agm_entry(111), _agm_entry(222)],
-            agm_role=agm_role,
-            tchannel=channel,
-            exclude=set(),
+        cleared, unresolved, failed = await mixin._clear_former_agms(
+            guild, [_agm_entry(111), _agm_entry(222)], tchannel=channel, exclude=set()
         )
 
-        assert cleared == [first, second]
-        assert unresolved == []
-        first.remove_roles.assert_awaited_once_with(agm_role, reason="Franchise was transferred to a new GM")
-        second.remove_roles.assert_awaited_once_with(agm_role, reason="Franchise was transferred to a new GM")
-        assert channel.set_permissions.await_count == 2
+        assert (cleared, unresolved, failed) == ([first, second], [], [])
+        assert [c.args for c in mixin.sync_member.await_args_list] == [(guild, first), (guild, second)]
+        first.remove_roles.assert_not_awaited()
         assert [c.args[0] for c in channel.set_permissions.await_args_list] == [first, second]
         assert all(c.kwargs["overwrite"] is None for c in channel.set_permissions.await_args_list)
 
-    async def test_leaves_roster_state_alone(self, agm_role):
-        """A transfer does not change roster membership, so an AGM who is also
-        rostered keeps their franchise role and prefix."""
+    async def test_a_failed_sync_is_reported_and_channel_access_still_goes(self):
         member = _guild_member(111)
         guild = _mock_guild_with({111: member})
-        mixin = _create_mixin()
+        channel = _mock_channel()
+        mixin = _create_mixin(sync_member=AsyncMock(side_effect=ValueError("role missing")))
 
-        await mixin._clear_former_agms(guild, [_agm_entry(111)], agm_role=agm_role, tchannel=_mock_channel(), exclude=set())
+        cleared, _, failed = await mixin._clear_former_agms(guild, [_agm_entry(111)], tchannel=channel, exclude=set())
 
-        # Exactly one call, carrying only the AGM role
-        member.remove_roles.assert_awaited_once_with(agm_role, reason="Franchise was transferred to a new GM")
-        member.edit.assert_not_called()
+        assert cleared == [member]
+        assert failed == [member]
+        channel.set_permissions.assert_awaited_once()
 
-    async def test_excludes_the_incoming_gm(self, agm_role):
-        """The new GM may have been an AGM of this same franchise. The transfer
-        already strips their AGM role and grants them the GM overwrite, so
-        clearing them here would undo that."""
+    async def test_excludes_the_incoming_gm(self):
+        """The new GM may have been an AGM of this same franchise. The transfer syncs them as GM and grants
+        them the GM overwrite, so clearing them here would undo that."""
         new_gm, other = _guild_member(111), _guild_member(222)
         guild = _mock_guild_with({111: new_gm, 222: other})
         channel = _mock_channel()
-        mixin = _create_mixin()
+        mixin = _create_mixin(sync_member=AsyncMock())
 
-        cleared, _ = await mixin._clear_former_agms(
-            guild,
-            [_agm_entry(111), _agm_entry(222)],
-            agm_role=agm_role,
-            tchannel=channel,
-            exclude={111},
-        )
+        cleared, _, _ = await mixin._clear_former_agms(guild, [_agm_entry(111), _agm_entry(222)], tchannel=channel, exclude={111})
 
         assert cleared == [other]
-        new_gm.remove_roles.assert_not_awaited()
+        assert [c.args for c in mixin.sync_member.await_args_list] == [(guild, other)]
         assert [c.args[0] for c in channel.set_permissions.await_args_list] == [other]
 
-    async def test_reports_agms_who_left_the_server(self, agm_role):
+    async def test_reports_agms_who_left_the_server(self):
         """Their API record is gone either way. Reporting them lets the operator
         confirm rather than silently assuming the cleanup was complete."""
         present = _guild_member(111)
         guild = _mock_guild_with({111: present})
-        mixin = _create_mixin()
+        mixin = _create_mixin(sync_member=AsyncMock())
         gone = _agm_entry(999, rsc_name="Departed")
 
-        cleared, unresolved = await mixin._clear_former_agms(
-            guild,
-            [_agm_entry(111), gone],
-            agm_role=agm_role,
-            tchannel=_mock_channel(),
-            exclude=set(),
-        )
+        cleared, unresolved, _ = await mixin._clear_former_agms(guild, [_agm_entry(111), gone], tchannel=_mock_channel(), exclude=set())
 
         assert cleared == [present]
         assert unresolved == [gone]
 
-    async def test_removes_roles_even_without_a_transaction_channel(self, agm_role):
+    async def test_syncs_even_without_a_transaction_channel(self):
         """A missing channel must not strand them holding the AGM role."""
         member = _guild_member(111)
         guild = _mock_guild_with({111: member})
-        mixin = _create_mixin()
+        mixin = _create_mixin(sync_member=AsyncMock())
 
-        cleared, _ = await mixin._clear_former_agms(guild, [_agm_entry(111)], agm_role=agm_role, tchannel=None, exclude=set())
+        cleared, _, _ = await mixin._clear_former_agms(guild, [_agm_entry(111)], tchannel=None, exclude=set())
 
         assert cleared == [member]
-        member.remove_roles.assert_awaited_once()
+        mixin.sync_member.assert_awaited_once_with(guild, member)
 
-    async def test_no_agms_is_a_no_op(self, agm_role):
+    async def test_no_agms_is_a_no_op(self):
         guild = _mock_guild_with({})
         channel = _mock_channel()
-        mixin = _create_mixin()
+        mixin = _create_mixin(sync_member=AsyncMock())
 
-        assert await mixin._clear_former_agms(guild, [], agm_role=agm_role, tchannel=channel, exclude=set()) == ([], [])
+        assert await mixin._clear_former_agms(guild, [], tchannel=channel, exclude=set()) == ([], [], [])
         channel.set_permissions.assert_not_awaited()
+        mixin.sync_member.assert_not_awaited()
 
 
 FRANCHISE = "The Ocean"
@@ -195,31 +170,35 @@ def _transaction_channel():
     return channel
 
 
-def _transfer_mixin(guild, channel, settings):
-    before = MagicMock(id=7, agms=[], gm=None)
+def _transfer_mixin(guild, channel, settings, *, old_gm_id=None, agms=(), sync_member=None):
+    before = MagicMock(id=7, agms=list(agms), gm=MagicMock(discord_id=old_gm_id) if old_gm_id else None)
     after = MagicMock(prefix="OCE")
     after.name = FRANCHISE
     after.gm.rsc_name = "NewGM"
     return _create_mixin(
+        bot=MagicMock(),
         store=MemoryStore(guild.id, settings),
         franchises=AsyncMock(return_value=[before]),
         transfer_franchise=AsyncMock(return_value=after),
         get_franchise_transaction_channel=AsyncMock(return_value=channel),
+        sync_member=AsyncMock() if sync_member is None else sync_member,
     )
 
 
 @pytest.fixture
 def transfer_discord(staff: Staff):
-    """Confirm the transfer prompt and stub the role lookups, so the tests are about the channel post."""
+    """Confirm the transfer prompt and stub the role lookups. Yields the patched `utils`."""
     with patch("rsc.admin.franchise.utils") as utils:
         franchise_role = MagicMock(spec=discord.Role)
         franchise_role.edit = AsyncMock()
         utils.franchise_role_from_name = AsyncMock(return_value=franchise_role)
+        utils.rename_role = AsyncMock()
         for getter in ("get_gm_role", "get_free_agent_role", "get_agm_role", "get_captain_role"):
             setattr(utils, getter, AsyncMock(return_value=MagicMock(spec=discord.Role)))
+        utils.get_former_gm_role = AsyncMock(return_value=MagicMock(spec=discord.Role))
         utils.franchise_role_from_disord_member = AsyncMock(return_value=None)
         utils.format_discord_prefix = AsyncMock(return_value="OCE | NewGM")
-        yield
+        yield utils
 
 
 def _final_card(interaction) -> str:
@@ -311,6 +290,80 @@ class TestTransferWelcomeMessage:
         assert "**Welcome Message**\nCould not post in <#555>: Missing Permissions" in card
 
 
+OLD_GM_ID = 205418426045063168
+
+
+@pytest.mark.usefixtures("transfer_discord")
+class TestTransferSync:
+    """The transfer hands both GMs to the shared member sync instead of editing their roles itself."""
+
+    async def test_renames_the_franchise_role_then_syncs_the_new_gm(self, transfer_discord):
+        guild = _mock_guild_with({})
+        order = MagicMock()
+        frole = transfer_discord.franchise_role_from_name.return_value
+        order.attach_mock(transfer_discord.rename_role, "rename")
+        sync = AsyncMock()
+        order.attach_mock(sync, "sync")
+        mixin = _transfer_mixin(guild, _transaction_channel(), AdminSettings(), sync_member=sync)
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, _transfer_interaction(guild), FRANCHISE, gm)
+
+        assert [name for name, *_ in order.mock_calls] == ["rename", "sync"]
+        transfer_discord.rename_role.assert_awaited_once_with(mixin.bot, frole, f"{FRANCHISE} (NewGM)")
+        sync.assert_awaited_once_with(guild, gm)
+        gm.add_roles.assert_not_awaited()
+        gm.edit.assert_not_awaited()
+
+    async def test_the_old_gm_gets_former_gm_then_is_synced_from_their_row(self, transfer_discord):
+        old_gm = _guild_member(OLD_GM_ID)
+        old_gm.roles = []
+        old_gm.add_roles = AsyncMock()
+        old_gm.edit = AsyncMock()
+        guild = _mock_guild_with({OLD_GM_ID: old_gm})
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(guild, channel, AdminSettings(), old_gm_id=OLD_GM_ID)
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, _transfer_interaction(guild), FRANCHISE, gm)
+
+        old_gm.add_roles.assert_awaited_once_with(transfer_discord.get_former_gm_role.return_value)
+        assert [c.args for c in mixin.sync_member.await_args_list] == [(guild, gm), (guild, old_gm)]
+        old_gm.remove_roles.assert_not_awaited()
+        old_gm.edit.assert_not_awaited()
+        channel.set_permissions.assert_any_await(old_gm, overwrite=None)
+
+    async def test_former_agms_are_synced_and_listed(self):
+        agm = _guild_member(222)
+        guild = _mock_guild_with({222: agm})
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(guild, channel, AdminSettings(), agms=[_agm_entry(222)])
+        interaction = _transfer_interaction(guild)
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, _new_gm())
+
+        mixin.sync_member.assert_any_await(guild, agm)
+        channel.set_permissions.assert_any_await(agm, overwrite=None, reason="Franchise was transferred to a new GM")
+        assert f"**AGMs Removed**\n- {agm.mention}" in _final_card(interaction)
+
+    async def test_a_failed_sync_is_reported_and_the_gm_still_gets_the_channel_and_welcome(self):
+        guild = _mock_guild_with({})
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(
+            guild, channel, AdminSettings(gm_transfer_message="Welcome"), sync_member=AsyncMock(side_effect=ValueError("no role"))
+        )
+        interaction = _transfer_interaction(guild)
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, gm)
+
+        channel.set_permissions.assert_any_await(gm, overwrite=GM_CHANNEL_OVERWRITE)
+        channel.send.assert_awaited_once()
+        card = _final_card(interaction)
+        assert "## Franchise Transferred" in card
+        assert f"**Discord Sync**\nCould not sync {gm.mention}." in card
+
+
 class TestTransferMessageCommand:
     def test_registered_under_admin_franchise(self):
         cmds = subcommands(AdminFranchiseMixIn._franchise)
@@ -359,6 +412,7 @@ class TestFranchiseRebrand:
         frole = MagicMock(spec=discord.Role, members=[])
         frole.edit = AsyncMock()
         monkeypatch.setattr("rsc.admin.franchise.utils.franchise_role_from_name", AsyncMock(return_value=frole))
+        monkeypatch.setattr("rsc.admin.franchise.utils.rename_role", AsyncMock())
 
         modal = MagicMock(spec=FranchiseRebrandModal)
         modal.wait = AsyncMock(return_value=False)
@@ -370,6 +424,7 @@ class TestFranchiseRebrand:
         monkeypatch.setattr("rsc.admin.franchise.FranchiseRebrandModal", MagicMock(return_value=modal))
 
         mixin = _create_mixin(
+            bot=MagicMock(),
             franchises=AsyncMock(return_value=[fdata]),
             tiers=AsyncMock(return_value=[MagicMock(id=1, position=1)]),
             rebrand_franchise=AsyncMock(return_value=MagicMock(prefix="NN")),
@@ -569,6 +624,57 @@ class TestFranchiseDelete:
         mixin._process_franchise_delete.assert_awaited_once_with(interaction, "Hex Systems")
 
 
+class TestProcessFranchiseDelete:
+    """The kept delete flow hands every affected member to the shared sync before the franchise role goes."""
+
+    async def test_syncs_each_player_and_the_old_gm_before_deleting_the_franchise_role(self, monkeypatch, staff: Staff):
+        player, old_gm = _guild_member(111), _guild_member(222)
+        for m in (player, old_gm):
+            m.add_roles = AsyncMock()
+            m.edit = AsyncMock()
+            m.roles = []
+        guild = _mock_guild_with({111: player, 222: old_gm})
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.guild = guild
+        interaction.response.defer = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        interaction.edit_original_response = AsyncMock()
+
+        frole = MagicMock(spec=discord.Role)
+        frole.delete = AsyncMock()
+        former_gm = MagicMock(spec=discord.Role)
+        monkeypatch.setattr("rsc.admin.franchise.utils.franchise_role_from_name", AsyncMock(return_value=frole))
+        monkeypatch.setattr("rsc.admin.franchise.utils.get_former_gm_role", AsyncMock(return_value=former_gm))
+
+        team = MagicMock(tier="Elite", players=[MagicMock(discord_id=111)])
+        team.name = "Hex Bolts"
+        fdata = MagicMock(id=7, gm=MagicMock(discord_id=222), teams=[team])
+        fdata.name = "Hex Systems"
+        order = MagicMock()
+        sync = AsyncMock()
+        order.attach_mock(sync, "sync")
+        order.attach_mock(frole.delete, "delete_role")
+        mixin = _create_mixin(
+            franchises=AsyncMock(return_value=[MagicMock(id=7)]),
+            franchise_by_id=AsyncMock(return_value=fdata),
+            delete_franchise=AsyncMock(),
+            _franchise_cache={},
+            _team_cache={},
+            _trans_channel=AsyncMock(return_value=None),
+            sync_member=sync,
+        )
+
+        await mixin._process_franchise_delete(interaction, "Hex Systems")
+
+        old_gm.add_roles.assert_awaited_once_with(former_gm)
+        assert sorted(c.args[1].id for c in sync.await_args_list) == [111, 222]
+        assert [name for name, *_ in order.mock_calls] == ["sync", "sync", "delete_role"]
+        player.add_roles.assert_not_awaited()
+        player.edit.assert_not_awaited()
+        old_gm.remove_roles.assert_not_awaited()
+        old_gm.edit.assert_not_awaited()
+
+
 class TestFranchiseCreate:
     @pytest.fixture
     def gm(self):
@@ -617,7 +723,7 @@ class TestFranchiseCreate:
     def _staff(self, staff: Staff):
         return staff
 
-    async def run(self, guild, gm, monkeypatch, *, existing_channel=None):
+    async def run(self, guild, gm, monkeypatch, *, existing_channel=None, sync_member=None):
         monkeypatch.setattr("rsc.admin.franchise.utils.remove_prefix", AsyncMock(return_value="Nick"))
         franchise = MagicMock()
         franchise.gm.rsc_name = "Nick"
@@ -627,6 +733,7 @@ class TestFranchiseCreate:
             get_franchise_transaction_channel_name=AsyncMock(return_value="hex-systems-transactions"),
             _trans_role=AsyncMock(return_value=None),
             store=MemoryStore(guild.id, AdminSettings(gm_transfer_message="Welcome aboard.")),
+            sync_member=AsyncMock() if sync_member is None else sync_member,
         )
         interaction = self._interaction(guild)
 
@@ -638,32 +745,55 @@ class TestFranchiseCreate:
         frole.name = "Hex Systems (Nick)"
         guild = self._guild(gm_role, frole)
 
-        interaction = await self.run(guild, gm, monkeypatch)
+        sync = AsyncMock()
+
+        interaction = await self.run(guild, gm, monkeypatch, sync_member=sync)
 
         guild.create_role.assert_not_awaited()
-        gm.add_roles.assert_awaited_once_with(frole, gm_role)
+        sync.assert_awaited_once_with(guild, gm)
+        gm.add_roles.assert_not_awaited()
+        gm.edit.assert_not_awaited()
         assert "## Franchise Created" in _final_card(interaction)
 
     @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
     async def test_cancel_or_timeout_creates_nothing(self, gm, gm_role, monkeypatch, staff: Staff, choice):
         staff.choice = choice
         guild = self._guild(gm_role)
+        sync = AsyncMock()
 
-        await self.run(guild, gm, monkeypatch)
+        await self.run(guild, gm, monkeypatch, sync_member=sync)
 
         guild.create_role.assert_not_awaited()
         guild.create_text_channel.assert_not_awaited()
-        gm.add_roles.assert_not_awaited()
+        sync.assert_not_awaited()
 
     async def test_creates_the_franchise_role_when_missing(self, gm, gm_role, monkeypatch):
         guild = self._guild(gm_role)
         new_role = MagicMock(spec=discord.Role)
         guild.create_role.return_value = new_role
 
-        await self.run(guild, gm, monkeypatch)
+        order = MagicMock()
+        order.attach_mock(guild.create_role, "create_role")
+        sync = AsyncMock()
+        order.attach_mock(sync, "sync")
 
-        guild.create_role.assert_awaited_once()
-        gm.add_roles.assert_awaited_once_with(new_role, gm_role)
+        await self.run(guild, gm, monkeypatch, sync_member=sync)
+
+        assert [name for name, *_ in order.mock_calls] == ["create_role", "sync"]
+        sync.assert_awaited_once_with(guild, gm)
+
+    async def test_a_failed_sync_is_reported_and_the_transaction_channel_still_opens(self, gm, gm_role, monkeypatch):
+        guild = self._guild(gm_role)
+        existing = self._channel("hex-systems-transactions", MagicMock(spec=discord.CategoryChannel), guild.events)
+
+        interaction = await self.run(
+            guild, gm, monkeypatch, existing_channel=existing, sync_member=AsyncMock(side_effect=ValueError("no role"))
+        )
+
+        card = _final_card(interaction)
+        assert "## Franchise Created" in card
+        assert f"**Discord Sync**\nCould not sync {gm.mention}." in card
+        assert guild.events == [("grant", gm, GM_CHANNEL_OVERWRITE), ("send", f"{gm.mention}\n\nWelcome aboard.")]
 
     async def test_creates_the_transaction_channel_beside_the_others_then_lets_the_gm_in_and_welcomes_them(self, gm, gm_role, monkeypatch):
         transactions = MagicMock(spec=discord.CategoryChannel)

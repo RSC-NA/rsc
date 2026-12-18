@@ -74,6 +74,12 @@ def rebrand_length_errors(prefix: str, teams: list[str]) -> list[str]:
     return errors
 
 
+def _sync_failure_lines(members: list[discord.Member]) -> list[str]:
+    if not members:
+        return []
+    return ["\n**Discord Sync**", f"Could not sync {', '.join(m.mention for m in members)}. Run `/admin sync member` on them."]
+
+
 class AdminFranchiseMixIn(AdminMixIn):
     def __init__(self):
         log.debug("Initializing AdminMixIn:Franchise")
@@ -543,7 +549,7 @@ class AdminFranchiseMixIn(AdminMixIn):
                 ephemeral=True,
             )
 
-        await frole.edit(name=f"{rebrand_modal.name} ({new_fdata.gm.rsc_name})")
+        await utils.rename_role(self.bot, frole, f"{rebrand_modal.name} ({new_fdata.gm.rsc_name})")
 
         # Update all prefix
         try:
@@ -596,9 +602,9 @@ class AdminFranchiseMixIn(AdminMixIn):
         """Confirm, delete the franchise in the API, then clean up Discord.
 
         Unused until the API can delete franchises; see `FRANCHISE_DELETE_SUPPORTED`.
-        Releases the franchise's players to free agency, strips the GM's roles and
-        prefix, deletes the franchise role, and drops the franchise and its teams
-        from the autocomplete caches.
+        Syncs the franchise's players and its GM through the shared member sync,
+        posts a release card for each player, deletes the franchise role, and drops
+        the franchise and its teams from the autocomplete caches.
         """
         guild = interaction.guild
         if not guild:
@@ -681,83 +687,65 @@ class AdminFranchiseMixIn(AdminMixIn):
             if t.name and t.name in team_cache:
                 team_cache.remove(t.name)
 
-        # Roles
-        fa_role = await utils.get_free_agent_role(guild)
-        gm_role = await utils.get_gm_role(guild)
-        former_gm_role = await utils.get_former_gm_role(guild)
         frole = await utils.franchise_role_from_name(guild, fdata.name)
-
-        # Transaction Channel
         tchan = await self._trans_channel(guild)
+        sync_failed: list[discord.Member] = []
 
-        # Edit GM
-        gm = None
-        if fdata.gm and fdata.gm.discord_id:
-            gm = guild.get_member(fdata.gm.discord_id)
+        # The API released the players, so the shared sync gives each one their free agent state.
+        for t in fdata.teams or []:
+            tier = t.tier
+            if not tier:
+                log.error(f"Team {t.name} in franchise {fdata.name} has no tier assigned. Skipping...", guild=guild)
+                continue
+
+            for p in t.players or []:
+                m = guild.get_member(p.discord_id)
+                if not m:
+                    continue
+
+                if not await self._sync_after_franchise_change(guild, m):
+                    sync_failed.append(m)
+                if tchan:
+                    # The same release card as a cut. The franchise is gone, so there's no GM to name.
+                    card = TransactionCard(
+                        move=f"RELEASED · {tier}",
+                        name=discord.utils.escape_markdown(p.name or m.display_name),
+                        summary=f"leaves **{discord.utils.escape_markdown(t.name or 'Unknown team')}** · "
+                        f"{discord.utils.escape_markdown(fdata.name)}",
+                        player_id=m.id,
+                        colour=await utils.tier_color_by_name(guild, tier),
+                        banner=utils.transaction_banner(TransactionType.CUT),
+                        created_at=discord.utils.utcnow(),
+                        logo=await utils.fa_img_path_from_tier(tier, tiny=True),
+                    )
+                    view, files = card.render()
+                    await tchan.send(
+                        view=view,
+                        files=files,
+                        allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True),
+                    )
+
+        gm = guild.get_member(fdata.gm.discord_id) if fdata.gm and fdata.gm.discord_id else None
         if gm:
-            await gm.remove_roles(gm_role)
-            await gm.add_roles(former_gm_role)
+            await gm.add_roles(await utils.get_former_gm_role(guild))
+            if not await self._sync_after_franchise_change(guild, gm):
+                sync_failed.append(gm)
 
-        # Edit roles and prefix
-        if fdata.teams:
-            for t in fdata.teams:
-                tier = t.tier
-
-                if not tier:
-                    log.error(f"Team {t.name} in franchise {fdata.name} has no tier assigned. Skipping...", guild=guild)
-                    continue
-                tier_fa_role = await utils.get_tier_fa_role(guild, tier)
-
-                # Not sure why these types are `list[Player|None] | None`
-                if not t.players:
-                    continue
-
-                for p in t.players:
-                    m = guild.get_member(p.discord_id)
-                    if not m:
-                        continue
-
-                    await utils.give_fa_prefix(m)
-                    await m.add_roles(fa_role, tier_fa_role)
-                    if tchan:
-                        # The same release card as a cut. The franchise is gone, so there's no GM to name.
-                        card = TransactionCard(
-                            move=f"RELEASED · {tier}",
-                            name=discord.utils.escape_markdown(p.name or m.display_name),
-                            summary=f"leaves **{discord.utils.escape_markdown(t.name or 'Unknown team')}** · "
-                            f"{discord.utils.escape_markdown(fdata.name)}",
-                            player_id=m.id,
-                            colour=await utils.tier_color_by_name(guild, tier),
-                            banner=utils.transaction_banner(TransactionType.CUT),
-                            created_at=discord.utils.utcnow(),
-                            logo=await utils.fa_img_path_from_tier(tier, tiny=True),
-                        )
-                        view, files = card.render()
-                        await tchan.send(
-                            view=view,
-                            files=files,
-                            allowed_mentions=discord.AllowedMentions(everyone=False, roles=False, users=True),
-                        )
-
-        # Don't give FA prefix to non-playing GM
-        if gm and not gm.display_name.startswith("FA |"):
-            new_nick = await utils.remove_prefix(gm)
-            await gm.edit(nick=new_nick)
-
-        # Delete role
+        # Deleted after the syncs, which strip it from every member by name.
         if frole:
             log.debug(f"Deleting franchise role: {frole.name}")
             await frole.delete(reason="Franchise has been deleted")
         else:
             log.error(f"Unable to find franchise role: {fdata.name}", guild=guild)
 
-        # Send result
+        deleted = f"**{franchise}** has been successfully deleted. All players have been sent to free agency."
         await interaction.edit_original_response(
             view=ResultView(
                 title="Franchise Deleted",
-                description=f"**{franchise}** has been successfully deleted. All players have been sent to free agency.",
+                description="\n".join([deleted, *_sync_failure_lines(sync_failed)]),
                 colour=discord.Colour.green(),
-            )
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
         )
 
     @_franchise.command(name="create", description="Create a new franchise in the league")
@@ -790,9 +778,8 @@ class AdminFranchiseMixIn(AdminMixIn):
         if not create_view.result:
             return
 
-        # GM role
-        gm_role = discord.utils.get(guild.roles, name=const.GM_ROLE)
-        if not gm_role:
+        # Checked before the API call, so a missing role can't leave a franchise without its GM state.
+        if not discord.utils.get(guild.roles, name=const.GM_ROLE):
             return await interaction.edit_original_response(
                 view=ResultView(title="Error", description="General Manager role not found in guild.", colour=discord.Colour.red())
             )
@@ -823,17 +810,14 @@ class AdminFranchiseMixIn(AdminMixIn):
         else:
             log.debug("Franchise role already exists. Reusing it.")
 
-        await gm.add_roles(frole, gm_role)
-
-        # Update GM Prefix
-        gm_name = await utils.remove_prefix(gm)
-        await gm.edit(nick=f"{prefix} | {gm_name}")
+        synced = await self._sync_after_franchise_change(guild, gm)
 
         channel = await self._open_transaction_channel(guild, name, gm)
+        created = f"**Name**: {name}\n**GM**: {gm.mention}\n\n**Transaction Channel**\n{channel}"
         await interaction.edit_original_response(
             view=ResultView(
                 title="Franchise Created",
-                description=f"**Name**: {name}\n**GM**: {gm.mention}\n\n**Transaction Channel**\n{channel}",
+                description="\n".join([created, *_sync_failure_lines([] if synced else [gm])]),
                 colour=discord.Colour.green(),
             ),
             allowed_mentions=discord.AllowedMentions.none(),
@@ -863,32 +847,39 @@ class AdminFranchiseMixIn(AdminMixIn):
             return f"{tchannel.mention}\nCould not give the GM access: {exc.text or exc.status}"
         return f"{tchannel.mention}\n{welcome or 'The GM could already see it.'}"
 
+    async def _sync_after_franchise_change(self, guild: discord.Guild, member: discord.Member) -> bool:
+        """Sync one member through the shared member sync. Returns False if it failed.
+
+        The franchise change is already recorded in the API when this runs, so a
+        failure is logged and reported on the card rather than aborting the command.
+        """
+        try:
+            await self.sync_member(guild, member)
+        except (RscException, ValueError, AttributeError, discord.HTTPException):
+            log.exception(f"Unable to sync {member.id} after a franchise change", guild=guild)
+            return False
+        return True
+
     async def _clear_former_agms(
         self,
         guild: discord.Guild,
         agms: list["FranchiseGM"],
         *,
-        agm_role: discord.Role,
         tchannel: discord.TextChannel | None,
         exclude: set[int],
-    ) -> tuple[list[discord.Member], list["FranchiseGM"]]:
-        """Strip Discord AGM state for members the API just removed.
+    ) -> tuple[list[discord.Member], list["FranchiseGM"], list[discord.Member]]:
+        """Sync the members the API just removed as AGMs, and take away their transaction channel access.
 
-        `transfer_franchise` clears a franchise's AGMs server side -- an AGM is
-        the outgoing GM's appointee, and carrying them over would hand the
-        incoming GM a front office they did not pick. The API has no Discord
-        side effects at all now, so the bot owns the other half of that.
+        `transfer_franchise` clears a franchise's AGMs server side, because an AGM
+        is the outgoing GM's appointee. The shared sync then takes the AGM role off
+        and applies whatever their player row says.
 
-        Mirrors `/admin agm remove`: the AGM role and the transaction channel
-        overwrite go, and nothing else. Franchise role and prefix are roster
-        state, which a transfer does not change -- an AGM who is also rostered
-        keeps both, and one who is not is left for the operator to look at.
-
-        Returns `(cleared, unresolved)`, where `unresolved` are entries that no
-        longer map to a guild member.
+        Returns `(cleared, unresolved, sync_failed)`. `unresolved` are entries that
+        no longer map to a guild member.
         """
         cleared: list[discord.Member] = []
         unresolved: list[FranchiseGM] = []
+        sync_failed: list[discord.Member] = []
 
         for entry in agms:
             if entry.discord_id in exclude:
@@ -900,13 +891,14 @@ class AdminFranchiseMixIn(AdminMixIn):
                 unresolved.append(entry)
                 continue
 
-            log.info(f"Clearing AGM discord state for {member.id} after franchise transfer", guild=guild)
-            await member.remove_roles(agm_role, reason="Franchise was transferred to a new GM")
+            log.info(f"Syncing former AGM {member.id} after franchise transfer", guild=guild)
+            if not await self._sync_after_franchise_change(guild, member):
+                sync_failed.append(member)
             if tchannel:
                 await tchannel.set_permissions(member, overwrite=None, reason="Franchise was transferred to a new GM")
             cleared.append(member)
 
-        return cleared, unresolved
+        return cleared, unresolved, sync_failed
 
     @_franchise.command(name="transfermessage", description="Configure the message posted to a new GM after a transfer")
     async def _franchise_transfer_message(self, interaction: discord.Interaction):
@@ -984,100 +976,47 @@ class AdminFranchiseMixIn(AdminMixIn):
         if not frole:
             return await fail(f"Franchise was transferred to {gm.mention} but franchise role was not found.")
 
-        # Get GM role
-        gm_role = await utils.get_gm_role(guild)
-        if not gm_role:
-            return await fail(f"Franchise was transferred to {gm.mention} but GM role was not found.")
-
-        # Get FA role
-        fa_role = await utils.get_free_agent_role(guild)
-        if not fa_role:
-            return await fail(f"Franchise was transferred to {gm.mention} but FA role was not found.")
-
-        # Get AGM role
-        agm_role = await utils.get_agm_role(guild)
-        if not agm_role:
-            return await fail(f"Franchise was transferred to {gm.mention} but AGM role was not found.")
-
-        # Get captain role
-        captain_role = await utils.get_captain_role(guild)
-        if not captain_role:
-            return await fail(f"Franchise was transferred to {gm.mention} but Captain role was not found.")
-
-        # Update franchise role to new GM
-        log.debug("Updating Franchise Role")
+        # The role name carries the GM's RSC name, and the sync finds the franchise
+        # role by that name, so rename it before syncing anyone.
         if not f.gm:
             msg = f"Franchise was transferred to {gm.mention} but the API returned no GM. Franchise role must be renamed manually."
             return await fail(msg)
 
-        await frole.edit(name=f"{f.name} ({f.gm.rsc_name})")
+        await utils.rename_role(self.bot, frole, f"{f.name} ({f.gm.rsc_name})")
 
-        # Remove old franchise role from new GM if it exist
-        new_gm_old_frole = await utils.franchise_role_from_disord_member(gm)
-        if new_gm_old_frole:
-            await gm.remove_roles(new_gm_old_frole)
+        sync_failed: list[discord.Member] = []
+        if not await self._sync_after_franchise_change(guild, gm):
+            sync_failed.append(gm)
 
-        # Update new GM roles and name
-        log.debug(f"Adding GM role to {gm.id}")
-        await gm.add_roles(gm_role, frole, reason="Promoted to GM")
-        await gm.remove_roles(fa_role, captain_role, agm_role, reason="Promoted to GM")
-        await gm.edit(nick=await utils.format_discord_prefix(gm, prefix=f.prefix))
-
-        # Remove TierFA role if it exists on new GM
-        for role in gm.roles:
-            log.debug(f"GM Role: {role.name}")
-            if role.name.endswith("FA"):
-                log.debug(f"Removing new GM tier FA role: {role}")
-                await gm.remove_roles(role, reason="Promoted to GM")
-                break
-
-        # Get old gm discord reference
         old_gm = None
-        if fdata.gm and fdata.gm.discord_id:
+        if fdata.gm and fdata.gm.discord_id and fdata.gm.discord_id != gm.id:
             old_gm = guild.get_member(fdata.gm.discord_id)
 
-        # Update old GM roles and name
         if old_gm:
             former_gm_role = await utils.get_former_gm_role(guild)
-            if former_gm_role and former_gm_role not in old_gm.roles:
+            if former_gm_role not in old_gm.roles:
                 await old_gm.add_roles(former_gm_role)
-
-            await old_gm.remove_roles(frole, gm_role, captain_role, reason="Removed from GM")
-            await old_gm.edit(
-                nick=f"FA | {await utils.remove_prefix(old_gm)}",
-                reason="Removed from GM",
-            )
-
-            # Fetch tier and add tier FA roles
-            old_gm_plist = await self.players(guild, discord_id=old_gm.id, limit=1)
-            if old_gm_plist:
-                old_gm_lp = old_gm_plist.pop(0)
-                if old_gm_lp.tier and old_gm_lp.tier.name:
-                    await old_gm.add_roles(fa_role, reason="Removed from GM")
-                    old_gm_tier = old_gm_lp.tier.name
-                    log.debug(f"Old GM Tier: {old_gm_tier}")
-                    old_gm_tierfa_role = await utils.get_tier_fa_role(guild, old_gm_tier)
-                    log.debug(f"Old GM Tier Role: {old_gm_tierfa_role}")
-                    await old_gm.add_roles(old_gm_tierfa_role, reason="Removed from GM")
+            if not await self._sync_after_franchise_change(guild, old_gm):
+                sync_failed.append(old_gm)
 
         tchannel = await self.get_franchise_transaction_channel(guild, franchise)
 
-        # The API dropped the franchise's AGMs as part of the transfer, so clear
-        # the matching discord state. The new GM is excluded: their AGM role is
-        # already handled above, and their channel overwrite is set below.
-        cleared_agms, unresolved_agms = await self._clear_former_agms(
+        # The API dropped the franchise's AGMs as part of the transfer. The new GM
+        # is excluded: they were synced as GM above, and their overwrite is set below.
+        cleared_agms, unresolved_agms, agms_failed = await self._clear_former_agms(
             guild,
             former_agms,
-            agm_role=agm_role,
             tchannel=tchannel,
             exclude={gm.id},
         )
+        sync_failed += agms_failed
 
         if not tchannel:
-            return await fail(
+            no_channel = (
                 f"**{franchise}** has been transferred to {gm.mention} but could not find transaction channel. "
-                "AGM roles were removed, but their channel permissions must be cleared manually."
+                "Former AGMs were synced, but their channel permissions must be cleared manually."
             )
+            return await fail("\n".join([no_channel, *_sync_failure_lines(sync_failed)]))
 
         # Update transaction channel permissions
         await tchannel.set_permissions(gm, overwrite=GM_CHANNEL_OVERWRITE)
@@ -1088,12 +1027,12 @@ class AdminFranchiseMixIn(AdminMixIn):
             f"**{franchise}** has been transferred to {gm.mention}",
             f"\n**Welcome Message**\n{await self._post_gm_welcome(guild, tchannel, gm)}",
         ]
-        # Surface the AGMs, since the incoming GM has to decide who to re-appoint
-        # and a non-playing former AGM may still be carrying a franchise prefix.
+        # Surface the AGMs, since the incoming GM has to decide who to re-appoint.
         if cleared_agms:
             lines += ["\n**AGMs Removed**", *(f"- {m.mention}" for m in cleared_agms)]
         if unresolved_agms:
             lines += ["\n**AGMs Removed (not in server)**", *(f"- `{a.discord_id}` ({a.rsc_name or 'Unknown'})" for a in unresolved_agms)]
+        lines += _sync_failure_lines(sync_failed)
 
         await interaction.edit_original_response(
             view=ResultView(title="Franchise Transferred", description="\n".join(lines), colour=discord.Colour.green()),
