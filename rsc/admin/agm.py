@@ -276,6 +276,7 @@ class AdminAGMMixIn(AdminMixIn):
                 league_player=plist[0] if plist else None,
                 tiers=tiers,
                 default_roles=default_roles,
+                gm_franchise=None,
                 agm_franchise=None,
             )
         except (ValueError, AttributeError) as exc:

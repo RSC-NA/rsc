@@ -19,13 +19,13 @@ STATUS_ROLES = frozenset(
         const.CAPTAIN_ROLE,
         const.SUBBED_OUT_ROLE,
         const.AGM_ROLE,
+        const.GM_ROLE,
     }
 )
 
 
 class NoRow(Enum):
     NON_PLAYING = auto()
-    NON_PLAYING_GM = auto()
 
 
 class SeatSource(Enum):
@@ -102,7 +102,6 @@ RULES: dict[Status | NoRow, Rule] = {
     Status.IR: INACTIVE_RESERVE,
     Status.AGMIR: INACTIVE_RESERVE,
     Status.UNSIGNED_GM: UNSIGNED_GM,
-    NoRow.NON_PLAYING_GM: NON_PLAYING_GM,
     Status.FREE_AGENT: FREE_AGENT,
     Status.PERM_FA: PERM_FA,
     Status.WAIVERS: WAIVERS,
@@ -176,15 +175,20 @@ def plan_member(
     rule = RULES[standing]
     if not rule.in_league:
         row = None
-    if rule.seat is SeatSource.GM:
+    if gm:
+        # Being a GM is a fact from the franchise list, not a status. Off a
+        # roster, every status plans the way an Unsigned GM does.
         agm = None
+        if rule.seat is not SeatSource.ROSTER:
+            rule = UNSIGNED_GM if rule.in_league else NON_PLAYING_GM
     seat = _seat(rule, row, agm, gm)
 
     roles = (set(member.roles) - (STATUS_ROLES - rule.untouched)) | rule.gives
 
+    if gm:
+        roles.add(const.GM_ROLE)
     if agm:
         roles |= {const.AGM_ROLE, const.LEAGUE_ROLE}
-        roles.discard(const.GM_ROLE)
     if row and row.captain and rule.seat is SeatSource.ROSTER:
         roles.add(const.CAPTAIN_ROLE)
     if row and row.subbed_out and rule.seat is not SeatSource.GM:

@@ -100,7 +100,7 @@ class TestNonPlayingAgmReconcile:
         so once that was gone nothing could bring any of it back."""
         member.roles = []
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise())
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise())
 
         assert set(member.roles) == {guild_roles.agm, guild_roles.league, guild_roles.franchise}
         assert member.display_name == "OCE | nickm"
@@ -109,7 +109,7 @@ class TestNonPlayingAgmReconcile:
     async def test_keeps_state_an_agm_already_has(self, mock_guild, member, guild_roles):
         member.roles = [guild_roles.agm, guild_roles.league, guild_roles.franchise]
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise())
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise())
 
         assert set(member.roles) == {guild_roles.agm, guild_roles.league, guild_roles.franchise}
 
@@ -118,7 +118,7 @@ class TestNonPlayingAgmReconcile:
         member.roles = [guild_roles.agm, guild_roles.other_franchise]
         monkeypatch.setattr(roles.utils, "franchise_role_list_from_disord_member", AsyncMock(return_value=[guild_roles.other_franchise]))
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise())
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise())
 
         assert guild_roles.other_franchise not in member.roles
         assert guild_roles.franchise in member.roles
@@ -128,7 +128,7 @@ class TestNonPlayingAgmReconcile:
         member.display_name = "OCE | nickm"
         member.roles = []
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise())
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise())
 
         assert guild_roles.former_player not in member.roles
 
@@ -137,7 +137,9 @@ class TestNonPlayingAgmReconcile:
         role name to build. The AGM still gets their roles and prefix."""
         roles.utils.franchise_role_from_model = AsyncMock(side_effect=AttributeError("no GM"))
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise(gm=None))
+        await roles.update_nonplaying_discord(
+            guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise(gm=None)
+        )
 
         role_from_name = roles.utils.franchise_role_from_name
         assert isinstance(role_from_name, AsyncMock)
@@ -153,7 +155,7 @@ class TestNonPlayingAgmReconcile:
         roles.utils.franchise_role_from_name = AsyncMock(return_value=None)
         monkeypatch.setattr(roles.utils, "franchise_role_list_from_disord_member", AsyncMock(return_value=[guild_roles.other_franchise]))
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise())
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise())
 
         assert guild_roles.other_franchise in member.roles
 
@@ -162,7 +164,7 @@ class TestNonPlayingAgmReconcile:
         report the retire as failed after the API mutation already landed."""
         too_long = _franchise(rsc_name="a name far too long for discord to take")
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=too_long)
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=too_long)
 
         assert set(member.roles) == {guild_roles.agm, guild_roles.league, guild_roles.franchise}
         assert member.display_name == "nickm"
@@ -170,7 +172,9 @@ class TestNonPlayingAgmReconcile:
     async def test_falls_back_to_display_name_when_api_has_no_rsc_name(self, mock_guild, member, guild_roles):
         member.display_name = "FA | nickm"
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=_franchise(rsc_name=None))
+        await roles.update_nonplaying_discord(
+            guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=_franchise(rsc_name=None)
+        )
 
         assert member.display_name == "OCE | nickm"
 
@@ -183,7 +187,7 @@ class TestNonPlayingNonAgm:
         member.roles = [guild_roles.agm, guild_roles.league, guild_roles.franchise]
         monkeypatch.setattr(roles.utils, "franchise_role_list_from_disord_member", AsyncMock(return_value=[guild_roles.franchise]))
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=None)
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=None)
 
         assert member.roles == [guild_roles.former_player]
         assert member.display_name == "nickm"
@@ -194,7 +198,7 @@ class TestNonPlayingNonAgm:
         member.roles = []
         monkeypatch.setattr(roles.utils, "franchise_role_list_from_disord_member", AsyncMock(return_value=[]))
 
-        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], agm_franchise=None)
+        await roles.update_nonplaying_discord(guild=mock_guild, member=member, tiers=[], gm_franchise=None, agm_franchise=None)
 
         assert guild_roles.former_player in member.roles
 
@@ -202,7 +206,7 @@ class TestNonPlayingNonAgm:
         member = sync_member(sync_guild(), held=[const.LEAGUE_ROLE], nick="FA | ")
 
         with pytest.raises(ValueError, match="Empty"):
-            await roles.update_nonplaying_discord(guild=member.guild, member=member, tiers=TIERS, agm_franchise=None)
+            await roles.update_nonplaying_discord(guild=member.guild, member=member, tiers=TIERS, gm_franchise=None, agm_franchise=None)
 
         assert role_names(member) == {const.FORMER_PLAYER_ROLE}
         assert member.display_name == "FA | "
@@ -239,6 +243,7 @@ class TestRosteredAgm:
             player=member,
             league_player=self._league_player(),
             tiers=[],
+            gm_franchise=None,
             agm_franchise=_franchise(),
         )
 
@@ -248,7 +253,7 @@ class TestRosteredAgm:
         member.roles = [guild_roles.agm]
 
         await roles.update_rostered_discord(
-            guild=mock_guild, player=member, league_player=self._league_player(), tiers=[], agm_franchise=None
+            guild=mock_guild, player=member, league_player=self._league_player(), tiers=[], gm_franchise=None, agm_franchise=None
         )
 
         assert guild_roles.agm not in member.roles
@@ -263,6 +268,7 @@ class TestRosteredAgm:
             player=member,
             league_player=self._league_player(status=status),
             tiers=[],
+            gm_franchise=None,
             agm_franchise=None,
         )
 
@@ -276,6 +282,7 @@ class TestRosteredAgm:
             player=member,
             league_player=self._league_player(status=Status.ROSTERED),
             tiers=[],
+            gm_franchise=None,
             agm_franchise=None,
         )
 
@@ -287,7 +294,12 @@ class TestDraftEligible:
         member = sync_member(sync_guild(), held=[const.LEAGUE_ROLE, const.PERM_FA_WAITING_ROLE], nick="PFW | nickm")
 
         await roles.update_league_player_discord(
-            guild=member.guild, player=member, league_player=league_player(Status.DRAFT_ELIGIBLE), tiers=TIERS, agm_franchise=None
+            guild=member.guild,
+            player=member,
+            league_player=league_player(Status.DRAFT_ELIGIBLE),
+            tiers=TIERS,
+            gm_franchise=None,
+            agm_franchise=None,
         )
 
         held = role_names(member)
@@ -301,7 +313,7 @@ class TestDispatcher:
         monkeypatch.setattr(roles, "update_nonplaying_discord", sync)
         f = _franchise()
 
-        await roles.update_league_player_discord(guild=mock_guild, player=member, agm_franchise=f)
+        await roles.update_league_player_discord(guild=mock_guild, player=member, gm_franchise=None, agm_franchise=f)
 
         assert sync.await_args is not None
         assert sync.await_args.kwargs["agm_franchise"] is f
@@ -314,7 +326,7 @@ class TestDispatcher:
         lp.status = status
         f = _franchise()
 
-        await roles.update_league_player_discord(guild=mock_guild, player=member, league_player=lp, agm_franchise=f)
+        await roles.update_league_player_discord(guild=mock_guild, player=member, league_player=lp, gm_franchise=None, agm_franchise=f)
 
         assert sync.await_args is not None
         assert sync.await_args.kwargs["agm_franchise"] is f

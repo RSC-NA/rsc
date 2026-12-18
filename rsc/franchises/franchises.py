@@ -28,11 +28,22 @@ log = logging.getLogger("rsc.franchises")
 
 
 @dataclass(frozen=True)
+class StaffSeats:
+    """The franchises one member is GM or AGM of, or `None` for each."""
+
+    gm: FranchiseList | None
+    agm: FranchiseList | None
+
+
+@dataclass(frozen=True)
 class FranchiseStaff:
     """A league's GMs and AGMs, each keyed by discord ID to their franchise."""
 
     gms: dict[int, FranchiseList]
     agms: dict[int, FranchiseList]
+
+    def seats(self, discord_id: int) -> StaffSeats:
+        return StaffSeats(gm=self.gms.get(discord_id), agm=self.agms.get(discord_id))
 
 
 class FranchiseMixIn(RSCMixIn):
@@ -346,9 +357,9 @@ class FranchiseMixIn(RSCMixIn):
 
         return memberships[0]
 
-    async def agm_franchise_map(self, guild: discord.Guild) -> dict[int, FranchiseList]:
-        """Every AGM in the league, keyed by discord ID. See `franchise_staff`."""
-        return (await self.franchise_staff(guild)).agms
+    async def staff_of(self, guild: discord.Guild, discord_id: int) -> StaffSeats:
+        """The franchises one member is GM or AGM of, from one franchise list request."""
+        return (await self.franchise_staff(guild)).seats(discord_id)
 
     async def franchise_staff(self, guild: discord.Guild) -> FranchiseStaff:
         """Every GM and AGM in the league, keyed by discord ID.

@@ -30,6 +30,7 @@ from .sync_fakes import (
     ROLE_NAMES,
     TIERS,
     agm_franchise,
+    gm_franchise,
     discord_requests,
     forbidden,
     forget_writes,
@@ -446,7 +447,7 @@ async def sync(member: MagicMock, status: Status | None, *, agm: bool = False, n
         player=member,
         league_player=league_player(status, name=name) if status else None,
         tiers=TIERS,
-        franchise=agm_franchise(),
+        gm_franchise=gm_franchise() if status is Status.UNSIGNED_GM else None,
         agm_franchise=agm_franchise() if agm else None,
     )
 
@@ -541,7 +542,9 @@ class TestRoleFunctionsSendOneRequest:
         franchise = agm_franchise()
         franchise.agms = [FranchiseGM(rsc_name="a name far too long for discord to take", discord_id=member.id)]
 
-        await update_league_player_discord(guild=guild, player=member, league_player=None, tiers=TIERS, agm_franchise=franchise)
+        await update_league_player_discord(
+            guild=guild, player=member, league_player=None, tiers=TIERS, gm_franchise=None, agm_franchise=franchise
+        )
 
         assert role_names(member) == {const.LEAGUE_ROLE, const.AGM_ROLE, OCEAN_ROLE}
         assert member.display_name == "nickm"

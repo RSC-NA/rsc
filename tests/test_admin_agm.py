@@ -4,6 +4,7 @@ import discord
 import pytest
 
 from rsc import const
+from rsc.franchises.franchises import FranchiseStaff
 from rsc.admin.agm import AdminAGMMixIn
 from rsc.admin.sync import AdminSyncMixIn
 from rsc.db import AdminSettings
@@ -464,7 +465,7 @@ STATUS_TAG = {Status.PERM_FA: "PFA", Status.PERMFA_W: "PFW", Status.DRAFT_ELIGIB
 
 async def _sync(member, status, franchise):
     await roles.update_league_player_discord(
-        guild=member.guild, player=member, league_player=league_player(status), tiers=TIERS, agm_franchise=franchise
+        guild=member.guild, player=member, league_player=league_player(status), tiers=TIERS, gm_franchise=None, agm_franchise=franchise
     )
 
 
@@ -532,7 +533,7 @@ class TestStatusSyncCommandsKeepAnAgm:
             AdminSyncMixIn,
             tiers=AsyncMock(return_value=TIERS),
             paged_players=rows,
-            agm_franchise_map=AsyncMock(return_value={MEMBER_ID: agm_franchise()}),
+            franchise_staff=AsyncMock(return_value=FranchiseStaff(gms={}, agms={MEMBER_ID: agm_franchise()})),
         )
         interaction = sync_interaction(member.guild)
         with patch("rsc.admin.sync.ConfirmSyncView") as confirm:

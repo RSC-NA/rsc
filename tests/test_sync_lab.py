@@ -125,6 +125,9 @@ class TestScenarios:
             ("de-to-rostered", {const.LEAGUE_ROLE, "Elite", DESERT_ROLE}, "LAB | nickm", {"edit": 1}),
             ("rostered-to-fa", {const.LEAGUE_ROLE, "Elite", const.FREE_AGENT_ROLE, "EliteFA"}, "FA | nickm", {"edit": 1}),
             ("no-change", {const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Elite"}, "DE | nickm", {}),
+            ("fa-gm", {const.LEAGUE_ROLE, const.GM_ROLE, "Elite", DESERT_ROLE}, "LAB | nickm", {"edit": 1}),
+            ("rostered-gm", {const.LEAGUE_ROLE, const.GM_ROLE, "Elite", DESERT_ROLE}, "LAB | nickm", {"edit": 1}),
+            ("gm-to-rostered", {const.LEAGUE_ROLE, "Elite", DESERT_ROLE}, "LAB | nickm", {"edit": 1}),
         ],
     )
     async def test_a_scenario_ends_in_its_expected_state_in_at_most_one_request(self, guild, name, roles, nick, requests):
@@ -173,27 +176,28 @@ class TestScenarios:
         assert outcome.summary_requests == {"edit": 1}
 
     async def test_roles_the_lab_does_not_manage_are_reported_and_survive_the_sync(self, guild):
-        member = sync_member(guild, held=[const.GM_ROLE])
-        member.roles = [guild.default_role, *member.roles, sync_role("Server Booster", 3)]
+        member = sync_member(guild)
+        member.roles = [guild.default_role, sync_role("Server Booster", 3), sync_role(const.MUTED_ROLE, 4)]
 
         outcome = await self._play(guild, member, lab.SCENARIOS["fresh-to-de"])
 
         assert outcome.matches
-        assert outcome.start_other_roles == outcome.final_other_roles == {const.GM_ROLE, "Server Booster"}
+        assert outcome.start_other_roles == outcome.final_other_roles == {"Server Booster", const.MUTED_ROLE}
 
     async def test_a_sync_that_drops_a_role_the_lab_does_not_manage_fails_the_scenario(self, guild):
-        member = sync_member(guild, held=[const.GM_ROLE])
+        member = sync_member(guild)
+        member.roles = [sync_role("Server Booster", 3)]
         applied = member.edit.side_effect
 
-        async def drops_the_gm_role(*, roles, **fields):
-            await applied(roles=[role for role in roles if role.name != const.GM_ROLE], **fields)
+        async def drops_the_booster_role(*, roles, **fields):
+            await applied(roles=[role for role in roles if role.name != "Server Booster"], **fields)
 
-        member.edit.side_effect = drops_the_gm_role
+        member.edit.side_effect = drops_the_booster_role
 
         outcome = await self._play(guild, member, lab.SCENARIOS["fresh-to-de"])
 
         assert not outcome.matches
-        assert (outcome.start_other_roles, outcome.final_other_roles) == ({const.GM_ROLE}, set())
+        assert (outcome.start_other_roles, outcome.final_other_roles) == ({"Server Booster"}, set())
 
     async def test_a_member_the_bot_does_not_outrank_keeps_their_nickname_and_role_and_gets_the_roles(self, guild):
         member = sync_member(guild, nick="nickm", nickname_refused=True)

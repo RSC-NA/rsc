@@ -104,6 +104,7 @@ async def test_agm_tag_that_does_not_fit_is_reported_after_the_roles_are_written
             player=synced,
             league_player=league_player(Status.FREE_AGENT, name=name),
             tiers=TIERS,
+            gm_franchise=None,
             agm_franchise=agm_franchise(),
         )
 

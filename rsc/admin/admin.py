@@ -332,7 +332,7 @@ class AdminMixIn(RSCMixIn):
         # Fetched once for the batch rather than per retiree.
         tiers = await self.tiers(guild=guild)
         default_roles = await self._get_welcome_roles(guild)
-        agm_map = await self.agm_franchise_map(guild)
+        staff = await self.franchise_staff(guild)
 
         transactions = cast("TransactionMixIn", self)
         retired_players: list[str] = []
@@ -371,7 +371,8 @@ class AdminMixIn(RSCMixIn):
                         member=member,
                         tiers=tiers,
                         default_roles=default_roles,
-                        agm_franchise=agm_map.get(member.id),
+                        gm_franchise=staff.gms.get(member.id),
+                        agm_franchise=staff.agms.get(member.id),
                     )
 
                 card = await transactions.build_transaction_card(guild=guild, response=result, player_in=player)

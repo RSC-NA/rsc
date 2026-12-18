@@ -2,8 +2,6 @@ from dataclasses import replace
 from typing import NamedTuple
 
 import pytest
-from rscapi.models.franchise_gm import FranchiseGM
-from rscapi.models.franchise_list import FranchiseList
 
 from rsc import const
 from rsc.enums import Status, SubStatus
@@ -28,9 +26,9 @@ from .sync_fakes import (
     ROLE_NAMES,
     TIERS,
     agm_franchise,
-    franchise_list,
     discord_requests,
     forget_writes,
+    gm_franchise,
     league_player,
     role_names,
     sync_guild,
@@ -336,10 +334,6 @@ class TestSubbedOut:
 
     def test_an_unsigned_gm_never_holds_it_whatever_the_row_says(self):
         assert SUBBED_OUT not in plan(Status.UNSIGNED_GM, EVERY_ROLE, row=replace(ROW, subbed_out=True)).final_roles
-
-
-def gm_franchise() -> FranchiseList:
-    return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
 
 
 async def sync(

@@ -39,11 +39,7 @@ from rsc.transactions import planner
 from rsc.transactions.roles import (
     claim_devleague_role,
     member_state,
-    update_draft_eligible_discord,
-    update_free_agent_discord,
     update_league_player_discord,
-    update_nonplaying_discord,
-    update_nonplaying_gm_discord,
 )
 from rsc.transactions.writer import SyncKind, SyncStats, api_pages, api_read, sync_run, waiting_for_staff
 from rsc.utils import utils
@@ -149,44 +145,27 @@ async def plan_nonplaying(guild: discord.Guild, read: LeagueRead) -> NonPlayingS
     return NonPlayingSyncPlan(len(guild.members), targets, losing_prefix)
 
 
-async def sync_league_row(
+async def sync_league_member(
     guild: discord.Guild,
     member: discord.Member,
-    row: "LeaguePlayer",
+    row: "LeaguePlayer | None",
     *,
     tiers: list["Tier"],
     staff: "FranchiseStaff",
+    default_roles: list[discord.Role] | None = None,
     devleague: bool = False,
 ) -> None:
-    gm_franchise = staff.gms.get(member.id)
-    if row.status == Status.UNSIGNED_GM and gm_franchise is None:
-        raise ValueError("They are an unsigned GM, but no franchise in the API has them as GM.")
+    seats = staff.seats(member.id)
     await update_league_player_discord(
         guild=guild,
         player=member,
         league_player=row,
-        franchise=gm_franchise,
         tiers=tiers,
+        default_roles=default_roles,
         devleague=devleague,
-        agm_franchise=staff.agms.get(member.id),
+        gm_franchise=seats.gm,
+        agm_franchise=seats.agm,
     )
-
-
-async def sync_without_row(
-    guild: discord.Guild,
-    member: discord.Member,
-    *,
-    tiers: list["Tier"],
-    staff: "FranchiseStaff",
-    default_roles: list[discord.Role],
-) -> None:
-    gm_franchise = staff.gms.get(member.id)
-    if gm_franchise:
-        await update_nonplaying_gm_discord(guild=guild, player=member, franchise=gm_franchise, tiers=tiers)
-    else:
-        await update_nonplaying_discord(
-            guild=guild, member=member, tiers=tiers, default_roles=default_roles, agm_franchise=staff.agms.get(member.id)
-        )
 
 
 async def _reply(interaction: discord.Interaction, embed: discord.Embed) -> None:
@@ -267,7 +246,7 @@ class AdminSyncMixIn(AdminMixIn):
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
             dev = devleague and await claim_devleague_role(self.store, guild.id, member.id, row)
-            await sync_league_row(guild, member, row, tiers=read.tiers, staff=read.staff, devleague=dev)
+            await sync_league_member(guild, member, row, tiers=read.tiers, staff=read.staff, devleague=dev)
 
         return SyncJob(kind, guild, targets, sync_one, dry_run=dry_run, missing=missing)
 
@@ -277,7 +256,7 @@ class AdminSyncMixIn(AdminMixIn):
         default_roles = await self._get_welcome_roles(guild)
 
         async def sync_one(member: discord.Member, _row: "LeaguePlayer | None") -> None:
-            await sync_without_row(guild, member, tiers=read.tiers, staff=read.staff, default_roles=default_roles)
+            await sync_league_member(guild, member, None, tiers=read.tiers, staff=read.staff, default_roles=default_roles)
 
         return SyncJob(SyncKind.NONPLAYING, guild, plan.targets, sync_one, dry_run=dry_run)
 
@@ -971,10 +950,7 @@ class AdminSyncMixIn(AdminMixIn):
         staff = await api_read(self.franchise_staff(guild))
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer | None") -> None:
-            if row is None or not is_playing(row):
-                await sync_without_row(guild, member, tiers=tiers, staff=staff, default_roles=default_roles)
-            else:
-                await sync_league_row(guild, member, row, tiers=tiers, staff=staff)
+            await sync_league_member(guild, member, row, tiers=tiers, staff=staff, default_roles=default_roles)
 
         return PreparedSync(SyncJob(SyncKind.MEMBER, guild, [(member, row)], sync_one))
 
@@ -997,14 +973,12 @@ class AdminSyncMixIn(AdminMixIn):
             )
             return None
 
-        agm_map = await api_read(self.agm_franchise_map(guild))
+        staff = await api_read(self.franchise_staff(guild))
         rows = [row for status in (Status.FREE_AGENT, Status.PERM_FA) async for row in api_pages(self.paged_players(guild, status=status))]
         targets, missing = members_in_guild(guild, rows)
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
-            await update_free_agent_discord(
-                guild=guild, player=member, league_player=row, tiers=tiers, agm_franchise=agm_map.get(member.id)
-            )
+            await sync_league_member(guild, member, row, tiers=tiers, staff=staff)
 
         return PreparedSync(SyncJob(SyncKind.FREE_AGENT, guild, targets, sync_one, dry_run=dry_run, missing=missing))
 
@@ -1034,13 +1008,11 @@ class AdminSyncMixIn(AdminMixIn):
             )
             return None
 
-        agm_map = await api_read(self.agm_franchise_map(guild))
+        staff = await api_read(self.franchise_staff(guild))
         targets, missing = members_in_guild(guild, rows)
 
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
-            await update_draft_eligible_discord(
-                guild=guild, player=member, league_player=row, tiers=tiers, agm_franchise=agm_map.get(member.id)
-            )
+            await sync_league_member(guild, member, row, tiers=tiers, staff=staff)
 
         return PreparedSync(SyncJob(SyncKind.DRAFT_ELIGIBLE, guild, targets, sync_one, dry_run=dry_run, missing=missing))
 

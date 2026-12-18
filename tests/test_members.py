@@ -18,6 +18,7 @@ from rscapi.models.simple_member import SimpleMember
 from rsc import const
 from rsc.enums import Platform, PlayerType, Referrer, RegionPreference, StaffPositions, Status
 from rsc.exceptions import RscException
+from rsc.franchises.franchises import StaffSeats
 from rsc.members.members import MemberMixIn
 from rsc.members.tracker_links import TrackerLine
 from rsc.members.views.intent import IntentState, IntentToPlayView
@@ -822,8 +823,7 @@ def _intent_mixin(row, **attrs):
         "declare_intent": AsyncMock(return_value=MagicMock()),
         "effective_player": AsyncMock(return_value=row),
         "tiers": AsyncMock(return_value=TIERS),
-        "agm_franchise_of": AsyncMock(return_value=None),
-        "franchises": AsyncMock(return_value=[]),
+        "staff_of": AsyncMock(return_value=StaffSeats(gm=None, agm=None)),
         "_get_welcome_roles": AsyncMock(return_value=[]),
     }
     defaults.update(attrs)
@@ -898,7 +898,9 @@ class TestIntentToPlayFlowSync:
         member = sync_member(sync_guild(), held=[const.GM_ROLE], nick="someone")
         ocean = franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=MEMBER_ID))
 
-        await _declare(_intent_mixin(row, franchises=AsyncMock(return_value=[ocean])), member, returning=row is not None)
+        await _declare(
+            _intent_mixin(row, staff_of=AsyncMock(return_value=StaffSeats(gm=ocean, agm=None))), member, returning=row is not None
+        )
 
         assert {const.GM_ROLE, OCEAN_ROLE} <= role_names(member)
         assert member.display_name == "OCE | someone"

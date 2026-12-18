@@ -28,6 +28,7 @@ from rsc.utils import utils
 from rsc.admin.members import AdminMembersMixIn
 from rsc.embeds import SuccessEmbed
 from rsc.enums import ACTIVE_STATUSES, INACTIVE_STATUSES, PlayerType, StaffPositions, Status, is_inactive_status
+from rsc.franchises.franchises import StaffSeats
 from rsc.transactions import TransactionMixIn
 from rsc.views import ConfirmLayoutView
 
@@ -908,14 +909,13 @@ class TestAdminChangeNameOfAGM:
             change_member_name=AsyncMock(),
             players=AsyncMock(return_value=[_league_player("logixaal", member.id, Status.UNSIGNED_GM)]),
             tiers=AsyncMock(return_value=[]),
-            franchises=AsyncMock(return_value=[franchise]),
-            agm_franchise_of=AsyncMock(return_value=None),
+            staff_of=AsyncMock(return_value=StaffSeats(gm=franchise, agm=None)),
         )
         interaction = _mock_interaction(mock_guild)
         interaction.user = MagicMock(spec=discord.Member)
 
-        async def _sync(*, guild, franchise, **_):
-            await utils.franchise_role_from_model(guild, franchise=franchise)
+        async def _sync(*, guild, gm_franchise, **_):
+            await utils.franchise_role_from_model(guild, franchise=gm_franchise)
 
         with patch("rsc.admin.members.update_league_player_discord", AsyncMock(side_effect=_sync)):
             await command_callback(AdminMembersMixIn._member_changename)(mixin, interaction, member, "logixaal")
