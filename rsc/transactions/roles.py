@@ -262,13 +262,13 @@ def agm_rsc_name(member: discord.Member, franchise: Franchise | FranchiseList) -
 
     Prefers the name the API has on the `agms` entry, the same way the
     non-playing GM sync prefers `franchise.gm.rsc_name`. Falls back to what the
-    current nickname implies, since `rsc_name` is optional on `FranchiseGM` and
-    a missing one is no reason to skip the prefix restore.
+    current nickname implies, since `rsc_name` on `FranchiseGM` can be empty and
+    an empty one is no reason to skip the prefix restore.
     """
     for agm in franchise.agms or []:
         if agm.discord_id == member.id and agm.rsc_name:
             return agm.rsc_name
-    return utils.rsc_name_from_member(member)
+    return utils.name_for_rename(member.display_name)
 
 
 async def agm_franchise_role(guild: discord.Guild, franchise: Franchise | FranchiseList) -> discord.Role | None:
