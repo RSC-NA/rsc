@@ -345,6 +345,7 @@ def _tracker_link(member: Really | None) -> TrackerLink:
     return TrackerLink.model_construct(
         link="https://rocketleague.tracker.network/rocket-league/profile/steam/76561197960409023/overview",
         member=member,
+        name="Mon_ty",
         platform=PlatformEnum.STEAM,
         platform_id="76561197960409023",
         status=TrackerLinksStatus.PULLED,
@@ -412,6 +413,8 @@ class TestTrackersByIdCommand:
         lines = send.kwargs["embed"].description.splitlines()
         assert lines[:2] == [f"**Player:** <@{PLAYER_ID}> · Mon\\_ty", f"**Discord ID:** {PLAYER_ID}"]
         assert "- **Platform:** STEAM" in lines
+        name_line = lines.index("- **Platform Name:** Mon\\_ty")
+        assert lines[name_line + 1] == "- **Platform ID:** 76561197960409023"
         assert send.kwargs["allowed_mentions"].users is False
         buttons = send.kwargs["view"].children
         assert [type(b) for b in buttons] == [PlayerCardButton, PlayerTeamButton, PlayerTrackersButton]

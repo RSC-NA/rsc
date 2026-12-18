@@ -17,6 +17,9 @@ log = GuildLogAdapter(logger)
 
 T = TypeVar("T")
 
+# Member ids listed on a summary line, so a member rewritten on every run shows up in the INFO log.
+CHANGED_IDS_SHOWN = 20
+
 
 class SyncKind(StrEnum):
     NIGHTLY = "nightly"
@@ -25,6 +28,9 @@ class SyncKind(StrEnum):
     MEMBER = "member"
     FREE_AGENT = "freeagent"
     DRAFT_ELIGIBLE = "drafteligible"
+    TRANSACTION_CHANNELS = "transactionchannels"
+    FRANCHISE_ROLES = "franchiseroles"
+    TIERS = "tiers"
 
 
 class Request(StrEnum):
@@ -41,8 +47,9 @@ class SyncStats:
 
     `changed` holds the members the run sent at least one request for.
     `failed` holds the members a request raised for, and the members whose
-    nickname was left out because Discord would refuse it. Both hold member
-    ids, so a member written twice counts once.
+    nickname was left out because Discord would refuse it. The server owner is
+    not one of them: no bot may rename the owner. Both hold member ids, so a
+    member written twice counts once.
     """
 
     kind: SyncKind
@@ -57,10 +64,15 @@ class SyncStats:
 
     def summary(self) -> str:
         requests = {request.value: self.requests[request] for request in Request if self.requests[request]}
+        changed = sorted(self.changed)
+        changed_ids = f"[{', '.join(map(str, changed[:CHANGED_IDS_SHOWN]))}]"
+        if len(changed) > CHANGED_IDS_SHOWN:
+            changed_ids += f" +{len(changed) - CHANGED_IDS_SHOWN} more"
         return (
             f"Sync summary. kind={self.kind.value} visited={self.visited} changed={len(self.changed)} "
             f"requests={requests} failed={len(self.failed)} "
-            f"api_s={self.api_s:.3f} discord_s={self.discord_s:.3f} elapsed_s={self.elapsed_s:.3f}"
+            f"api_s={self.api_s:.3f} discord_s={self.discord_s:.3f} elapsed_s={self.elapsed_s:.3f} "
+            f"changed_ids={changed_ids}"
         )
 
 
@@ -170,11 +182,16 @@ async def apply_member_changes(
 
     A nickname the bot may not write never costs the role changes. They are
     sent without it, in a second request when Discord refused the first, and
-    `NicknameRefusedError` is raised afterwards.
+    `NicknameRefusedError` is raised afterwards. The server owner's nickname is
+    left alone without an error, since no bot may rename the owner.
     """
     held = _held_roles(member)
     kept = [role for role in held if role not in remove]
     roles = kept + [role for role in dict.fromkeys(add) if role not in kept]
+
+    if nick is not None and member.id == member.guild.owner_id:
+        log.debug("Leaving the nickname of the server owner (%d) alone. No bot may rename the owner.", member.id, guild=member.guild)
+        nick = None
 
     edit: _Edit = {}
     if set(roles) != set(held):
@@ -195,7 +212,7 @@ async def apply_member_changes(
         await _send(member, edit)
     if nick is not None:
         _nickname_failed(member)
-        raise NicknameRefusedError("The member owns the server or holds a role that is not below the bot's top role.")
+        raise NicknameRefusedError("The member holds a role that is not below the bot's top role.")
 
 
 async def write_nickname(member: discord.Member, nick: str) -> None:
@@ -210,8 +227,6 @@ def _held_roles(member: discord.Member) -> list[discord.Role]:
 
 def _may_rename(member: discord.Member) -> bool:
     guild = member.guild
-    if member.id == guild.owner_id:
-        return False
     # The cache holds no bot member without a gateway connection, as in scripts/sync_lab.py. Discord's answer decides then.
     me: discord.Member | None = guild.me
     return me is None or member.top_role < me.top_role

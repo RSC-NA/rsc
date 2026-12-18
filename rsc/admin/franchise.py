@@ -13,19 +13,11 @@ from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.modals import FranchiseRebrandModal, GmTransferMessageModal
 from rsc.admin.transaction_channels import INVALID_PREFIX
-from rsc.admin.views import (
-    CreateFranchiseView,
-    DeleteFranchiseView,
-    RebrandFranchiseView,
-    TransferFranchiseView,
-)
 from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
     ErrorEmbed,
     GreenEmbed,
-    LoadingEmbed,
-    OrangeEmbed,
     SuccessEmbed,
     YellowEmbed,
 )
@@ -38,7 +30,7 @@ from rsc.tiers import TierMixIn
 from rsc.transactions.views import TransactionCard
 from rsc.types import RebrandTeamDict
 from rsc.utils import utils
-from rsc.views import LinkButton
+from rsc.views import ConfirmLayoutView, LinkButton, ResultView, api_error_view
 
 if TYPE_CHECKING:
     from rscapi.models.franchise import Franchise
@@ -82,13 +74,10 @@ def rebrand_length_errors(prefix: str, teams: list[str]) -> list[str]:
     return errors
 
 
-def _add_sync_failures(embed: discord.Embed, members: list[discord.Member]) -> None:
-    if members:
-        embed.add_field(
-            name="Discord Sync",
-            value=f"Could not sync {', '.join(m.mention for m in members)}. Run `/admin sync member` on them.",
-            inline=False,
-        )
+def _sync_failure_lines(members: list[discord.Member]) -> list[str]:
+    if not members:
+        return []
+    return ["\n**Discord Sync**", f"Could not sync {', '.join(m.mention for m in members)}. Run `/admin sync member` on them."]
 
 
 class AdminFranchiseMixIn(AdminMixIn):
@@ -464,12 +453,18 @@ class AdminFranchiseMixIn(AdminMixIn):
             else:
                 raise RuntimeError("Franchise team has no name or ID.")
 
-        rebrand_view = RebrandFranchiseView(
+        teams = "\n".join(f"- {r['tier']}: {r['name']}" for r in rebrands)
+        rebrand_view = ConfirmLayoutView(
             rebrand_modal.interaction,
-            old_name=franchise,
-            name=rebrand_modal.name,
-            prefix=rebrand_modal.prefix,
-            teams=rebrands,
+            title="Rebrand Franchise",
+            description=(
+                f"Are you sure you want to rebrand **{franchise}** to the following?\n\n"
+                f"**Name**: {rebrand_modal.name}\n"
+                f"**Prefix**: {rebrand_modal.prefix}\n\n"
+                f"**Teams**\n{teams}"
+            ),
+            working_title="Rebranding Franchise",
+            cancelled_description="You have cancelled rebranding this franchise.",
         )
         await rebrand_view.prompt()
         await rebrand_view.wait()
@@ -477,14 +472,14 @@ class AdminFranchiseMixIn(AdminMixIn):
         if not rebrand_view.result:
             return
 
-        await rebrand_modal.interaction.edit_original_response(embed=LoadingEmbed(), view=None)
-
         # Get franchise role
         frole = await utils.franchise_role_from_name(guild, franchise)
         if not frole:
             log.error(f"Unable to find franchise role for rebrand: {franchise}", guild=guild)
             return await rebrand_modal.interaction.edit_original_response(
-                embed=ErrorEmbed(description="Franchise was rebranded but franchise role was not found.")
+                view=ResultView(
+                    title="Error", description="Franchise was rebranded but franchise role was not found.", colour=discord.Colour.red()
+                )
             )
 
         # Populate TeamRebrand list with new names and team IDs
@@ -504,7 +499,7 @@ class AdminFranchiseMixIn(AdminMixIn):
             new_fdata = await self.rebrand_franchise(guild, id=fdata.id, rebrand=rebrand)
             log.debug(new_fdata)
         except RscException as exc:
-            return await rebrand_modal.interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc), view=None)
+            return await rebrand_modal.interaction.edit_original_response(view=api_error_view(exc))
 
         # Update franchise cache
         if franchise in self._franchise_cache[guild.id]:
@@ -578,8 +573,13 @@ class AdminFranchiseMixIn(AdminMixIn):
                     ephemeral=True,
                 )
 
-        embed = SuccessEmbed(description=f"**{fdata.name}** has been rebranded to **{rebrand_modal.name}**")
-        await rebrand_modal.interaction.edit_original_response(embed=embed, view=None)
+        await rebrand_modal.interaction.edit_original_response(
+            view=ResultView(
+                title="Franchise Rebranded",
+                description=f"**{fdata.name}** has been rebranded to **{rebrand_modal.name}**",
+                colour=discord.Colour.green(),
+            )
+        )
 
     @_franchise.command(name="delete", description="Delete a franchise")
     @app_commands.describe(franchise="Franchise name")
@@ -623,7 +623,16 @@ class AdminFranchiseMixIn(AdminMixIn):
                 ephemeral=True,
             )
 
-        delete_view = DeleteFranchiseView(interaction, name=franchise)
+        delete_view = ConfirmLayoutView(
+            interaction,
+            title="Delete Franchise",
+            description=f"Are you sure you want to delete the following franchise?\n\n**Name**: {franchise}",
+            confirm_label="Delete",
+            confirm_style=discord.ButtonStyle.danger,
+            colour=discord.Colour.red(),
+            working_title="Deleting Franchise",
+            cancelled_description="You have cancelled deleting this franchise.",
+        )
         await delete_view.prompt()
 
         if not fl[0].id:
@@ -662,7 +671,7 @@ class AdminFranchiseMixIn(AdminMixIn):
         try:
             await self.delete_franchise(guild, id=fdata.id)
         except RscException as exc:
-            await interaction.edit_original_response(embed=ApiExceptionErrorEmbed(exc), view=None)
+            await interaction.edit_original_response(view=api_error_view(exc))
             return
 
         # Update caches. The franchise and its teams are gone, so nothing but a
@@ -729,9 +738,15 @@ class AdminFranchiseMixIn(AdminMixIn):
         else:
             log.error(f"Unable to find franchise role: {fdata.name}", guild=guild)
 
-        embed = SuccessEmbed(description=f"**{franchise}** has been successfully deleted. All players have been sent to free agency.")
-        _add_sync_failures(embed, sync_failed)
-        await interaction.edit_original_response(embed=embed, view=None)
+        deleted = f"**{franchise}** has been successfully deleted. All players have been sent to free agency."
+        await interaction.edit_original_response(
+            view=ResultView(
+                title="Franchise Deleted",
+                description="\n".join([deleted, *_sync_failure_lines(sync_failed)]),
+                colour=discord.Colour.green(),
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @_franchise.command(name="create", description="Create a new franchise in the league")
     @app_commands.describe(
@@ -750,7 +765,13 @@ class AdminFranchiseMixIn(AdminMixIn):
         if not guild:
             return
 
-        create_view = CreateFranchiseView(interaction, name, gm)
+        create_view = ConfirmLayoutView(
+            interaction,
+            title="Create Franchise",
+            description=f"Are you sure you want to create the following franchise?\n\n**Name**: {name}\n**GM**: {gm.mention}",
+            working_title="Creating Franchise",
+            cancelled_description="You have cancelled creating a new franchise.",
+        )
         await create_view.prompt()
         await create_view.wait()
 
@@ -759,25 +780,25 @@ class AdminFranchiseMixIn(AdminMixIn):
 
         # Checked before the API call, so a missing role can't leave a franchise without its GM state.
         if not discord.utils.get(guild.roles, name=const.GM_ROLE):
-            return await interaction.edit_original_response(embed=ErrorEmbed(description="General Manager role not found in guild."))
+            return await interaction.edit_original_response(
+                view=ResultView(title="Error", description="General Manager role not found in guild.", colour=discord.Colour.red())
+            )
 
         try:
             log.debug(f"Creating franchise: {name}")
             f: Franchise = await self.create_franchise(guild, name, prefix, gm)
         except RscException as exc:
-            await interaction.edit_original_response(
-                embed=ApiExceptionErrorEmbed(exc),
-                view=None,
-            )
+            await interaction.edit_original_response(view=api_error_view(exc))
             return
 
         # Create franchise role
         if not f.gm:
             await interaction.edit_original_response(
-                embed=ErrorEmbed(
-                    description=f"Franchise **{name}** was created but the API returned no GM. Franchise role was not created."
-                ),
-                view=None,
+                view=ResultView(
+                    title="Error",
+                    description=f"Franchise **{name}** was created but the API returned no GM. Franchise role was not created.",
+                    colour=discord.Colour.red(),
+                )
             )
             return
 
@@ -791,12 +812,16 @@ class AdminFranchiseMixIn(AdminMixIn):
 
         synced = await self._sync_after_franchise_change(guild, gm)
 
-        embed = SuccessEmbed(description="Franchise has been created.")
-        embed.add_field(name="Name", value=name, inline=True)
-        embed.add_field(name="GM", value=gm.mention, inline=True)
-        embed.add_field(name="Transaction Channel", value=await self._open_transaction_channel(guild, name, gm), inline=False)
-        _add_sync_failures(embed, [] if synced else [gm])
-        await interaction.edit_original_response(embed=embed, view=None)
+        channel = await self._open_transaction_channel(guild, name, gm)
+        created = f"**Name**: {name}\n**GM**: {gm.mention}\n\n**Transaction Channel**\n{channel}"
+        await interaction.edit_original_response(
+            view=ResultView(
+                title="Franchise Created",
+                description="\n".join([created, *_sync_failure_lines([] if synced else [gm])]),
+                colour=discord.Colour.green(),
+            ),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     async def _open_transaction_channel(self, guild: discord.Guild, franchise: str, gm: discord.Member) -> str:
         """Give a new franchise its transaction channel and let the GM in, as the channel sync would.
@@ -902,39 +927,39 @@ class AdminFranchiseMixIn(AdminMixIn):
         if not guild:
             return
 
-        transfer_view = TransferFranchiseView(interaction, franchise=franchise, gm=gm)
+        transfer_view = ConfirmLayoutView(
+            interaction,
+            title="Transfer Franchise",
+            description=(
+                f"Are you sure you want to transfer the following franchise?\n\n**Franchise**: {franchise}\n**New GM**: {gm.mention}"
+            ),
+            working_title="Transferring Franchise",
+            working_description="Please wait while the GM transfer is processed...",
+            cancelled_description="You have cancelled transferring franchise.",
+        )
         await transfer_view.prompt()
         # Fetch franchise data during view
         fl = await self.franchises(guild, name=franchise)
         await transfer_view.wait()
 
-        if not fl:
-            return await interaction.edit_original_response(
-                embed=ErrorEmbed(description="No franchises found with the name **{franchise}**")
-            )
-        if len(fl) > 1:
-            return await interaction.edit_original_response(
-                embed=ErrorEmbed(description="Multiple franchises found with the name **{franchise}**")
-            )
-
         if not transfer_view.result:
             return
-        log.debug("GM transfer confirmed.")
 
-        # Display working screen
-        await interaction.edit_original_response(
-            embed=YellowEmbed(
-                title="Transferring Franchise",
-                description="Please wait while the GM transfer is processed...",
-            ),
-            view=None,
-        )
+        async def fail(description: str) -> None:
+            await interaction.edit_original_response(
+                view=ResultView(title="Error", description=description, colour=discord.Colour.red()),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+
+        if not fl:
+            return await fail(f"No franchises found with the name **{franchise}**")
+        if len(fl) > 1:
+            return await fail(f"Multiple franchises found with the name **{franchise}**")
+        log.debug("GM transfer confirmed.")
 
         fdata = fl.pop()
         if not fdata.id:
-            return await interaction.edit_original_response(
-                embed=ErrorEmbed(description="API did not return a franchise ID attached to franchise data.")
-            )
+            return await fail("API did not return a franchise ID attached to franchise data.")
 
         # Captured before the transfer: the API clears these server side, so the
         # response can no longer tell us who they were.
@@ -944,23 +969,18 @@ class AdminFranchiseMixIn(AdminMixIn):
             log.debug(f"Transferring {franchise} to {gm.id}")
             f: Franchise = await self.transfer_franchise(guild, fdata.id, gm)
         except RscException as exc:
-            return await interaction.edit_original_response(
-                embed=ApiExceptionErrorEmbed(exc),
-                view=None,
-            )
+            return await interaction.edit_original_response(view=api_error_view(exc))
 
         # Get franchise role
         frole = await utils.franchise_role_from_name(guild, franchise)
         if not frole:
-            return await interaction.edit_original_response(
-                embed=ErrorEmbed(description=f"Franchise was transferred to {gm.mention} but franchise role was not found.")
-            )
+            return await fail(f"Franchise was transferred to {gm.mention} but franchise role was not found.")
 
         # The role name carries the GM's RSC name, and the sync finds the franchise
         # role by that name, so rename it before syncing anyone.
         if not f.gm:
             msg = f"Franchise was transferred to {gm.mention} but the API returned no GM. Franchise role must be renamed manually."
-            return await interaction.edit_original_response(embed=ErrorEmbed(description=msg))
+            return await fail(msg)
 
         await utils.rename_role(self.bot, frole, f"{f.name} ({f.gm.rsc_name})")
 
@@ -992,36 +1012,29 @@ class AdminFranchiseMixIn(AdminMixIn):
         sync_failed += agms_failed
 
         if not tchannel:
-            embed = OrangeEmbed(
-                description=(
-                    f"**{franchise}** has been transferred to {gm.mention} but could not find transaction channel. "
-                    "Former AGMs were synced, but their channel permissions must be cleared manually."
-                )
+            no_channel = (
+                f"**{franchise}** has been transferred to {gm.mention} but could not find transaction channel. "
+                "Former AGMs were synced, but their channel permissions must be cleared manually."
             )
-            _add_sync_failures(embed, sync_failed)
-            return await interaction.followup.send(embed=embed)
+            return await fail("\n".join([no_channel, *_sync_failure_lines(sync_failed)]))
 
         # Update transaction channel permissions
         await tchannel.set_permissions(gm, overwrite=GM_CHANNEL_OVERWRITE)
         if old_gm:
             await tchannel.set_permissions(old_gm, overwrite=None)
 
-        embed = SuccessEmbed(description=f"**{franchise}** has been transferred to {gm.mention}")
-        embed.add_field(name="Welcome Message", value=await self._post_gm_welcome(guild, tchannel, gm), inline=False)
-
+        lines = [
+            f"**{franchise}** has been transferred to {gm.mention}",
+            f"\n**Welcome Message**\n{await self._post_gm_welcome(guild, tchannel, gm)}",
+        ]
         # Surface the AGMs, since the incoming GM has to decide who to re-appoint.
         if cleared_agms:
-            embed.add_field(
-                name="AGMs Removed",
-                value="\n".join(f"- {m.mention}" for m in cleared_agms),
-                inline=False,
-            )
+            lines += ["\n**AGMs Removed**", *(f"- {m.mention}" for m in cleared_agms)]
         if unresolved_agms:
-            embed.add_field(
-                name="AGMs Removed (not in server)",
-                value="\n".join(f"- `{a.discord_id}` ({a.rsc_name or 'Unknown'})" for a in unresolved_agms),
-                inline=False,
-            )
-        _add_sync_failures(embed, sync_failed)
+            lines += ["\n**AGMs Removed (not in server)**", *(f"- `{a.discord_id}` ({a.rsc_name or 'Unknown'})" for a in unresolved_agms)]
+        lines += _sync_failure_lines(sync_failed)
 
-        await interaction.edit_original_response(embed=embed, view=None)
+        await interaction.edit_original_response(
+            view=ResultView(title="Franchise Transferred", description="\n".join(lines), colour=discord.Colour.green()),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )

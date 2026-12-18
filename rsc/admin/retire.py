@@ -7,7 +7,6 @@ from discord import app_commands
 
 from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.models import DepartedReport
-from rsc.admin.views import ConfirmRetireView
 from rsc.db import AdminSettings
 from rsc.embeds import (
     ApiExceptionErrorEmbed,
@@ -23,6 +22,7 @@ from rsc.exceptions import RscException
 from rsc.llm.agent.budget import USAGE_RETENTION, usage_day
 from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
+from rsc.views import ConfirmLayoutView
 
 logger = logging.getLogger("rsc.admin.retire")
 log = GuildLogAdapter(logger)
@@ -220,6 +220,16 @@ class AdminRetireMixIn(AdminMixIn):
             return f"{status} - {team} ({franchise})"
         return str(status)
 
+    def _departed_sections(self, report: DepartedReport) -> list[tuple[str, str]]:
+        """The Departed and Could Not Verify lists that have anyone in them, each capped with a count of the rest."""
+        sections: list[tuple[str, str]] = []
+        if report.departed:
+            departed = [f"<@{pid}> `{pid}` - {report.labels.get(pid, 'Unknown')}" for pid in report.departed]
+            sections.append(("Departed", self._format_truncated_list(departed)))
+        if report.lookup_failed:
+            sections.append(("Could Not Verify", self._format_truncated_list([f"`{pid}`" for pid in report.lookup_failed])))
+        return sections
+
     def build_departed_embed(self, guild: discord.Guild, report: DepartedReport) -> discord.Embed:
         if report.aborted:
             embed = ErrorEmbed(
@@ -245,18 +255,8 @@ class AdminRetireMixIn(AdminMixIn):
             ),
         )
 
-        if report.departed:
-            embed.add_field(
-                name="Departed",
-                value=self._format_truncated_list([f"<@{pid}> `{pid}` - {report.labels.get(pid, 'Unknown')}" for pid in report.departed]),
-                inline=False,
-            )
-        if report.lookup_failed:
-            embed.add_field(
-                name="Could Not Verify",
-                value=self._format_truncated_list([f"`{pid}`" for pid in report.lookup_failed]),
-                inline=False,
-            )
+        for name, value in self._departed_sections(report):
+            embed.add_field(name=name, value=value, inline=False)
 
         embed.set_footer(text=f"{guild.name} - departed player audit")
         return embed
@@ -294,14 +294,29 @@ class AdminRetireMixIn(AdminMixIn):
         if not report.departed:
             return await interaction.followup.send(embed=self.build_departed_embed(guild, report), ephemeral=True)
 
-        preview = self.build_departed_embed(guild, report)
-
         if not apply:
+            preview = self.build_departed_embed(guild, report)
             preview.set_footer(text="Dry run. Re-run with apply: True to retire these players.")
             return await interaction.followup.send(embed=preview, ephemeral=True)
 
-        confirm = ConfirmRetireView(interaction, count=len(report.departed))
-        await confirm.prompt(embed=preview)
+        count = len(report.departed)
+        sections = "".join(f"\n\n**{name}**\n{value}" for name, value in self._departed_sections(report))
+        confirm = ConfirmLayoutView(
+            interaction,
+            title="Retire Departed Players",
+            description=(
+                f"**{count}** active league player(s) are no longer in the server out of **{report.total_active}** checked. "
+                "These were missed by the automatic retirement on leave, usually because the bot was offline when they left."
+                f"{sections}\n\n"
+                f"You are about to retire **{count}** player(s) in the API because they are no longer in this server. "
+                "Each will be announced in the transaction channel.\n\n"
+                "**Are you sure you want to do this?**"
+            ),
+            working_title=f"Retiring {count} Player(s)",
+            cancelled_title="Retirement Cancelled",
+            cancelled_description="No players were retired.",
+        )
+        await confirm.prompt()
         await confirm.wait()
         if not confirm.result:
             return None

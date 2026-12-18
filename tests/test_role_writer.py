@@ -203,25 +203,25 @@ class TestNicknameTheBotMayNotWrite:
     async def test_the_owner_gets_the_roles_and_no_nickname_in_the_request(self, guild, member):
         guild.owner_id = member.id
 
-        with sync_run(SyncKind.PLAYERS, guild) as stats, pytest.raises(NicknameRefusedError):
+        with sync_run(SyncKind.PLAYERS, guild) as stats:
             await apply_member_changes(member, add=[role(guild, "Premier")], nick="OCE | nickm")
 
         (sent,) = member.edit.await_args_list
         assert "nick" not in sent.kwargs
         assert "Premier" in role_names(member)
         assert stats.requests == {Request.EDIT: 1}
-        assert stats.failed == {member.id}
+        assert stats.failed == set()
 
-    async def test_the_owner_with_only_a_nickname_to_change_costs_no_request(self, guild, member):
+    async def test_the_owner_with_only_a_nickname_to_change_costs_no_request_and_is_not_a_failure(self, guild, member):
         guild.owner_id = member.id
 
-        with sync_run(SyncKind.PLAYERS, guild) as stats, pytest.raises(NicknameRefusedError):
+        with sync_run(SyncKind.PLAYERS, guild) as stats:
             await apply_member_changes(member, nick="OCE | nickm")
 
         assert discord_requests(member) == 0
         assert stats.requests == {}
         assert stats.changed == set()
-        assert stats.failed == {member.id}
+        assert stats.failed == set()
 
     @pytest.mark.parametrize("position", [BOT_POSITION, BOT_POSITION + 1], ids=["the bot's own top role", "a role above the bot"])
     async def test_a_member_the_bot_does_not_outrank_gets_no_nickname_in_the_request(self, guild, member, position):
@@ -339,7 +339,7 @@ class TestSummaryLine:
             (
                 "[RSC 3v3] Sync summary. kind=players visited=2 changed=1 "
                 "requests={'edit': 1} failed=0 "
-                "api_s=1.500 discord_s=0.250 elapsed_s=2.500"
+                f"api_s=1.500 discord_s=0.250 elapsed_s=2.500 changed_ids=[{member.id}]"
             )
         ]
 
@@ -349,6 +349,14 @@ class TestSummaryLine:
 
         (line,) = summaries(caplog)
         assert "kind=nightly visited=1 changed=0 requests={} failed=0" in line
+        assert line.endswith("changed_ids=[]")
+
+    async def test_changed_ids_are_sorted_and_capped(self, guild, caplog):
+        with caplog.at_level(logging.INFO, logger="rsc.transactions.writer"), sync_run(SyncKind.NONPLAYING, guild) as stats:
+            stats.changed.update(range(125, 100, -1))
+
+        (line,) = summaries(caplog)
+        assert line.endswith(f"changed_ids=[{', '.join(map(str, range(101, 121)))}] +5 more")
 
     async def test_the_line_is_logged_when_the_run_raises(self, guild, member, caplog):
         member.edit.side_effect = forbidden()
@@ -498,7 +506,7 @@ class TestRoleFunctionsSendOneRequest:
             f"Unable to update nickname nickm ({member.id}): 403 Forbidden (error code: 0): Missing Permissions"
         ]
 
-    async def test_the_owner_is_synced_in_one_request_and_the_skipped_nickname_is_logged(self, guild, caplog):
+    async def test_the_owner_is_synced_in_one_request_with_no_warning_or_failure(self, guild, caplog):
         member = sync_member(guild, nick="nickm")
         guild.owner_id = member.id
 
@@ -507,10 +515,9 @@ class TestRoleFunctionsSendOneRequest:
 
         assert role_names(member) == {const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Premier"}
         assert member.display_name == "nickm"
-        assert stats.failed == {member.id}
+        assert stats.failed == set()
         assert stats.requests == {Request.EDIT: 1}
-        (warning,) = caplog.records
-        assert warning.getMessage().startswith(f"Unable to update nickname nickm ({member.id}): ")
+        assert caplog.records == []
 
     async def test_the_owner_already_in_sync_costs_no_request(self, guild):
         member = sync_member(guild, held=[const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Premier"], nick="nickm")
@@ -521,7 +528,7 @@ class TestRoleFunctionsSendOneRequest:
 
         assert discord_requests(member) == 0
         assert stats.changed == set()
-        assert stats.failed == {member.id}
+        assert stats.failed == set()
 
     @pytest.mark.parametrize("status", [Status.DRAFT_ELIGIBLE, Status.FREE_AGENT, Status.ROSTERED, Status.PERMFA_W, Status.UNSIGNED_GM])
     async def test_a_name_too_long_for_discord_gets_the_roles_in_one_request_then_raises(self, guild, status):

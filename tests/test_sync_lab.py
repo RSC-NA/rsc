@@ -172,7 +172,7 @@ class TestScenarios:
         assert outcome.error is None
         assert member.display_name == "nickm"
         assert role_names(member) == {const.LEAGUE_ROLE, const.DRAFT_ELIGIBLE, "Elite"}
-        assert "failed=1" in outcome.summary
+        assert "failed=0" in outcome.summary
         assert outcome.summary_requests == {"edit": 1}
 
     async def test_roles_the_lab_does_not_manage_are_reported_and_survive_the_sync(self, guild):

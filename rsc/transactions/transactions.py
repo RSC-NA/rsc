@@ -207,14 +207,11 @@ class TransactionMixIn(RSCMixIn):
             log.warning(f"{RETIRE_LOG_PREFIX} member {member.id} left unknown guild {event.guild_id}. No action taken.")
             return
 
-        # Without this the retire of a member who left an unconfigured guild dies
-        # on a KeyError inside the API wrappers.
         if not (self.bot.api.has_api(guild.id) and self.bot.api.has_league(guild.id)):
-            log.error(
-                f"{RETIRE_LOG_PREFIX} guild is not prepared yet. Retirement skipped for {member.display_name} ({member.id}).",
+            log.info(
+                f"{RETIRE_LOG_PREFIX} guild has no RSC API configuration. No action taken for {member.display_name} ({member.id}).",
                 guild=guild,
             )
-            await self._report_retire_failure(guild, member, reason="Guild API/league configuration was not ready.")
             return
 
         # A lookup failure must never be mistaken for "not a league player".

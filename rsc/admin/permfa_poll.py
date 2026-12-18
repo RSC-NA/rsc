@@ -11,7 +11,7 @@ from discord.utils import format_dt
 from discord import app_commands
 
 from rsc.admin import AdminGroup, AdminMixIn
-from rsc.admin.views import DMConfirmView, build_permfa_poll_view
+from rsc.admin.views import build_permfa_poll_view
 from rsc.db.state.permfa import (
     Answered,
     Blocked,
@@ -41,6 +41,7 @@ from rsc.exceptions import RscException
 from rsc.logs import GuildLogAdapter
 from rsc.tiers import TierMixIn
 from rsc.utils.dm import DMOutcome
+from rsc.views import ConfirmLayoutView, ResultView
 
 logger = logging.getLogger("rsc.admin.permfa_poll")
 log = GuildLogAdapter(logger)
@@ -189,16 +190,17 @@ class AdminPermFAPollMixIn(AdminMixIn):
                 f"{format_dt(existing.created_at, 'F')} by <@{existing.created_by}>."
             )
 
-        confirm_embed = BlueEmbed(title="Confirm PermFA Conversion Poll", description=desc)
-        confirm_embed.add_field(
-            name="Recipients",
-            value=self._format_truncated_list([m.mention for m in to_dm]),
-            inline=False,
-        )
+        desc += f"\n\n**Recipients**\n{self._format_truncated_list([m.mention for m in to_dm])}"
         if no_discord_id:
-            confirm_embed.add_field(name="No Discord ID", value=self._format_truncated_list(no_discord_id), inline=False)
+            desc += f"\n\n**No Discord ID**\n{self._format_truncated_list(no_discord_id)}"
 
-        confirm_view = DMConfirmView(interaction, confirm_embed, loading_title="Queueing PermFA Poll DMs")
+        confirm_view = ConfirmLayoutView(
+            interaction,
+            title="Confirm PermFA Conversion Poll",
+            description=desc,
+            working_title="Queueing PermFA Poll DMs",
+            cancelled_description="No DMs were sent.",
+        )
         await confirm_view.prompt()
         await confirm_view.wait()
 
@@ -224,7 +226,10 @@ class AdminPermFAPollMixIn(AdminMixIn):
         # while, and two admins confirming at once must not both start a poll.
         started = await self.store.permfa_polls.start(poll, self._permfa_poll_blocked_reason)
         if isinstance(started, Blocked):
-            return await interaction.edit_original_response(embed=ErrorEmbed(description=started.reason), view=None)
+            return await interaction.edit_original_response(
+                view=ResultView(title="Error", description=started.reason, colour=discord.Colour.red()),
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
 
         self._arm_permfa_poll_timer(guild.id, tier_id, (poll.expires_at - now).total_seconds(), replace=True)
         log.info(f"{interaction.user} started a PermFA conversion poll for {tier} with {len(to_dm)} recipient(s)", guild=guild)
@@ -241,15 +246,15 @@ class AdminPermFAPollMixIn(AdminMixIn):
             )
 
         await interaction.edit_original_response(
-            embed=GreenEmbed(
+            view=ResultView(
                 title="PermFA Poll Started",
                 description=(
                     f"**{len(to_dm)}** DMs queued for **{tier}**. "
                     f"The poll closes {format_dt(poll.expires_at, 'F')} ({format_dt(poll.expires_at, 'R')}).\n\n"
                     "Use `/admin permfa responses` to see answers and `/admin dmstatus` to track delivery."
                 ),
-            ),
-            view=None,
+                colour=discord.Colour.green(),
+            )
         )
 
     @_permfa.command(name="dmtest", description="Send a preview of the PermFA conversion poll DM to a member")
@@ -383,10 +388,15 @@ class AdminPermFAPollMixIn(AdminMixIn):
         if poll.last_remind_at:
             desc += f"\n\n\N{WARNING SIGN} A reminder was already sent {format_dt(poll.last_remind_at, 'R')}."
 
-        confirm_embed = BlueEmbed(title="Confirm PermFA Poll Reminder", description=desc)
-        confirm_embed.add_field(name="Recipients", value=self._format_truncated_list([m.mention for m in to_dm]), inline=False)
+        desc += f"\n\n**Recipients**\n{self._format_truncated_list([m.mention for m in to_dm])}"
 
-        confirm_view = DMConfirmView(interaction, confirm_embed, loading_title="Queueing PermFA Poll Reminders")
+        confirm_view = ConfirmLayoutView(
+            interaction,
+            title="Confirm PermFA Poll Reminder",
+            description=desc,
+            working_title="Queueing PermFA Poll Reminders",
+            cancelled_description="No DMs were sent.",
+        )
         await confirm_view.prompt()
         await confirm_view.wait()
 
@@ -396,8 +406,11 @@ class AdminPermFAPollMixIn(AdminMixIn):
         reminded = await self.store.permfa_polls.mark_reminded(guild.id, poll.poll_id, _now())
         if not reminded:
             return await interaction.edit_original_response(
-                embed=ErrorEmbed(description=f"The **{poll.tier_name}** poll closed before the reminder was confirmed."),
-                view=None,
+                view=ResultView(
+                    title="Error",
+                    description=f"The **{poll.tier_name}** poll closed before the reminder was confirmed.",
+                    colour=discord.Colour.red(),
+                )
             )
         poll = reminded
 
@@ -413,8 +426,9 @@ class AdminPermFAPollMixIn(AdminMixIn):
             )
 
         await interaction.edit_original_response(
-            embed=GreenEmbed(title="PermFA Poll Reminders Queued", description=f"**{len(to_dm)}** reminder DMs queued."),
-            view=None,
+            view=ResultView(
+                title="PermFA Poll Reminders Queued", description=f"**{len(to_dm)}** reminder DMs queued.", colour=discord.Colour.green()
+            )
         )
 
     @_permfa.command(name="close", description="Close a tier's PermFA conversion poll early")

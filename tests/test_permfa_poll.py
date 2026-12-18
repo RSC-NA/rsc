@@ -20,8 +20,11 @@ from rsc.db.state.permfa import DeliveryOutcome, DmRef, PermFAPoll, PollDelivery
 from rsc.embeds import EmbedLimits
 from rsc.exceptions import RscException
 from rsc.utils.dm import DMOutcome
+from rsc.views import Choice
 
+from .confirm_fakes import Staff
 from .memory_store import MemoryStore
+from .sync_fakes import view_text
 from .utils import command_callback, custom_ids
 
 TEMPLATE = PermFAPollButton.__discord_ui_compiled_template__
@@ -712,31 +715,9 @@ def _member(member_id):
     return member
 
 
-class FakeConfirm:
-    """Stands in for DMConfirmView. `before_result` runs while the prompt is open. `embed` is the last prompt shown."""
-
-    result = True
-    before_result = None
-    embed: discord.Embed | None = None
-
-    def __init__(self, interaction, embed, **kwargs):
-        FakeConfirm.embed = embed
-
-    async def prompt(self):
-        pass
-
-    async def wait(self):
-        if FakeConfirm.before_result:
-            await FakeConfirm.before_result()
-
-
-@pytest.fixture
-def confirm():
-    FakeConfirm.result = True
-    FakeConfirm.before_result = None
-    FakeConfirm.embed = None
-    with patch("rsc.admin.permfa_poll.DMConfirmView", FakeConfirm):
-        yield FakeConfirm
+def _final_card(interaction) -> str:
+    """The text of the card the command's message was left showing."""
+    return view_text(interaction.edit_original_response.call_args.kwargs["view"])
 
 
 def _poll_mixin(store, guild, players, found, left=(), failed=()):
@@ -758,7 +739,7 @@ def _poll_mixin(store, guild, players, found, left=(), failed=()):
 
 
 class TestPollCommand:
-    async def test_invalid_tier(self, clock, confirm):
+    async def test_invalid_tier(self, clock, staff: Staff):
         guild = _guild()
         mixin = _poll_mixin(None, guild, [], [])
         mixin.is_valid_tier.return_value = False
@@ -769,7 +750,7 @@ class TestPollCommand:
         assert "not a valid tier" in interaction.followup.send.call_args.kwargs["embed"].description
         mixin._dm_helper.enqueue.assert_not_awaited()
 
-    async def test_refuses_while_a_poll_is_open(self, clock, confirm, store):
+    async def test_refuses_while_a_poll_is_open(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _poll_mixin(store, guild, [_league_player(1, "Alpha")], [_member(1)])
         await _store(store, _poll(poll_id=POLL_ID - 1))
@@ -780,7 +761,7 @@ class TestPollCommand:
         assert "already open" in interaction.followup.send.call_args.kwargs["embed"].description
         mixin._dm_helper.enqueue.assert_not_awaited()
 
-    async def test_queues_one_dm_per_reachable_permfa(self, clock, confirm, store):
+    async def test_queues_one_dm_per_reachable_permfa(self, clock, staff: Staff, store):
         guild = _guild()
         players = [_league_player(1, "Alpha", 1500), _league_player(2, "Bravo", 1400), _league_player(None, "NoDiscord", lp_id=9)]
         mixin = _poll_mixin(store, guild, players, found=[_member(1)], left=[2])
@@ -804,10 +785,11 @@ class TestPollCommand:
         assert all(str(POLL_ID) in child.item.custom_id for child in kwargs["view"].children)
         mixin._arm_permfa_poll_timer.assert_called_once_with(GUILD_ID, TIER_ID, (EXPIRES - NOW).total_seconds(), replace=True)
         expires = int(EXPIRES.timestamp())
-        assert f"closes <t:{expires}:F> (<t:{expires}:R>)" in interaction.edit_original_response.call_args.kwargs["embed"].description
+        assert f"closes <t:{expires}:F> (<t:{expires}:R>)" in _final_card(interaction)
 
-    async def test_declined_confirm_stores_nothing(self, clock, confirm, store):
-        confirm.result = False
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_stores_nothing(self, clock, staff: Staff, store, choice):
+        staff.choice = choice
         guild = _guild()
         mixin = _poll_mixin(store, guild, [_league_player(1, "Alpha")], [_member(1)])
 
@@ -816,31 +798,29 @@ class TestPollCommand:
         assert await store.permfa_polls.get(GUILD_ID, TIER_ID) is None
         mixin._dm_helper.enqueue.assert_not_awaited()
 
-    async def test_second_admin_confirming_concurrently_is_blocked(self, clock, confirm, store):
+    async def test_second_admin_confirming_concurrently_is_blocked(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _poll_mixin(store, guild, [_league_player(1, "Alpha")], [_member(1)])
 
         async def other_admin_starts_a_poll():
             await _store(store, _poll(poll_id=POLL_ID - 1))
 
-        confirm.before_result = other_admin_starts_a_poll
+        staff.while_open = other_admin_starts_a_poll
         interaction = _command_interaction(guild)
 
         await command_callback(AdminPermFAPollMixIn._permfa_poll_cmd)(mixin, interaction, tier="elite")
 
         assert (await _load(store)).poll_id == POLL_ID - 1
         mixin._dm_helper.enqueue.assert_not_awaited()
-        final = interaction.edit_original_response.call_args.kwargs
-        assert final["view"] is None
-        assert "already open" in final["embed"].description
+        assert "already open" in _final_card(interaction)
 
-    async def test_two_admins_confirming_at_once_start_one_poll(self, clock, confirm, store):
+    async def test_two_admins_confirming_at_once_start_one_poll(self, clock, staff: Staff, store):
         """Neither confirm sees an existing poll. One starts, the other is told the poll is already open."""
         guild = _guild()
         mixins = [_poll_mixin(store, guild, [_league_player(1, "Alpha")], [_member(1)]) for _ in range(2)]
         interactions = [_command_interaction(guild) for _ in range(2)]
         interactions[1].id = POLL_ID + 1
-        confirm.before_result = asyncio.Barrier(2).wait
+        staff.while_open = asyncio.Barrier(2).wait
 
         await asyncio.gather(
             *(
@@ -853,11 +833,11 @@ class TestPollCommand:
         assert winner in (POLL_ID, POLL_ID + 1)
         assert sum(m._dm_helper.enqueue.await_count for m in mixins) == 1
         loser = interactions[0] if winner == POLL_ID + 1 else interactions[1]
-        assert "already open" in loser.edit_original_response.call_args.kwargs["embed"].description
+        assert "already open" in _final_card(loser)
 
 
 class TestRemindCommand:
-    async def test_only_unanswered_players_are_reminded(self, clock, confirm, store):
+    async def test_only_unanswered_players_are_reminded(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _mixin(store, guild)
         await _store(store, _answered(_poll(), 1, PollResponse.YES))
@@ -870,7 +850,7 @@ class TestRemindCommand:
         assert mixin._dm_helper.enqueue.call_args.kwargs["embed"].title.startswith("Reminder:")
         assert (await _load(store)).last_remind_at == NOW
 
-    async def test_repeat_reminder_warns_when_the_last_one_went_out(self, clock, confirm, store):
+    async def test_repeat_reminder_warns_when_the_last_one_went_out(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _mixin(store, guild)
         await _store(store, _poll(last_remind_at=NOW))
@@ -879,13 +859,12 @@ class TestRemindCommand:
 
         await command_callback(AdminPermFAPollMixIn._permfa_remind_cmd)(mixin, _command_interaction(guild), tier="elite")
 
-        assert confirm.embed is not None
-        description = confirm.embed.description
+        description = staff.prompt
         assert f"still closes <t:{int(EXPIRES.timestamp())}:F>" in description
         assert f"already sent <t:{int(NOW.timestamp())}:R>" in description
         assert (await _load(store)).last_remind_at == NOW + 60 * SECOND
 
-    async def test_poll_closed_while_confirming_sends_no_reminder(self, clock, confirm, store):
+    async def test_poll_closed_while_confirming_sends_no_reminder(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _mixin(store, guild)
         await _store(store, _poll())
@@ -894,16 +873,16 @@ class TestRemindCommand:
         async def other_admin_closes():
             await store.permfa_polls.close(GUILD_ID, POLL_ID, ADMIN_ID, NOW)
 
-        confirm.before_result = other_admin_closes
+        staff.while_open = other_admin_closes
         interaction = _command_interaction(guild)
 
         await command_callback(AdminPermFAPollMixIn._permfa_remind_cmd)(mixin, interaction, tier="elite")
 
         mixin._dm_helper.enqueue.assert_not_awaited()
-        assert "closed before the reminder was confirmed" in interaction.edit_original_response.call_args.kwargs["embed"].description
+        assert "closed before the reminder was confirmed" in _final_card(interaction)
         assert (await _load(store)).last_remind_at is None
 
-    async def test_closed_poll_cannot_be_reminded(self, clock, confirm, store):
+    async def test_closed_poll_cannot_be_reminded(self, clock, staff: Staff, store):
         guild = _guild()
         mixin = _mixin(store, guild)
         await _store(store, _poll(closed_at=NOW))

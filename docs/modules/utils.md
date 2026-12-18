@@ -49,8 +49,8 @@ The rest of the package is code other modules call: the bot's single rate-limite
 | `/serverinfo [details]` | anyone | Posts a public embed about the server; `details` adds more. |
 | `/addrole <role> <member>` | Manage Roles (and the bot needs Manage Roles) | Adds a role to one member. Refused if the role has permissions you lack or sits at or above the `Admin` role. |
 | `/removerole <role> <member>` | Manage Roles (bot too) | Removes a role from one member, same limits. |
-| `/bulkaddrole <role> [members] [to_role]` | Manage Roles (bot too) | After a confirm prompt, adds `role` to each listed member, or to everyone in `to_role`. Same limits; reports who failed. |
-| `/bulkremoverole <role> [members]` | Manage Roles (bot too) | After a confirm prompt, removes `role` from each listed member, or from everyone who has it if no list is given. |
+| `/bulkaddrole <role> [members] [to_role]` | Manage Roles (bot too) | After a confirm prompt, adds `role` to each listed member, or to everyone in `to_role`. Same limits, checked before the prompt; reports who failed. |
+| `/bulkremoverole <role> [members]` | Manage Roles (bot too) | After a confirm prompt, removes `role` from each listed member, or from everyone who has it if no list is given. Same limits, checked before the prompt. |
 | `/setchannelperm <channel> <target> <permission> <value>` | Administrator (the bot needs Manage Server) | Sets one permission overwrite (Allow, Deny or Inherit) for a member or role on a text channel. |
 
 Each command also sets the same permission as its `default_permissions`, so members without it do not see the command. Server admins can change who sees it under Server Settings > Integrations, but the runtime check still applies.
@@ -85,7 +85,7 @@ Roles looked up by name include `Admin` (the ceiling for role commands), `League
 - On a rate limit it retries up to 5 times with backoff. Forbidden (DMs closed) or other HTTP errors count as failed and the member is remembered (last 200) for follow-up.
 - Staff see and control it with `/admin dmstatus` and `/admin dmcancel` in [admin](./admin.md).
 
-**Persistent views.** None here. The bulk role confirm view and the mass trophy form are short-lived.
+**Persistent views.** None here. The bulk role confirm prompt and the mass trophy form are short-lived.
 
 ## How it works
 
@@ -97,7 +97,7 @@ Roles looked up by name include `Admin` (the ceiling for role commands), `League
 - [filters.py](../../rsc/utils/filters.py) and [pagify.py](../../rsc/utils/pagify.py): text sanitising and paging.
 - [images.py](../../rsc/utils/images.py): Pillow drawing for the progress bar and the sign-up banner, using the Apotek fonts in `rsc/resources/fonts/`.
 - [champions_banner.py](../../rsc/utils/champions_banner.py): the champions banner, a 1200×600 animated WebP of 40 frames: spotlights on the winner's logo, then the season, tier, CHAMPIONS, the winner and the score, with confetti falling at three depths. It reuses the sign-up banner's helpers from `images.py`. Each confetti layer is drawn whole, but its blur, upscale and 2× downscale run only on crops around each piece, which gives the same pixels for a third of the time. The WebP encode (libwebp, one core) is most of the remaining cost. A logo keeps its proportions; a missing or unreadable one falls back to `rsc/resources/rsc_logo.png`. The confetti is seeded by season, tier and winner, so a re-render is identical.
-- [views/bulk_role.py](../../rsc/utils/views/bulk_role.py): `BulkRoleConfirmView`. [views/mass_trophy.py](../../rsc/utils/views/mass_trophy.py): `MassTrophyModal`, which resolves IDs from the cache first and then the API, collecting bad lines rather than failing the batch. A repeated ID is kept once and reported.
+- [views/bulk_role.py](../../rsc/utils/views/bulk_role.py): `bulk_role_confirm`, the `ConfirmLayoutView` prompt shared by `/bulkaddrole` and `/bulkremoverole`. Its role mention never pings. [views/mass_trophy.py](../../rsc/utils/views/mass_trophy.py): `MassTrophyModal`, which resolves IDs from the cache first and then the API, collecting bad lines rather than failing the batch. A repeated ID is kept once and reported.
 
 Nothing in this package calls the RSC API except `/getreactlist` with `by_tier`, which fetches the league's tier list (`TiersApi.tiers_list` via `self.tiers`).
 

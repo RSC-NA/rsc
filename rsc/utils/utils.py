@@ -21,6 +21,7 @@ from rsc.embeds import (
     NotImplementedEmbed,
     OrangeEmbed,
     SuccessEmbed,
+    fit_lines,
 )
 from rsc.enums import BulkRoleAction, DiscordPermType, DiscordPermValue, TransactionType
 from rsc.exceptions import DiscordNameTooLong
@@ -30,7 +31,8 @@ from rsc.transformers import GreedyMemberTransformer
 from rsc.types import Accolades
 from rsc.utils import filters
 from rsc.utils.pagify import Pagify
-from rsc.utils.views.bulk_role import BulkRoleConfirmView
+from rsc.utils.views.bulk_role import bulk_role_confirm
+from rsc.views import ResultView, send_view
 
 logger = logging.getLogger("rsc.utils")
 log = GuildLogAdapter(logger)
@@ -690,6 +692,24 @@ async def async_iter_gather(result: AsyncIterator) -> list:
     return [r async for r in result]
 
 
+def _bulk_role_refusal(guild: discord.Guild, executor: discord.Member, role: discord.Role, *, verb: str) -> ResultView | None:
+    """Why `executor` may not bulk `verb` `role`, or None when they may."""
+    if role.permissions > executor.guild_permissions:
+        reason = f"You cannot {verb} a role that is higher than your own."
+    elif not (admin_role := discord.utils.get(guild.roles, name=const.ADMIN_ROLE)):
+        reason = "Error, unable to find admin role."
+    elif role.position >= admin_role.position:
+        reason = "Yeah right nerd. nickm has been notified."
+    else:
+        return None
+    return ResultView(title="Error", description=reason, colour=discord.Colour.red())
+
+
+def _bulk_role_result(summary: str, failed: list[discord.Member]) -> ResultView:
+    description = fit_lines(f"{summary}\n\n**Failed**", [m.mention for m in failed], 3800) if failed else summary
+    return ResultView(title="Success", description=description, colour=discord.Colour.green())
+
+
 class UtilsMixIn(RSCMixIn):
     def __init__(self):
         log.debug("Initializing UtilsMixIn")
@@ -1289,47 +1309,34 @@ class UtilsMixIn(RSCMixIn):
             )
             return
 
-        count = len(mlist)
-        bulk_view = BulkRoleConfirmView(interaction, action=BulkRoleAction.ADD, role=role, count=count)
-        await bulk_view.prompt()
-        await bulk_view.wait()
-
-        if not bulk_view.result:
-            return
-
         executor = interaction.user
         guild = interaction.guild
 
         if not (guild and isinstance(executor, discord.Member)):
             return
 
+        if refusal := _bulk_role_refusal(guild, executor, role, verb="add"):
+            return await send_view(interaction, refusal)
+
+        count = len(mlist)
+        bulk_view = bulk_role_confirm(interaction, action=BulkRoleAction.ADD, role=role, count=count)
+        await bulk_view.prompt()
+        await bulk_view.wait()
+
+        if not bulk_view.result:
+            return
+
         failed = []
         for m in mlist:
-            if role.permissions > executor.guild_permissions:
-                return await interaction.response.send_message(
-                    embed=ErrorEmbed(description="You cannot add a role that is higher than your own.")
-                )
-
-            admin_role = discord.utils.get(guild.roles, name=const.ADMIN_ROLE)
-            if not admin_role:
-                return await interaction.response.send_message(embed=ErrorEmbed(description="Error, unable to find admin role."))
-
-            if role.position >= admin_role.position:
-                return await interaction.response.send_message(embed=ErrorEmbed(description="Yeah right nerd. nickm has been notified."))
-
             try:
                 await m.add_roles(role)
             except discord.Forbidden:
                 failed.append(m)
 
-        embed = SuccessEmbed(description=f"Applied {role.mention} to **{count - len(failed)}/{count}** users(s).")
-        if failed:
-            embed.add_field(
-                name="Failed",
-                value="\n".join([f.mention for f in failed]),
-                inline=False,
-            )
-        await interaction.edit_original_response(embed=embed, view=None)
+        await interaction.edit_original_response(
+            view=_bulk_role_result(f"Applied {role.mention} to **{count - len(failed)}/{count}** users(s).", failed),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @app_commands.command(name="removerole", description="Remove a role from the specified user")
     @app_commands.describe(role="Discord role to remove", member="Player discord name")
@@ -1397,9 +1404,12 @@ class UtilsMixIn(RSCMixIn):
         if not (guild and isinstance(executor, discord.Member)):
             return
 
+        if refusal := _bulk_role_refusal(guild, executor, role, verb="remove"):
+            return await send_view(interaction, refusal)
+
         count = len(members) if members else len(role.members)
 
-        bulk_view = BulkRoleConfirmView(interaction, action=BulkRoleAction.REMOVE, role=role, count=count)
+        bulk_view = bulk_role_confirm(interaction, action=BulkRoleAction.REMOVE, role=role, count=count)
         await bulk_view.prompt()
         await bulk_view.wait()
 
@@ -1410,31 +1420,15 @@ class UtilsMixIn(RSCMixIn):
 
         failed = []
         for m in mlist:
-            if role.permissions > executor.guild_permissions:
-                return await interaction.response.send_message(
-                    ErrorEmbed(description="You cannot remove a role that is higher than your own.")
-                )
-
-            admin_role = discord.utils.get(guild.roles, name=const.ADMIN_ROLE)
-            if not admin_role:
-                return await interaction.response.send_message(embed=ErrorEmbed(description="Error, unable to find admin role."))
-
-            if role.position >= admin_role.position:
-                return await interaction.response.send_message(embed=ErrorEmbed(description="Yeah right nerd. nickm has been notified."))
-
             try:
                 await m.remove_roles(role)
             except discord.Forbidden:
                 failed.append(m)
 
-        embed = SuccessEmbed(description=f"Removed {role.mention} from **{count - len(failed)}/{count}** users(s).")
-        if failed:
-            embed.add_field(
-                name="Failed",
-                value="\n".join([f.mention for f in failed]),
-                inline=False,
-            )
-        await interaction.edit_original_response(embed=embed, view=None)
+        await interaction.edit_original_response(
+            view=_bulk_role_result(f"Removed {role.mention} from **{count - len(failed)}/{count}** users(s).", failed),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     @app_commands.command(
         name="setchannelperm",

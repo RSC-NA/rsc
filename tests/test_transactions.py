@@ -1,3 +1,4 @@
+import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -411,16 +412,26 @@ class TestMemberRemoveListener:
         mixin._try_post_embeds.assert_awaited_once()
         assert "pre-retire lookup failed" in caplog.text
 
-    async def test_a_guild_without_a_league_reports_instead_of_crashing(self, mixin, mock_guild, mock_member, caplog):
-        mixin.bot.api = api_bot(mock_guild.id).api
+    @pytest.mark.parametrize(
+        "configuration",
+        [
+            {"league": None},
+            {"league": 1, "url": None, "key": None},
+        ],
+        ids=["no league", "api disconnected"],
+    )
+    async def test_an_unconfigured_guild_takes_no_action(self, configuration, mixin, mock_guild, mock_member, caplog):
+        """A guild with no RSC API configuration is deliberate, so a leave is neither retired nor reported."""
+        mixin.bot.api = api_bot(mock_guild.id, **configuration).api
 
-        with caplog.at_level("ERROR", logger="rsc.transactions"):
+        with caplog.at_level("INFO", logger="rsc.transactions"):
             await mixin._transactions_on_member_remove(_make_member_remove_event(mock_guild, mock_member))
 
         mixin.players.assert_not_awaited()
         mixin.retire.assert_not_awaited()
-        mixin._try_post_embeds.assert_awaited_once()
-        assert "guild is not prepared" in caplog.text
+        mixin._try_post_embeds.assert_not_awaited()
+        assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+        assert "no RSC API configuration" in caplog.text
 
     @patch("rsc.transactions.transactions.utils.get_audit_log_reason", new_callable=AsyncMock)
     @patch("rsc.transactions.transactions.asyncio.sleep", new_callable=AsyncMock)
