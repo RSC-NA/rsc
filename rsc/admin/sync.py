@@ -2,6 +2,7 @@ import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import time
+from time import monotonic
 from typing import TYPE_CHECKING, Any
 
 import discord
@@ -23,14 +24,32 @@ from rsc.admin.sync_job import (
     hold_guild,
     summary_card,
 )
-from rsc.admin.transaction_channels import ACTIVE_FATES, INVALID_PREFIX, Fate, Listed, plan_channels
-from rsc.admin.views import ConfirmSyncView
-from rsc.embeds import (  # YellowEmbed,
-    ApiExceptionErrorEmbed,
-    BlueEmbed,
-    ErrorEmbed,
-    ExceptionErrorEmbed,
+from rsc.admin.sync_plans import (
+    Done,
+    PlanCard,
+    StaffRoles,
+    SyncRefusedError,
+    TierRole,
+    TransactionChannelPlan,
+    active_entries,
+    chat_overwrites,
+    fingerprint,
+    franchise_role_card,
+    franchise_roles_unchanged_card,
+    gm_access_needed,
+    listed_channels,
+    plan_franchise_roles,
+    plan_tiers,
+    plural,
+    score_overwrites,
+    tier_card,
+    tiers_unchanged_card,
+    transaction_channel_card,
+    transaction_channels_unchanged_card,
+    will_sort,
 )
+from rsc.admin.transaction_channels import Fate, Listed, Planned, plan_channels
+from rsc.embeds import BlueEmbed
 from rsc.enums import Status
 from rsc.exceptions import RscException
 from rsc.leagues.effective import is_playing
@@ -43,6 +62,7 @@ from rsc.transactions.roles import (
 )
 from rsc.transactions.writer import SyncKind, SyncStats, api_pages, api_read, sync_run, waiting_for_staff
 from rsc.utils import utils
+from rsc.views import Choice, ConfirmLayoutView, ResultView, api_error_view, send_view
 
 if TYPE_CHECKING:
     from discord.types.guild import ChannelPositionUpdate
@@ -60,35 +80,25 @@ SYNC_LOOP_TIME = time(hour=7)  # 7:00 AM UTC
 NIGHTLY_GUILD_ID = 395806681994493964
 NIGHTLY_HOLDER = "the bot"
 
-CARD_FIELDS = {
-    Fate.FOUND: "Found",
-    Fate.CREATED: "Created",
-    Fate.RESTORED: "Restored",
-    Fate.MARKED: "Marked invalid",
-    Fate.ALREADY_MARKED: "Already marked invalid",
-}
-CARD_FULL = "Some channels did not fit on this card."
 CHANNEL_SYNC_REASON = "Syncing franchise transaction channels from API"
 RENAME_REASONS = {
     Fate.MARKED: "No active franchise matches this transaction channel",
     Fate.RESTORED: "The franchise of this transaction channel is active again",
 }
-
-# Mentions listed in one embed field. Discord caps a field value at 1024 characters.
-MENTION_LIST_LIMIT = 20
-
-
-def _mention_list(members: list[discord.Member]) -> str:
-    listed = "\n".join(m.mention for m in members[:MENTION_LIST_LIMIT])
-    if len(members) > MENTION_LIST_LIMIT:
-        listed += f"\n...and {len(members) - MENTION_LIST_LIMIT} more"
-    return listed
+WORKING = "Running the plan you confirmed. The result replaces this card.\n-# Another sync can't start until this one ends."
+# What a player sync's counts card calls the rows it read.
+ROWS_READ = {
+    SyncKind.PLAYERS: ("playing member", "playing members"),
+    SyncKind.FREE_AGENT: ("free agent", "free agents"),
+    SyncKind.DRAFT_ELIGIBLE: ("draft eligible player", "draft eligible players"),
+}
 
 
 @dataclass(frozen=True)
 class PreparedSync:
     job: SyncJob[Any]
-    preview: discord.Embed | None = None
+    # The confirm card's preview, kept above the "started" card.
+    preview: PlanCard | None = None
 
 
 @dataclass(frozen=True)
@@ -145,6 +155,31 @@ async def plan_nonplaying(guild: discord.Guild, read: LeagueRead) -> NonPlayingS
     return NonPlayingSyncPlan(len(guild.members), targets, losing_prefix)
 
 
+def nonplaying_card(plan: NonPlayingSyncPlan) -> PlanCard:
+    card = PlanCard(TITLES[SyncKind.NONPLAYING])
+    card.separator()
+    card.text(
+        f"**{len(plan.targets):,}** of {plural(plan.scanned, 'server member', 'server members')} hold a league role or a nickname prefix, "
+        "or are a GM or AGM, and have no league player row that counts as playing. "
+        "Each will lose their tier and player roles, and anyone who is not a GM or AGM also loses their "
+        "franchise role and the prefix on their nickname."
+    )
+    card.section("Losing a Prefix", [m.mention for m in plan.losing_prefix])
+    return card
+
+
+def counts_card(job: SyncJob[Any]) -> PlanCard:
+    """How many members a player sync will check. The per-member detail is what a dry run is for."""
+    one, many = ROWS_READ[job.kind]
+    card = PlanCard(TITLES[job.kind], f"{plural(len(job.targets) + len(job.missing), one, many)} read from the API")
+    card.separator()
+    synced = len(job.targets)
+    card.text(f"**{synced:,}** {'member' if synced == 1 else 'members'} in the server will have their roles and nickname set from the API.")
+    if missing := len(job.missing):
+        card.text(f"**{missing:,}** {'is' if missing == 1 else 'are'} not in the server and skipped. The summary card lists them.")
+    return card
+
+
 async def sync_league_member(
     guild: discord.Guild,
     member: discord.Member,
@@ -168,23 +203,81 @@ async def sync_league_member(
     )
 
 
-async def _reply(interaction: discord.Interaction, embed: discord.Embed) -> None:
-    if interaction.response.is_done():
-        await interaction.edit_original_response(embed=embed, view=None)
-    else:
-        await interaction.response.send_message(embed=embed, ephemeral=True)
+def _failure(title: str, description: str) -> ResultView:
+    return ResultView(title=title, description=description, colour=discord.Colour.red())
 
 
-async def _confirm(interaction: discord.Interaction, dry_run: bool) -> bool:
-    """Ask staff to confirm a run that writes. A dry run writes nothing, so it starts at once."""
+class _Reply:
+    """The command's one ephemeral message.
+
+    The first card replaces the "thinking" message a defer leaves, as a followup, and each
+    later card edits it. No card pings anyone: a mention in a Components V2 text display would.
+    """
+
+    def __init__(self, interaction: discord.Interaction):
+        self.interaction = interaction
+        self.shown = False
+
+    async def show(self, view: discord.ui.LayoutView) -> None:
+        if self.shown:
+            await self.interaction.edit_original_response(view=view, allowed_mentions=NO_PINGS)
+        else:
+            await send_view(self.interaction, view, allowed_mentions=NO_PINGS)
+            self.shown = True
+
+    async def confirm(self, view: ConfirmLayoutView) -> Choice | None:
+        """Show the prompt and wait for a button. None after a timeout."""
+        await self.show(view)
+        with waiting_for_staff():
+            await view.wait()
+        return view.choice
+
+    async def defer(self) -> None:
+        # Reading the API takes far past the 3 second window to answer the command.
+        await self.interaction.response.defer(ephemeral=True)
+
+
+def _confirm_view(
+    interaction: discord.Interaction,
+    card: PlanCard,
+    working_title: str,
+    *,
+    working_description: str = WORKING,
+    deletes: int = 0,
+    dry_run_label: str | None = None,
+) -> ConfirmLayoutView:
+    """The sync's preview with its buttons. A plan that deletes gets a red stripe and a red button that says so."""
+    return ConfirmLayoutView(
+        interaction,
+        body=card.items(),
+        confirm_label=f"Delete {deletes} and sync" if deletes else "Confirm",
+        confirm_style=discord.ButtonStyle.danger if deletes else discord.ButtonStyle.success,
+        colour=discord.Colour.red() if deletes else None,
+        dry_run_label=dry_run_label,
+        working_title=working_title,
+        working_description=working_description,
+        cancelled_title="Sync Cancelled",
+    )
+
+
+async def _confirm_job(reply: _Reply, job: SyncJob[Any], preview: PlanCard, dry_run: bool, *, offer_dry_run: bool) -> PreparedSync | None:
+    """Ask staff to confirm a job built from one read. Dry run runs the same job writing nothing, with no second read."""
     if dry_run:
-        await interaction.response.defer(ephemeral=True)
-        return True
-    sync_view = ConfirmSyncView(interaction)
-    await sync_view.prompt()
-    with waiting_for_staff():
-        await sync_view.wait()
-    return sync_view.result
+        return PreparedSync(job.dry(), preview)
+    view = _confirm_view(
+        reply.interaction,
+        preview,
+        f"Starting the {TITLES[job.kind]}",
+        working_description="Progress and the summary card are posted in this channel.",
+        dry_run_label="Dry run" if offer_dry_run else None,
+    )
+    match await reply.confirm(view):
+        case Choice.CONFIRM:
+            return PreparedSync(job, preview)
+        case Choice.DRY_RUN:
+            return PreparedSync(job.dry(), preview)
+        case _:
+            return None
 
 
 class AdminSyncMixIn(AdminMixIn):
@@ -260,25 +353,36 @@ class AdminSyncMixIn(AdminMixIn):
 
         return SyncJob(SyncKind.NONPLAYING, guild, plan.targets, sync_one, dry_run=dry_run)
 
-    async def _run_sync(
-        self, interaction: discord.Interaction, kind: SyncKind, prepare: Callable[[discord.Guild], Awaitable[PreparedSync | None]]
-    ) -> None:
-        """Hold the guild, read what to sync, then run the job and post its summary card.
-
-        `prepare` answers the interaction, with a confirmation or a defer, before it returns.
-        """
+    @staticmethod
+    async def _hold(interaction: discord.Interaction, kind: SyncKind, run: Callable[[discord.Guild, _Reply], Awaitable[None]]) -> None:
+        """Run a sync while it holds the guild, so a second sync is refused. A failed read or bad data ends on a red card."""
         guild = interaction.guild
         if not guild:
             return
 
+        reply = _Reply(interaction)
         try:
-            with hold_guild(guild.id, SyncHolder(kind, interaction.user.mention)), sync_run(kind, guild) as stats:
+            with hold_guild(guild.id, SyncHolder(kind, interaction.user.mention)):
                 try:
-                    prepared = await prepare(guild)
+                    await run(guild, reply)
                 except RscException as exc:
-                    return await _reply(interaction, ApiExceptionErrorEmbed(exc))
-                except RuntimeError as exc:
-                    return await _reply(interaction, ExceptionErrorEmbed(exc_message=str(exc)))
+                    await reply.show(api_error_view(exc))
+                except (RuntimeError, SyncRefusedError) as exc:
+                    await reply.show(_failure("Error", str(exc)))
+        except SyncAlreadyRunningError as exc:
+            await reply.show(_failure("Sync Already Running", already_running_text(exc.holder)))
+
+    async def _run_sync(
+        self, interaction: discord.Interaction, kind: SyncKind, prepare: Callable[[discord.Guild, _Reply], Awaitable[PreparedSync | None]]
+    ) -> None:
+        """Hold the guild, read what to sync, then run the job and post its summary card.
+
+        `prepare` answers the interaction, with a defer and then a confirmation or a card, before it returns.
+        """
+
+        async def run(guild: discord.Guild, reply: _Reply) -> None:
+            with sync_run(kind, guild) as stats:
+                prepared = await prepare(guild, reply)
                 if prepared is None:
                     return
 
@@ -289,33 +393,35 @@ class AdminSyncMixIn(AdminMixIn):
                     await interaction.followup.send(view=card, allowed_mentions=NO_PINGS)
                     return
 
-                await self._run_in_channel(interaction, prepared, stats)
-        except SyncAlreadyRunningError as exc:
-            await _reply(interaction, ErrorEmbed(title="Sync Already Running", description=already_running_text(exc.holder)))
+                await self._run_in_channel(reply, prepared, stats)
+
+        await self._hold(interaction, kind, run)
 
     @staticmethod
-    async def _run_in_channel(interaction: discord.Interaction, prepared: PreparedSync, stats: SyncStats) -> None:
+    async def _run_in_channel(reply: _Reply, prepared: PreparedSync, stats: SyncStats) -> None:
         job = prepared.job
+        interaction = reply.interaction
         channel = interaction.channel
         progress = SyncProgress(job.kind, interaction.user, dry_run=job.dry_run)
         if not (isinstance(channel, discord.abc.Messageable) and await progress.post(channel, len(job.targets))):
-            await interaction.edit_original_response(
-                embed=ErrorEmbed(description="The bot cannot post in this channel, so the sync did not start. Nobody was changed."),
-                view=None,
+            await reply.show(
+                _failure("Sync Not Started", "The bot cannot post in this channel, so the sync did not start. Nobody was changed.")
             )
             return
 
         # The last use of the interaction. Its token expires after 15 minutes and a run can take longer.
         if job.dry_run:
-            started = BlueEmbed(
-                title="Dry Run Started", description="Nobody is changed. Progress and the summary card are posted in this channel."
-            )
+            title, description = "Dry Run Started", "Nobody is changed. Progress and the summary card are posted in this channel."
         else:
-            started = BlueEmbed(
-                title=f"{TITLES[job.kind]} Started", description="Progress and the summary card are posted in this channel."
-            )
+            title, description = f"{TITLES[job.kind]} Started", "Progress and the summary card are posted in this channel."
+        if prepared.preview is None:
+            started = ResultView(title=title, description=description, colour=discord.Colour.blue())
+        else:
+            prepared.preview.separator()
+            prepared.preview.text(f"**{title}**\n{description}")
+            started = prepared.preview.view(discord.Colour.blue())
         try:
-            await interaction.edit_original_response(embeds=[e for e in (prepared.preview, started) if e], view=None)
+            await reply.show(started)
         except discord.HTTPException as exc:
             log.warning("Could not update the sync prompt: %s", exc, guild=interaction.guild)
 
@@ -566,190 +672,60 @@ class AdminSyncMixIn(AdminMixIn):
         chatcategory: discord.CategoryChannel | None = None,
         scorecategory: discord.CategoryChannel | None = None,
     ):
-        guild = interaction.guild
-        if not guild:
+        await self._hold(interaction, SyncKind.TIERS, lambda guild, reply: self._sync_tiers(reply, guild, chatcategory, scorecategory))
+
+    async def _sync_tiers(
+        self,
+        reply: _Reply,
+        guild: discord.Guild,
+        chat_category: discord.CategoryChannel | None,
+        score_category: discord.CategoryChannel | None,
+    ) -> None:
+        await reply.defer()
+        tiers = await self.tiers(guild)
+        named = [(t.name, t.color) for t in tiers if t.name]
+        if len(named) != len(tiers):
+            raise SyncRefusedError("API returned malformed tier data. One or more tiers have no name.")
+        try:
+            staff = StaffRoles(await utils.get_league_role(guild), await utils.get_gm_role(guild), await utils.get_agm_role(guild))
+        except ValueError as exc:
+            raise SyncRefusedError(f"{exc}. Run `/admin sync requiredroles` first.") from exc
+
+        plan = plan_tiers(guild, named, staff, score_category=score_category, chat_category=chat_category)
+        if plan.changes_nothing():
+            return await reply.show(tiers_unchanged_card(plan).view(discord.Colour.blue()))
+        if await reply.confirm(_confirm_view(reply.interaction, tier_card(plan), "Syncing Tiers")) is not Choice.CONFIRM:
             return
 
-        await interaction.response.defer(ephemeral=True)
-        tiers = await self.tiers(guild)
-
-        # Validate response tier data
-        if any(not t.name for t in tiers):
-            return await interaction.followup.send(
-                embed=ErrorEmbed(description="API returned malformed tier data. One or more tiers have no name."),
-                ephemeral=True,
-            )
-
-        # Check feature list
-        icons_allowed = "ROLE_ICONS" in guild.features
-
-        gm_role = await utils.get_gm_role(guild)
-        agm_role = await utils.get_agm_role(guild)
-        league_role = await utils.get_league_role(guild)
-
         log.info("Syncing tier roles and channels", guild=guild)
-        roles: dict[str, list[discord.Role]] = {}
-        for t in tiers:
-            if not t.name:
-                log.error("%d has no name associated with it.", t.id)
-                await interaction.followup.send(embed=ErrorEmbed(description=f"{t.id} has no name associated with it."))
-                return
-
-            schannel = None
-            tchannel = None
-            trole = None
-            farole = None
-
-            log.debug("Syncing %s roles", t.name, guild=guild)
-
-            # Tier Role
-            trole = discord.utils.get(guild.roles, name=t.name)
-            if not trole:
-                trole = await guild.create_role(
-                    name=t.name,
-                    hoist=False,
-                    permissions=const.GENERIC_ROLE_PERMS,
-                    color=t.color or discord.Color.default(),
-                    reason="Syncing tier roles from API.",
-                )
-            elif t.color:
-                await trole.edit(colour=t.color)
-
-            # Get FA display icon
+        started = monotonic()
+        made: dict[str, str] = {}
+        icons_allowed = "ROLE_ICONS" in guild.features
+        for steps in plan.tiers:
+            log.debug("Syncing %s roles", steps.name, guild=guild)
+            tier_role = await _tier_role(guild, steps.role, made)
             fa_icon = None
-            if icons_allowed:
-                fa_img_path = await utils.fa_img_path_from_tier(t.name, tiny=True)
-                if fa_img_path:
-                    fa_icon = fa_img_path.read_bytes()
+            if icons_allowed and steps.fa_role.role is None and (fa_img_path := await utils.fa_img_path_from_tier(steps.name, tiny=True)):
+                fa_icon = fa_img_path.read_bytes()
+            fa_role = await _tier_role(guild, steps.fa_role, made, icon=fa_icon)
 
-            # FA Role
-            farole = discord.utils.get(guild.roles, name=f"{t.name}FA")
-            if not farole:
-                farole = await guild.create_role(
-                    name=f"{t.name}FA",
-                    hoist=False,
-                    display_icon=fa_icon or discord.utils.MISSING,
-                    permissions=const.GENERIC_ROLE_PERMS,
-                    color=t.color or discord.Color.default(),
-                    reason="Syncing tier roles from API.",
-                )
-            elif t.color:
-                await farole.edit(colour=t.color)
-
-            if scorecategory:
-                # Score Reporting Permissions
-                s_overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
-                    guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False, add_reactions=False),
-                    league_role: discord.PermissionOverwrite(
-                        view_channel=True,
-                        read_messages=True,
-                        send_messages=False,
-                        add_reactions=False,
-                        read_message_history=True,
-                    ),
-                    trole: discord.PermissionOverwrite(
-                        view_channel=True,
-                        read_messages=True,
-                        send_messages=True,
-                        add_reactions=False,
-                        read_message_history=True,
-                    ),
-                    farole: discord.PermissionOverwrite(
-                        view_channel=True,
-                        read_messages=True,
-                        send_messages=True,
-                        add_reactions=False,
-                        read_message_history=True,
-                    ),
-                    gm_role: discord.PermissionOverwrite(
-                        view_channel=True,
-                        send_messages=True,
-                        read_messages=True,
-                        read_message_history=True,
-                        add_reactions=True,
-                    ),
-                    agm_role: discord.PermissionOverwrite(
-                        view_channel=True,
-                        send_messages=True,
-                        read_messages=True,
-                        read_message_history=True,
-                        add_reactions=True,
-                    ),
-                }
-
-                log.debug(f"Syncing {t.name} score reporting channel", guild=guild)
-                schannel = discord.utils.get(scorecategory.channels, name=f"{t.name}-score-reporting".lower())
-                if not schannel:
-                    # Create score reporting channel
-                    schannel = await guild.create_text_channel(
-                        name=f"{t.name}-score-reporting".lower(),
-                        category=scorecategory,
-                        overwrites=s_overwrites,
-                        reason="Syncing tier channels from API",
+            for planned, overwrites in (
+                (steps.score, score_overwrites(guild, staff.league, tier_role, fa_role, staff.gm, staff.agm)),
+                (steps.chat, chat_overwrites(guild, tier_role, fa_role, staff.gm)),
+            ):
+                if planned is None:
+                    continue
+                if planned.channel is None:
+                    log.debug("Creating tier channel %s", planned.name, guild=guild)
+                    channel = await guild.create_text_channel(
+                        name=planned.name, category=planned.category, overwrites=overwrites, reason="Syncing tier channels from API"
                     )
-                elif isinstance(schannel, discord.TextChannel):
-                    await schannel.edit(overwrites=s_overwrites)
+                    made[planned.name] = channel.mention
+                elif planned.reset and isinstance(planned.channel, discord.TextChannel):
+                    log.debug("Resetting the overwrites of %s", planned.name, guild=guild)
+                    await planned.channel.edit(overwrites=overwrites)
 
-            if chatcategory:
-                # Tier Chat Permissions
-                t_overwrites: dict[discord.Role | discord.Member | discord.Object, discord.PermissionOverwrite] = {
-                    guild.default_role: discord.PermissionOverwrite(view_channel=False, send_messages=False),
-                    trole: discord.PermissionOverwrite(
-                        view_channel=True,
-                        read_messages=True,
-                        send_messages=True,
-                        add_reactions=True,
-                        read_message_history=True,
-                    ),
-                    farole: discord.PermissionOverwrite(
-                        view_channel=True,
-                        read_messages=True,
-                        send_messages=True,
-                        add_reactions=True,
-                        read_message_history=True,
-                    ),
-                    gm_role: discord.PermissionOverwrite(
-                        view_channel=True,
-                        send_messages=True,
-                        read_messages=True,
-                        read_message_history=True,
-                        add_reactions=True,
-                    ),
-                }
-
-                log.debug(f"Syncing {t.name} tier chat", guild=guild)
-                tchannel = discord.utils.get(chatcategory.channels, name=f"{t.name}-chat".lower())
-                if not tchannel:
-                    # Create tier chat channel
-                    tchannel = await guild.create_text_channel(
-                        name=f"{t.name}-chat".lower(),
-                        category=chatcategory,
-                        overwrites=t_overwrites,
-                        reason="Syncing tier channels from API",
-                    )
-                elif isinstance(tchannel, discord.TextChannel):
-                    await tchannel.edit(overwrites=t_overwrites)
-
-            # Store roles for response
-            roles[t.name] = [trole, farole]
-
-        embed = BlueEmbed(
-            title="Tiers Roles Synced",
-            description="Synced all tier roles and created associated channels",
-        )
-        embed.add_field(
-            name="Name",
-            value="\n".join([t.name for t in tiers]),
-            inline=True,
-        )
-
-        role_fmt = []
-        for v in roles.values():
-            role_fmt.append(", ".join([r.mention for r in v]))  # noqa: PERF401
-
-        embed.add_field(name="Roles", value="\n".join(role_fmt), inline=True)
-
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        await reply.show(tier_card(plan, Done(monotonic() - started, made)).view(discord.Colour.blue()))
 
     @_sync.command(
         name="transactionchannels",
@@ -765,54 +741,94 @@ class AdminSyncMixIn(AdminMixIn):
         category: discord.CategoryChannel,
         delete_stale: bool = False,
     ):
-        guild = interaction.guild
-        if not guild:
+        await self._hold(
+            interaction,
+            SyncKind.TRANSACTION_CHANNELS,
+            lambda guild, reply: self._sync_transaction_channels(reply, guild, category, delete_stale),
+        )
+
+    async def _sync_transaction_channels(
+        self, reply: _Reply, guild: discord.Guild, category: discord.CategoryChannel, delete_stale: bool
+    ) -> None:
+        await reply.defer()
+        plan = await self._plan_transaction_channels(guild, category, delete_stale)
+        if plan.changes_nothing():
+            return await reply.show(transaction_channels_unchanged_card(plan).view(discord.Colour.blue()))
+
+        view = _confirm_view(
+            reply.interaction, transaction_channel_card(plan), "Syncing Transaction Channels", deletes=len(plan.channels.deleted)
+        )
+        if await reply.confirm(view) is not Choice.CONFIRM:
             return
 
-        sync_view = ConfirmSyncView(interaction)
-        await sync_view.prompt()
-        franchises = await self.franchises(guild)
-        await sync_view.wait()
+        if fingerprint(listed_channels(category)) != plan.fingerprint:
+            return await reply.show(
+                _failure(
+                    "Category Changed",
+                    f"Channels in {category.name} were added, removed or renamed after you saw the preview. "
+                    "Nothing was changed. Run the command again to see a new plan.",
+                )
+            )
+        done = await self._apply_transaction_channels(guild, plan)
+        await reply.show(transaction_channel_card(plan, done).view(discord.Colour.blue()))
 
-        if not sync_view.result:
-            return
-
+    async def _plan_transaction_channels(
+        self, guild: discord.Guild, category: discord.CategoryChannel, delete_stale: bool
+    ) -> TransactionChannelPlan:
         franchises = await self.franchises(guild)
         owners: dict[str, FranchiseList] = {}
         elsewhere: list[discord.TextChannel] = []
         for f in franchises:
             if not f.name:
                 log.error("Franchise %d has no name.", f.id)
-                await interaction.edit_original_response(embed=ErrorEmbed(description=f"Franchise {f.id} has no name in the API..."))
-                return
-
+                raise SyncRefusedError(f"Franchise {f.id} has no name in the API. Nothing was changed.")
             owners[await self.get_franchise_transaction_channel_name(f.name)] = f
             channel = await self.get_franchise_transaction_channel(guild, f.name)
             if channel and channel.category_id != category.id:
                 elsewhere.append(channel)
 
-        # Voice and stage channels are ordered apart from these, below them.
-        shown = sorted(
-            (c for c in category.channels if isinstance(c, discord.TextChannel | discord.ForumChannel)),
-            key=lambda c: (c.position, c.id),
-        )
-        plan = plan_channels(
+        shown = listed_channels(category)
+        channels = plan_channels(
             [Listed(c.id, c.name, isinstance(c, discord.TextChannel)) for c in shown],
             owners.keys(),
             elsewhere={c.name for c in elsewhere},
             delete_stale=delete_stale,
         )
 
-        by_id = {c.id: c for c in shown}
-        for gone in plan.deleted:
+        def gm_id(name: str) -> int | None:
+            gm = owners[name].gm
+            return gm.discord_id if gm else None
+
+        text = {c.id: c for c in shown if isinstance(c, discord.TextChannel)} | {c.id: c for c in elsewhere}
+        entries = [*active_entries(channels), *(Planned(c.name, Fate.FOUND, c.id) for c in elsewhere)]
+        gm_access, gm_missing = gm_access_needed(guild, [(e, text.get(e.id) if e.id is not None else None, gm_id(e.name)) for e in entries])
+        return TransactionChannelPlan(
+            category=category,
+            franchises=len(franchises),
+            channels=channels,
+            moved=will_sort(channels.listing, {c.id: c.position for c in shown}),
+            gm_access=tuple(gm_access),
+            gm_missing=tuple(gm_missing),
+            elsewhere=tuple(elsewhere),
+            fingerprint=fingerprint(shown),
+        )
+
+    async def _apply_transaction_channels(self, guild: discord.Guild, plan: TransactionChannelPlan) -> Done:
+        """Carry out the plan staff confirmed, and nothing else."""
+        started = monotonic()
+        by_id: dict[int, discord.TextChannel | discord.ForumChannel] = {c.id: c for c in listed_channels(plan.category)}
+        by_id.update((c.id, c) for c in plan.elsewhere)
+        for gone in plan.channels.deleted:
             log.info("Deleting stale transaction channel: %s", gone.name, guild=guild)
             await by_id[gone.id].delete(reason="Removing stale franchise transaction channels during API sync")
 
         ordered: list[discord.TextChannel | discord.ForumChannel] = []
-        for entry in plan.listing:
+        created: dict[str, discord.TextChannel] = {}
+        for entry in plan.channels.listing:
             if entry.id is None:
                 log.info("Creating new transaction channel: %s", entry.name, guild=guild)
-                ordered.append(await self._create_transaction_channel(guild, category, entry.name, reason=CHANNEL_SYNC_REASON))
+                created[entry.name] = await self._create_transaction_channel(guild, plan.category, entry.name, reason=CHANNEL_SYNC_REASON)
+                ordered.append(created[entry.name])
                 continue
             channel = by_id[entry.id]
             if entry.fate in RENAME_REASONS:
@@ -820,53 +836,25 @@ class AdminSyncMixIn(AdminMixIn):
                 await channel.edit(name=entry.name, reason=RENAME_REASONS[entry.fate])
             ordered.append(channel)
 
-        # Discord shows a category's channels by position, then by ID.
+        # Discord shows a category's channels by position, then by ID. The plan predicted this from the
+        # positions it saw. Channels made just now have real positions, so the order is checked again.
         moved = sorted(ordered, key=lambda c: (c.position, c.id)) != ordered
         if moved:
-            log.info("Sorting the channels of %s", category.name, guild=guild)
+            log.info("Sorting the channels of %s", plan.category.name, guild=guild)
             # One request, numbered from 0 as `TextChannel.move` numbers a category. A `move` per channel would
             # read positions from a cache that has not caught up with the move before it.
             positions: list[ChannelPositionUpdate] = [{"id": c.id, "position": position} for position, c in enumerate(ordered)]
             await guild._state.http.bulk_channel_update(guild.id, positions, reason="Sorting franchise transaction channels")
 
-        active = [(entry.name, channel) for entry, channel in zip(plan.listing, ordered, strict=True) if entry.fate in ACTIVE_FATES]
-        granted: list[str] = []
-        no_gm: list[str] = []
-        for name, channel in [*active, *((c.name, c) for c in elsewhere)]:
-            if not isinstance(channel, discord.TextChannel):
-                continue
-            franchise_gm = owners[name].gm
-            gm = guild.get_member(franchise_gm.discord_id) if franchise_gm and franchise_gm.discord_id else None
-            if gm is None:
-                no_gm.append(channel.mention)
-            elif welcome := await self._grant_gm_access(guild, channel, gm, reason=CHANNEL_SYNC_REASON):
-                granted.append(f"{gm.mention} · {welcome}")
-
-        mentions: dict[Fate, list[str]] = {fate: [] for fate in CARD_FIELDS}
-        for entry, channel in zip(plan.listing, ordered, strict=True):
-            if entry.fate in mentions:
-                mentions[entry.fate].append(channel.mention)
-        mentions[Fate.FOUND].extend(c.mention for c in elsewhere)
-
-        description = f"Successfully synced {len(franchises)} transaction channels to the RSC discord."
-        if moved:
-            description += "\n\nSorted the category. Active franchises come first in alphabetical order, then channels marked invalid."
-        if mentions[Fate.MARKED] or mentions[Fate.ALREADY_MARKED]:
-            description += (
-                f"\n\nChannels marked `{INVALID_PREFIX}` match no active franchise. They were renamed, not deleted, "
-                "and keep their messages. You can move them to an archive category."
-            )
-        embed = BlueEmbed(title="Franchise Transaction Channel Sync", description=description)
-        lists = [(CARD_FIELDS[fate], listed) for fate, listed in mentions.items()] + [
-            ("Deleted", [c.name for c in plan.deleted]),
-            ("GM Access Added", granted),
-            ("GM Not In Server", no_gm),
-        ]
-        cut = [embed.add_long_field(name, "\n".join(listed), inline=True, reserve=len(CARD_FULL)) for name, listed in lists if listed]
-        if any(cut):
-            embed.set_footer(text=CARD_FULL)
-
-        await interaction.edit_original_response(embed=embed)
+        welcomes: dict[str, str] = {}
+        for access in plan.gm_access:
+            channel = by_id[access.channel.id] if access.channel.id is not None else created[access.channel.name]
+            if isinstance(channel, discord.TextChannel) and (
+                welcome := await self._grant_gm_access(guild, channel, access.gm, reason=CHANNEL_SYNC_REASON)
+            ):
+                welcomes[access.channel.name] = welcome
+        made = {name: channel.mention for name, channel in created.items()}
+        return Done(monotonic() - started, made, sorted=moved, welcomes=welcomes)
 
     @_sync.command(
         name="nonplaying",
@@ -874,52 +862,18 @@ class AdminSyncMixIn(AdminMixIn):
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     async def _sync_nonplaying_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
-        await self._run_sync(interaction, SyncKind.NONPLAYING, lambda guild: self._prepare_nonplaying(interaction, guild, dryrun))
+        await self._run_sync(interaction, SyncKind.NONPLAYING, lambda guild, reply: self._prepare_nonplaying(reply, guild, dryrun))
 
-    async def _prepare_nonplaying(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
-        # Reading every league player takes far past the 3 second window to answer the command.
-        await interaction.response.defer(ephemeral=True)
-
+    async def _prepare_nonplaying(self, reply: _Reply, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
+        await reply.defer()
         read = await self._read_league(guild)
         # With no playing members, every member with a league role would be stripped.
         if not read.has_playing_member():
-            await interaction.edit_original_response(
-                embed=ErrorEmbed(description="No league players were read from the API. Nobody was changed.")
-            )
+            await reply.show(_failure("Error", "No league players were read from the API. Nobody was changed."))
             return None
         plan = await plan_nonplaying(guild, read)
-
-        preview = self._nonplaying_preview_embed(plan)
-        if dry_run:
-            preview.set_footer(text="Dry run. Nothing was changed.")
-        else:
-            sync_view = ConfirmSyncView(interaction)
-            await sync_view.prompt(embed=preview)
-            with waiting_for_staff():
-                await sync_view.wait()
-            if not sync_view.result:
-                return None
-
-        return PreparedSync(await self._nonplaying_job(guild, read, plan, dry_run=dry_run), preview)
-
-    @staticmethod
-    def _nonplaying_preview_embed(plan: NonPlayingSyncPlan) -> discord.Embed:
-        embed = BlueEmbed(
-            title="Non-Playing Sync Preview",
-            description=(
-                f"**{len(plan.targets)}** of {plan.scanned} server member(s) hold a league role or a nickname prefix, "
-                "or are a GM or AGM, and have no league player row that counts as playing. "
-                "Each will lose their tier and player roles, and anyone who is not a GM or AGM also loses their "
-                "franchise role and the prefix on their nickname."
-            ),
-        )
-        if plan.losing_prefix:
-            embed.add_field(
-                name=f"Losing a Prefix ({len(plan.losing_prefix)})",
-                value=_mention_list(plan.losing_prefix),
-                inline=False,
-            )
-        return embed
+        job = await self._nonplaying_job(guild, read, plan)
+        return await _confirm_job(reply, job, nonplaying_card(plan), dry_run, offer_dry_run=False)
 
     @_sync.command(
         name="players",
@@ -927,12 +881,12 @@ class AdminSyncMixIn(AdminMixIn):
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     async def _sync_players_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
-        await self._run_sync(interaction, SyncKind.PLAYERS, lambda guild: self._prepare_players(interaction, guild, dryrun))
+        await self._run_sync(interaction, SyncKind.PLAYERS, lambda guild, reply: self._prepare_players(reply, guild, dryrun))
 
-    async def _prepare_players(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
-        if not await _confirm(interaction, dry_run):
-            return None
-        return PreparedSync(self._league_player_job(guild, SyncKind.PLAYERS, await self._read_league(guild), dry_run=dry_run))
+    async def _prepare_players(self, reply: _Reply, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
+        await reply.defer()
+        job = self._league_player_job(guild, SyncKind.PLAYERS, await self._read_league(guild))
+        return await _confirm_job(reply, job, counts_card(job), dry_run, offer_dry_run=True)
 
     @_sync.command(
         name="member",
@@ -940,7 +894,7 @@ class AdminSyncMixIn(AdminMixIn):
     )
     @app_commands.describe(member="RSC Discord member to sync")
     async def _sync_member_cmd(self, interaction: discord.Interaction, member: discord.Member):
-        await self._run_sync(interaction, SyncKind.MEMBER, lambda guild: self._prepare_member(interaction, guild, member))
+        await self._run_sync(interaction, SyncKind.MEMBER, lambda guild, _reply: self._prepare_member(interaction, guild, member))
 
     async def _prepare_member(self, interaction: discord.Interaction, guild: discord.Guild, member: discord.Member) -> PreparedSync:
         await interaction.response.defer()
@@ -960,17 +914,13 @@ class AdminSyncMixIn(AdminMixIn):
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     async def _sync_freeagent_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
-        await self._run_sync(interaction, SyncKind.FREE_AGENT, lambda guild: self._prepare_free_agents(interaction, guild, dryrun))
+        await self._run_sync(interaction, SyncKind.FREE_AGENT, lambda guild, reply: self._prepare_free_agents(reply, guild, dryrun))
 
-    async def _prepare_free_agents(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
-        if not await _confirm(interaction, dry_run):
-            return None
-
+    async def _prepare_free_agents(self, reply: _Reply, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
+        await reply.defer()
         tiers: list[Tier] = await api_read(self.tiers(guild))
         if not tiers:
-            await interaction.edit_original_response(
-                embed=ErrorEmbed(title="Free Agent Sync", description="League has no tiers configured.")
-            )
+            await reply.show(_failure(TITLES[SyncKind.FREE_AGENT], "League has no tiers configured."))
             return None
 
         staff = await api_read(self.franchise_staff(guild))
@@ -980,7 +930,8 @@ class AdminSyncMixIn(AdminMixIn):
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
             await sync_league_member(guild, member, row, tiers=tiers, staff=staff)
 
-        return PreparedSync(SyncJob(SyncKind.FREE_AGENT, guild, targets, sync_one, dry_run=dry_run, missing=missing))
+        job = SyncJob(SyncKind.FREE_AGENT, guild, targets, sync_one, missing=missing)
+        return await _confirm_job(reply, job, counts_card(job), dry_run, offer_dry_run=True)
 
     @_sync.command(
         name="drafteligible",
@@ -988,24 +939,21 @@ class AdminSyncMixIn(AdminMixIn):
     )
     @app_commands.describe(dryrun="Do not modify any users.")
     async def _sync_drafteligible_cmd(self, interaction: discord.Interaction, dryrun: bool = False):
-        await self._run_sync(interaction, SyncKind.DRAFT_ELIGIBLE, lambda guild: self._prepare_draft_eligible(interaction, guild, dryrun))
+        await self._run_sync(interaction, SyncKind.DRAFT_ELIGIBLE, lambda guild, reply: self._prepare_draft_eligible(reply, guild, dryrun))
 
-    async def _prepare_draft_eligible(self, interaction: discord.Interaction, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
-        if not await _confirm(interaction, dry_run):
-            return None
-
+    async def _prepare_draft_eligible(self, reply: _Reply, guild: discord.Guild, dry_run: bool) -> PreparedSync | None:
+        await reply.defer()
+        title = TITLES[SyncKind.DRAFT_ELIGIBLE]
         rows = [row async for row in api_pages(self.paged_players(guild, status=Status.DRAFT_ELIGIBLE))]
         if not rows:
-            await interaction.edit_original_response(
-                embed=BlueEmbed(title="Draft Eligible Sync", description="There are no draft eligible players to sync.")
+            await reply.show(
+                ResultView(title=title, description="There are no draft eligible players to sync.", colour=discord.Colour.blue())
             )
             return None
 
         tiers: list[Tier] = await api_read(self.tiers(guild))
         if not tiers:
-            await interaction.edit_original_response(
-                embed=BlueEmbed(title="Draft Eligible Sync", description="League has no configured tiers.")
-            )
+            await reply.show(_failure(title, "League has no configured tiers."))
             return None
 
         staff = await api_read(self.franchise_staff(guild))
@@ -1014,7 +962,8 @@ class AdminSyncMixIn(AdminMixIn):
         async def sync_one(member: discord.Member, row: "LeaguePlayer") -> None:
             await sync_league_member(guild, member, row, tiers=tiers, staff=staff)
 
-        return PreparedSync(SyncJob(SyncKind.DRAFT_ELIGIBLE, guild, targets, sync_one, dry_run=dry_run, missing=missing))
+        job = SyncJob(SyncKind.DRAFT_ELIGIBLE, guild, targets, sync_one, missing=missing)
+        return await _confirm_job(reply, job, counts_card(job), dry_run, offer_dry_run=True)
 
     @_sync.command(
         name="franchiseroles",
@@ -1024,75 +973,57 @@ class AdminSyncMixIn(AdminMixIn):
         self,
         interaction: discord.Interaction,
     ):
-        added: list[discord.Role] = []
-        existing: list[discord.Role] = []
-        fixed: list[discord.Role] = []
+        await self._hold(interaction, SyncKind.FRANCHISE_ROLES, lambda guild, reply: self._sync_franchise_roles(reply, guild))
 
-        guild = interaction.guild
-        if not guild:
+    async def _sync_franchise_roles(self, reply: _Reply, guild: discord.Guild) -> None:
+        await reply.defer()
+        plan = await plan_franchise_roles(guild, await self.franchises(guild))
+        if plan.changes_nothing():
+            return await reply.show(franchise_roles_unchanged_card(plan).view(discord.Colour.blue()))
+        if (
+            await reply.confirm(_confirm_view(reply.interaction, franchise_role_card(plan), "Syncing Franchise Roles"))
+            is not Choice.CONFIRM
+        ):
             return
 
-        sync_view = ConfirmSyncView(interaction)
-        await sync_view.prompt()
-        franchises = await self.franchises(guild)
-        await sync_view.wait()
-
-        if not sync_view.result:
-            return
-
-        log.debug(f"Guild Feature: {guild.features}")
+        started = monotonic()
+        made: dict[str, str] = {}
         icons_allowed = "ROLE_ICONS" in guild.features
-        for f in franchises:
-            if not (f.name and f.gm):
-                return await interaction.edit_original_response(
-                    embed=ErrorEmbed(description=f"API returned no franchise name or GM name for ID: {f.id}")
+        for new in plan.create:
+            log.info("Creating new franchise role: %s", new.name, guild=guild)
+            if icons_allowed and new.logo is not None:
+                role = await guild.create_role(
+                    name=new.name,
+                    hoist=True,
+                    display_icon=new.logo,
+                    permissions=const.FRANCHISE_ROLE_PERMS,
+                    reason="Syncing franchise roles from API",
                 )
-
-            fname = f"{f.name} ({f.gm.rsc_name})"
-            frole = await utils.franchise_role_from_name(guild, f.name)
-            if frole:
-                log.debug("Found franchise role: %s", frole.name, guild=guild)
-                if frole.name != fname:
-                    log.info("Changing franchise role: %s", frole.name, guild=guild)
-                    await frole.edit(name=fname)
-                    fixed.append(frole)
-                else:
-                    existing.append(frole)
             else:
-                log.info("Creating new franchise role: %s", fname, guild=guild)
-                if icons_allowed and f.logo is not None:
-                    nrole = await guild.create_role(
-                        name=fname,
-                        hoist=True,
-                        display_icon=f.logo,
-                        permissions=const.FRANCHISE_ROLE_PERMS,
-                        reason="Syncing franchise roles from API",
-                    )
-                else:
-                    nrole = await guild.create_role(
-                        name=fname,
-                        hoist=True,
-                        permissions=const.FRANCHISE_ROLE_PERMS,
-                        reason="Syncing franchise roles from API",
-                    )
-                added.append(nrole)
+                role = await guild.create_role(
+                    name=new.name, hoist=True, permissions=const.FRANCHISE_ROLE_PERMS, reason="Syncing franchise roles from API"
+                )
+            made[new.name] = role.mention
+        for rename in plan.rename:
+            log.info("Changing franchise role: %s", rename.role.name, guild=guild)
+            await rename.role.edit(name=rename.name)
 
-        added.sort(key=lambda x: x.name)
-        existing.sort(key=lambda x: x.name)
-        fixed.sort(key=lambda x: x.name)
-        embed = BlueEmbed(
-            title="Franchise Role Sync",
-            description=f"Successfully synced {len(franchises)} franchise roles to the RSC discord.",
+        await reply.show(franchise_role_card(plan, Done(monotonic() - started, made)).view(discord.Colour.blue()))
+
+
+async def _tier_role(guild: discord.Guild, planned: TierRole, made: dict[str, str], *, icon: bytes | None = None) -> discord.Role:
+    """The tier role as planned: created, recoloured, or as it is."""
+    if planned.role is None:
+        role = await guild.create_role(
+            name=planned.name,
+            hoist=False,
+            display_icon=icon or discord.utils.MISSING,
+            permissions=const.GENERIC_ROLE_PERMS,
+            color=planned.colour or discord.Color.default(),
+            reason="Syncing tier roles from API.",
         )
-        if existing:
-            embed.add_field(
-                name="Found",
-                value="\n".join([r.mention for r in existing]),
-                inline=True,
-            )
-        if fixed:
-            embed.add_field(name="Fixed", value="\n".join([r.mention for r in fixed]), inline=True)
-        if added:
-            embed.add_field(name="Created", value="\n".join([r.mention for r in added]), inline=True)
-
-        await interaction.edit_original_response(embed=embed)
+        made[planned.name] = role.mention
+        return role
+    if (colour := planned.new_colour) is not None:
+        await planned.role.edit(colour=colour)
+    return planned.role

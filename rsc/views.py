@@ -1,5 +1,6 @@
 import logging
 from collections.abc import Sequence
+from enum import Enum
 from typing import Any
 
 import discord
@@ -9,7 +10,8 @@ from rscapi.models.league import League
 
 from rsc.abc import RSCMixIn
 from rsc.const import DEFAULT_TIMEOUT, RSC_COG_NAME
-from rsc.embeds import ErrorEmbed
+from rsc.embeds import ErrorEmbed, fit_lines
+from rsc.exceptions import ApiError, RscException, error_detail_lines
 
 log = logging.getLogger("rsc.views")
 
@@ -36,16 +38,22 @@ async def ready_cog(interaction: discord.Interaction, guild: discord.Guild) -> R
 # Generic View structures for use in any module
 
 
-async def send_view(interaction: discord.Interaction, view: discord.ui.LayoutView, *, ephemeral: bool = True) -> None:
+async def send_view(
+    interaction: discord.Interaction,
+    view: discord.ui.LayoutView,
+    *,
+    ephemeral: bool = True,
+    allowed_mentions: discord.AllowedMentions = discord.utils.MISSING,
+) -> None:
     """Show `view` as the response, or as a followup if the interaction was already answered.
 
     After a deferred command the followup replaces the "thinking" message, so
     `edit_original_response` on that interaction still edits the view.
     """
     if interaction.response.is_done():
-        await interaction.followup.send(view=view, ephemeral=ephemeral)
+        await interaction.followup.send(view=view, ephemeral=ephemeral, allowed_mentions=allowed_mentions)
     else:
-        await interaction.response.send_message(view=view, ephemeral=ephemeral)
+        await interaction.response.send_message(view=view, ephemeral=ephemeral, allowed_mentions=allowed_mentions)
 
 
 class AuthorOnlyView(discord.ui.View):
@@ -110,24 +118,42 @@ class ResultView(discord.ui.LayoutView):
         )
 
 
+def api_error_view(exc: RscException) -> ResultView:
+    """The API's message and detail lines, then the status and error type, as a red card."""
+    message = exc.message or "An unknown error occurred..."
+    if not isinstance(exc, ApiError):
+        return ResultView(title="API Error", description=f"{message}\n-# {type(exc).__name__}", colour=discord.Colour.red())
+    # Room for the status line inside Discord's 4,000 characters.
+    body = fit_lines(message, error_detail_lines(exc.extra), 3800)
+    return ResultView(title="API Error", description=f"{body}\n-# Status {exc.status} · {type(exc).__name__}", colour=discord.Colour.red())
+
+
+class Choice(Enum):
+    """What the user pressed on a `ConfirmLayoutView`. A timeout leaves no choice."""
+
+    CONFIRM = "confirm"
+    DRY_RUN = "dry run"
+    CANCEL = "cancel"
+
+
 class _ConfirmLayoutButton(discord.ui.Button["ConfirmLayoutView"]):
-    def __init__(self, *, confirm: bool, label: str, style: discord.ButtonStyle):
+    def __init__(self, *, choice: Choice, label: str, style: discord.ButtonStyle):
         super().__init__(label=label, style=style)
-        self.confirm = confirm
+        self.choice = choice
 
     async def callback(self, interaction: discord.Interaction):
         if self.view is not None:
-            await self.view.finish(interaction, confirmed=self.confirm)
+            await self.view.finish(interaction, self.choice)
 
 
 class ConfirmLayoutView(AuthorOnlyLayoutView):
-    """A Components V2 confirm/cancel prompt for the invoking user.
+    """A Components V2 confirm/cancel prompt for the invoking user, with an optional Dry run button.
 
-    Every click is answered with `interaction.response.edit_message`, so Discord
+    Every click is answered with one `interaction.response.edit_message`, so Discord
     never shows "This interaction failed", and the buttons are replaced by a result
-    (`working_title` on confirm, `cancelled_title` on cancel). On timeout the inherited
-    `on_timeout` replaces the prompt with a "Time Out" result. `result` is True only
-    after Confirm, so a cancel and a timeout both mean "do nothing".
+    (`working_title` on confirm, `cancelled_title` on cancel). On timeout the prompt
+    is replaced by a "Time Out" result and `choice` stays None. `result` is True only
+    after Confirm, so a cancel, a dry run and a timeout all mean "do not write".
 
     Usage:
         view = ConfirmLayoutView(interaction, title="Delete Franchise", description=..., confirm_style=discord.ButtonStyle.danger)
@@ -148,6 +174,7 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
         body: Sequence[Item[Any]] = (),
         confirm_label: str = "Confirm",
         confirm_style: discord.ButtonStyle = discord.ButtonStyle.success,
+        dry_run_label: str | None = None,
         cancel_label: str = "Cancel",
         working_title: str = "Working",
         working_description: str = "Please wait...",
@@ -157,33 +184,54 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
         timeout: float = DEFAULT_TIMEOUT,
     ):
         super().__init__(interaction=interaction, timeout=timeout)
-        self.result = False
-        self.working = (working_title, working_description)
-        self.cancelled = (cancelled_title, cancelled_description)
+        self.choice: Choice | None = None
+        self.outcomes = {
+            Choice.CONFIRM: (working_title, working_description, discord.Colour.yellow()),
+            Choice.DRY_RUN: ("Dry Run", "Nothing will be changed. Please wait...", discord.Colour.yellow()),
+            Choice.CANCEL: (cancelled_title, cancelled_description, discord.Colour.red()),
+        }
         if not body:
             body = (TextDisplay(f"## {title}"), TextDisplay(description), Separator(spacing=discord.SeparatorSpacing.small))
-        self.add_item(
-            Container(
-                *body,
-                ActionRow(
-                    _ConfirmLayoutButton(confirm=True, label=confirm_label, style=confirm_style),
-                    _ConfirmLayoutButton(confirm=False, label=cancel_label, style=discord.ButtonStyle.secondary),
-                ),
-                accent_colour=colour or discord.Colour.orange(),
-            )
-        )
+        buttons = [_ConfirmLayoutButton(choice=Choice.CONFIRM, label=confirm_label, style=confirm_style)]
+        if dry_run_label:
+            buttons.append(_ConfirmLayoutButton(choice=Choice.DRY_RUN, label=dry_run_label, style=discord.ButtonStyle.secondary))
+        buttons.append(_ConfirmLayoutButton(choice=Choice.CANCEL, label=cancel_label, style=discord.ButtonStyle.secondary))
+        self.add_item(Container(*body, ActionRow(*buttons), accent_colour=colour or discord.Colour.orange()))
+
+    @property
+    def result(self) -> bool:
+        return self.choice is Choice.CONFIRM
 
     async def prompt(self, *, ephemeral: bool = True):
-        """Show the prompt as the response, or as a followup if the interaction was already answered."""
-        await send_view(self.interaction, self, ephemeral=ephemeral)
+        """Show the prompt as the response, or as a followup if the interaction was already answered.
 
-    async def finish(self, interaction: discord.Interaction, *, confirmed: bool):
-        """Record the choice and answer the click by replacing the prompt with its result."""
-        self.result = confirmed
+        A mention in a Components V2 text display pings, and a prompt only names people.
+        """
+        await send_view(self.interaction, self, ephemeral=ephemeral, allowed_mentions=discord.AllowedMentions.none())
+
+    async def finish(self, interaction: discord.Interaction, choice: Choice):
+        """Record the first choice and answer its click by replacing the prompt with the outcome.
+
+        `stop()` runs before any await. discord.py dispatches clicks until the view
+        stops, so a click that lands while the answer is on its way is never
+        dispatched. A click dispatched in the same instant finds the choice made and
+        is left alone, so the prompt is answered once.
+        """
+        if self.choice is not None:
+            return
+        self.choice = choice
         self.stop()
-        title, description = self.working if confirmed else self.cancelled
-        colour = discord.Colour.yellow() if confirmed else discord.Colour.red()
+        title, description, colour = self.outcomes[choice]
         await interaction.response.edit_message(view=ResultView(title=title, description=description, colour=colour))
+
+    async def on_timeout(self):
+        if self.interaction:
+            view = ResultView(
+                title="Time Out",
+                description="Sorry, you didn't respond quick enough. Nothing was changed. Please try again.",
+                colour=discord.Colour.yellow(),
+            )
+            await self.interaction.edit_original_response(view=view)
 
 
 # Generic Buttons
@@ -209,18 +257,6 @@ class DeclineButton(discord.ui.Button):
 
     async def callback(self, interaction: discord.Interaction):
         """Button will callback to the containing view `decline()` function"""
-        if self.view:
-            await self.view.decline(interaction)
-
-
-class CancelButton(discord.ui.Button):
-    """Generic Cancel Button"""
-
-    def __init__(self):
-        super().__init__(label="Cancel", custom_id="cancel", style=discord.ButtonStyle.red)
-
-    async def callback(self, interaction: discord.Interaction):
-        """Button will callback to the containing view `cancel()` function"""
         if self.view:
             await self.view.decline(interaction)
 

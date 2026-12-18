@@ -7,7 +7,7 @@ from discord import app_commands
 from rscapi.models.activity_check import ActivityCheck
 
 from rsc.admin import AdminGroup, AdminMixIn
-from rsc.admin.views import DMConfirmView, InactiveCheckView, build_activity_check_dm_view
+from rsc.admin.views import InactiveCheckView, build_activity_check_dm_view
 from rsc.db import AdminSettings
 from rsc.db.state.dm_runs import DmRunKind, Superseded
 from rsc.api import NotConfiguredError
@@ -23,6 +23,7 @@ from rsc.enums import ActivityCheckStatus
 from rsc.exceptions import RscException
 from rsc.logs import GuildLogAdapter
 from rsc.utils import utils
+from rsc.views import ConfirmLayoutView, ResultView
 
 if TYPE_CHECKING:
     from collections.abc import MutableMapping
@@ -646,15 +647,16 @@ class AdminInactivityMixIn(AdminMixIn):
             when = discord.utils.format_dt(last.run_at, "F")
             desc += f"\n\n\N{WARNING SIGN} Activity check DMs were already sent for this season on {when}{by}."
 
-        confirm_embed = BlueEmbed(title="Confirm Activity Check DMs", description=desc)
-        # Show who, not just how many. Truncates to the embed field limit.
-        confirm_embed.add_field(
-            name="Recipients",
-            value=self._format_truncated_list([m.mention for m in to_dm]),
-            inline=False,
-        )
+        # Show who, not just how many.
+        desc += f"\n\n**Recipients**\n{self._format_truncated_list([m.mention for m in to_dm])}"
 
-        confirm_view = DMConfirmView(interaction, confirm_embed, loading_title="Queueing Activity Check DMs")
+        confirm_view = ConfirmLayoutView(
+            interaction,
+            title="Confirm Activity Check DMs",
+            description=desc,
+            working_title="Queueing Activity Check DMs",
+            cancelled_description="No DMs were sent.",
+        )
         await confirm_view.prompt()
         await confirm_view.wait()
 
@@ -673,12 +675,14 @@ class AdminInactivityMixIn(AdminMixIn):
         )
         if isinstance(claim, Superseded):
             return await interaction.edit_original_response(
-                embed=ErrorEmbed(
+                view=ResultView(
+                    title="Error",
                     description=(
                         f"<@{claim.current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
-                    )
+                    ),
+                    colour=discord.Colour.red(),
                 ),
-                view=None,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
         log.info(f"{interaction.user} queued activity check DMs for {len(to_dm)} player(s) in S{season.number}", guild=guild)
 
@@ -705,6 +709,5 @@ class AdminInactivityMixIn(AdminMixIn):
             result += f"\nSkipped **{len(lookup_failed)}** player(s) that could not be looked up."
 
         await interaction.edit_original_response(
-            embed=GreenEmbed(title="Activity Check DMs Queued", description=result),
-            view=None,
+            view=ResultView(title="Activity Check DMs Queued", description=result, colour=discord.Colour.green())
         )
