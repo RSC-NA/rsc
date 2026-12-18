@@ -25,6 +25,7 @@ The rest of the package is code other modules call: the bot's single rate-limite
 | Turn a display name back into an RSC name | `rsc_name_from_display_name` / `rsc_name_from_member` (strip franchise prefix and trailing accolade emoji). Treat the result as a search term, not a key. A sync renaming a member the API has no name for uses `name_for_rename` instead, which never returns the franchise prefix. |
 | Read or rewrite accolades in a nickname | `member_accolades`, `strip_discord_accolades`, `format_discord_prefix`. |
 | Find a franchise role | `franchise_role_from_name`, `franchise_role_from_league_player`, `franchise_role_from_model`, `franchise_role_from_disord_member`. |
+| Rename a franchise role before a sync | `rename_role(bot, role, name)`. `Role.edit` leaves `guild.roles` unchanged until Discord's role update event arrives, so this waits up to 5 seconds for the cache to show the new name. A sync finds franchise roles by name. |
 | Defer an interaction that may already be dead | `safe_defer`, which returns False on Discord's "unknown interaction". |
 | Who did something, from the audit log | `get_audit_log_reason`. |
 | Link to the public website | `website_url(api_url)`, `match_page_url`, `standings_page_url` ([website.py](../../rsc/utils/website.py)). The site URL is the guild's API URL with `/api/...` removed. |
