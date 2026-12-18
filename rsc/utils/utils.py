@@ -394,6 +394,17 @@ def rsc_name_from_member(member: discord.Member | discord.User) -> str:
     return rsc_name_from_display_name(member.display_name)
 
 
+def name_for_rename(display_name: str) -> str:
+    """The name to rewrite a nickname with when the API has none: the nickname without its prefix and trailing accolades.
+
+    Unlike `rsc_name_from_display_name`, this never returns the prefix. A nickname
+    that is only a prefix and accolades gives the accolades as the name, which
+    `discord_name_change` does not count again.
+    """
+    without_prefix = strip_franchise_prefix(display_name)
+    return strip_trailing_accolades(without_prefix) or without_prefix
+
+
 async def remove_prefix(member: discord.Member) -> str:
     """Remove team prefix from guild members display name"""
     result = member.display_name.split(" | ", maxsplit=1)

@@ -4,7 +4,7 @@ from enum import Enum, auto
 
 from rsc import const
 from rsc.enums import Status
-from rsc.utils.utils import FRANCHISE_ROLE_REGEX, rsc_name_from_display_name
+from rsc.utils.utils import FRANCHISE_ROLE_REGEX, name_for_rename
 
 STATUS_ROLES = frozenset(
     {
@@ -254,7 +254,7 @@ def _nickname(rule: Rule, member: MemberState, row: Row | None, seat: Seat | Sea
     if row:
         return Rename(row.name, seat.prefix if seat else rule.prefix)
     if seat:
-        return Rename(seat.name or rsc_name_from_display_name(member.nick), seat.prefix)
+        return Rename(seat.name or name_for_rename(member.nick), seat.prefix)
     return StripPrefix()
 
 
