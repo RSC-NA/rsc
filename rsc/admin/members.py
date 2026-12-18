@@ -817,19 +817,20 @@ class AdminMembersMixIn(AdminMixIn):
 
         # Sync roles and name in discord.
         #
-        # A fresh signup lands as DE or PermFA, which no GM or AGM holds,
-        # so there is no franchise staff record to preserve here.
         # The sign up is already recorded in the API, so a nickname that cannot
         # fit is reported to the executor rather than failing the command.
         try:
+            staff = await self.staff_of(interaction.guild, member.id)
             await update_league_player_discord(
                 guild=interaction.guild,
                 player=member,
                 league_player=lplayer,
                 devleague=add_devleague_role,
-                gm_franchise=None,
-                agm_franchise=None,
+                gm_franchise=staff.gm,
+                agm_franchise=staff.agm,
             )
+        except RscException:
+            log.exception(f"Unable to read franchise staff to sync {member.id} after sign up", guild=interaction.guild)
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {member.id}: {exc}", guild=interaction.guild)
             return await interaction.followup.send(

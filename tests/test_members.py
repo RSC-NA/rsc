@@ -965,6 +965,7 @@ def _signup_mixin(**attrs):
         "permfa_signup": AsyncMock(return_value=league_player(Status.PERMFA_W)),
         "store": MagicMock(devleague_roles=MagicMock(mark=AsyncMock(return_value=False))),
         "member_bans": AsyncMock(return_value=[]),
+        "staff_of": AsyncMock(return_value=StaffSeats(gm=None, agm=None)),
     }
     defaults.update(attrs)
     return _create_mixin(**defaults)
@@ -1016,6 +1017,21 @@ class TestSignupFlow:
                 await mixin._signup_flow(MagicMock(), mock_guild, mock_member, SignupContext(season_number=24))
 
         assert [c.kwargs["devleague"] for c in update.await_args_list] == [True, False]
+
+    async def test_a_gm_who_signs_up_is_synced_as_the_gm_of_their_franchise(self, store, mock_guild, mock_member):
+        franchise = MagicMock()
+        mixin = _signup_mixin(store=store, staff_of=AsyncMock(return_value=StaffSeats(gm=franchise, agm=None)))
+        update = AsyncMock()
+
+        with (
+            patch("rsc.members.members.SignupFlowView", return_value=_flow_mock(SignupKind.FREE_AGENT)),
+            patch("rsc.members.members.update_league_player_discord", update),
+            patch("rsc.members.members.signup_banner_file", AsyncMock(return_value=None)),
+        ):
+            await mixin._signup_flow(MagicMock(), mock_guild, mock_member, SignupContext(season_number=24))
+
+        (synced,) = update.await_args_list
+        assert synced.kwargs["gm_franchise"] is franchise
 
     async def test_a_sign_up_whose_status_gives_no_dev_league_role_records_no_grant(self, store, mock_guild, mock_member):
         """Recorded without the role, the member would not get it when they later become a PermFA."""

@@ -713,23 +713,24 @@ class MemberMixIn(RSCMixIn):
 
         # Sync roles and name in discord.
         #
-        # A signup lands as DE or PermFA, which no GM or AGM holds, so there is
-        # no franchise staff record to preserve here.
         # The sign up itself is already recorded in the API, so a discord
         # problem here must not be reported back as a failed sign up.
         nickname_too_long = False
         try:
+            staff = await self.staff_of(guild, user.id)
             await update_league_player_discord(
                 guild=guild,
                 player=user,
                 league_player=result,
                 devleague=add_devleague_role,
-                gm_franchise=None,
-                agm_franchise=None,
+                gm_franchise=staff.gm,
+                agm_franchise=staff.agm,
             )
         except DiscordNameTooLong as exc:
             log.warning(f"Unable to update nickname for {user.id}: {exc}", guild=guild)
             nickname_too_long = True
+        except RscException:
+            log.exception(f"Unable to read franchise staff to sync {user.id} after sign up", guild=guild)
 
         # The banner is a nice-to-have. A failed render still shows the sign-up went through.
         text = banner_text(answers, context)

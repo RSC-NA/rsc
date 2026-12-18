@@ -36,6 +36,9 @@ from .conftest import GUILD_ID
 from .utils import api_error, command_callback, subcommands
 
 
+NO_STAFF = StaffSeats(gm=None, agm=None)
+
+
 def _create_mixin(**attrs):
     saved = AdminMembersMixIn.__abstractmethods__
     AdminMembersMixIn.__abstractmethods__ = frozenset()
@@ -863,24 +866,29 @@ class TestAdminSignupDevLeagueRole:
     """`/admin members signup` records a Dev League grant only when the new row's status gives the role."""
 
     @staticmethod
-    async def _signup(store, guild, member, status):
+    async def _signup(store, guild, member, status, staff=NO_STAFF):
         row = LeaguePlayer.model_construct(status=LeaguePlayerStatusEnum(status.value))
-        mixin = _create_mixin(store=store, signup=AsyncMock(return_value=row))
+        mixin = _create_mixin(store=store, signup=AsyncMock(return_value=row), staff_of=AsyncMock(return_value=staff))
         interaction = _mock_interaction(guild)
         interaction.user = MagicMock(spec=discord.Member)
         update = AsyncMock()
         with patch("rsc.admin.members.update_league_player_discord", update):
             await command_callback(AdminMembersMixIn._admin_member_signup_cmd)(mixin, interaction, PlayerType.NEW, member)
         (synced,) = update.await_args_list
-        return synced.kwargs["devleague"]
+        return synced.kwargs
 
     async def test_a_draft_eligible_sign_up_is_granted_once(self, store, mock_guild, mock_member):
-        assert await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE) is True
-        assert await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE) is False
+        assert (await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE))["devleague"] is True
+        assert (await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE))["devleague"] is False
 
     async def test_a_permfa_in_waiting_sign_up_records_no_grant(self, store, mock_guild, mock_member):
-        assert await self._signup(store, mock_guild, mock_member, Status.PERMFA_W) is False
+        assert (await self._signup(store, mock_guild, mock_member, Status.PERMFA_W))["devleague"] is False
         assert not await store.devleague_roles.contains(mock_guild.id, mock_member.id)
+
+    async def test_a_gm_who_signs_up_is_synced_as_the_gm_of_their_franchise(self, store, mock_guild, mock_member):
+        franchise = MagicMock()
+        synced = await self._signup(store, mock_guild, mock_member, Status.DRAFT_ELIGIBLE, StaffSeats(gm=franchise, agm=None))
+        assert synced["gm_franchise"] is franchise
 
 
 class TestAdminChangeNameOfAGM:

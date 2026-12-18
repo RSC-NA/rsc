@@ -5,6 +5,7 @@ import pytest
 
 from rsc import const
 from rsc.franchises.franchises import FranchiseStaff
+from rsc.admin import agm as agm_module
 from rsc.admin.agm import AdminAGMMixIn
 from rsc.admin.sync import AdminSyncMixIn
 from rsc.db import AdminSettings
@@ -103,20 +104,10 @@ def _base_mixin(guild, channel, **overrides):
         "franchises_agm_of": AsyncMock(return_value=[]),
         "add_agm": AsyncMock(),
         "remove_agm": AsyncMock(),
+        "sync_member": AsyncMock(),
     }
     attrs.update(overrides)
     return _create_mixin(**attrs)
-
-
-@pytest.fixture
-def agm_sync():
-    """`/admin agm remove` hands the discord cleanup to the role sync helper.
-
-    Patched out so these tests stay about the command's API behaviour; the
-    helper itself is covered in `test_transaction_roles.py`.
-    """
-    with patch("rsc.admin.agm.update_league_player_discord", new=AsyncMock()) as mock:
-        yield mock
 
 
 def _patch_utils():
@@ -320,7 +311,7 @@ class TestAgmAddCommand:
 
 
 class TestAgmRemoveCommand:
-    async def test_removes_agm_from_franchise(self, mock_guild, agm_utils, agm_sync):
+    async def test_removes_agm_from_franchise(self, mock_guild, agm_utils):
         channel = _mock_channel()
         mixin = _base_mixin(
             mock_guild,
@@ -333,13 +324,13 @@ class TestAgmRemoveCommand:
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
         mixin.remove_agm.assert_awaited_once_with(mock_guild, FRANCHISE_ID, agm=agm, executor=interaction.user)
-        assert agm_sync.await_args.kwargs["agm_franchise"] is None
+        mixin.sync_member.assert_awaited_once_with(mock_guild, agm)
         channel.set_permissions.assert_awaited_once()
         embed = _sent_embed(interaction)
         assert embed.title == "AGM Removed"
         assert ("API Records Removed", "1") in [(f.name, f.value) for f in embed.fields]
 
-    async def test_no_record_still_cleans_up_discord(self, mock_guild, agm_utils, agm_sync):
+    async def test_no_record_still_cleans_up_discord(self, mock_guild, agm_utils):
         """Legacy AGMs predate the API record. Hard failing would strand them
         with the role forever."""
         channel = _mock_channel()
@@ -350,12 +341,12 @@ class TestAgmRemoveCommand:
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
         mixin.remove_agm.assert_not_awaited()
-        assert agm_sync.await_args.kwargs["agm_franchise"] is None
+        mixin.sync_member.assert_awaited_once_with(mock_guild, agm)
         embed = _sent_embed(interaction)
         assert embed.title == "AGM Removed"
         assert "No API AGM record was found" in embed.footer.text
 
-    async def test_mismatched_franchise_aborts_without_removing(self, mock_guild, agm_utils, agm_sync):
+    async def test_mismatched_franchise_aborts_without_removing(self, mock_guild, agm_utils):
         """A mis-typed franchise argument must not destroy another franchise's
         record, so refuse and leave Discord alone too.
 
@@ -374,11 +365,11 @@ class TestAgmRemoveCommand:
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
         mixin.remove_agm.assert_not_awaited()
-        agm_sync.assert_not_awaited()
+        mixin.sync_member.assert_not_awaited()
         channel.set_permissions.assert_not_awaited()
         assert OTHER_FRANCHISE in _sent_embed(interaction).description
 
-    async def test_mixed_records_remove_only_the_named_franchise(self, mock_guild, agm_utils, agm_sync):
+    async def test_mixed_records_remove_only_the_named_franchise(self, mock_guild, agm_utils):
         channel = _mock_channel()
         mixin = _base_mixin(
             mock_guild,
@@ -391,9 +382,9 @@ class TestAgmRemoveCommand:
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
         mixin.remove_agm.assert_awaited_once_with(mock_guild, FRANCHISE_ID, agm=agm, executor=interaction.user)
-        assert agm_sync.await_args.kwargs["agm_franchise"] is None
+        mixin.sync_member.assert_awaited_once_with(mock_guild, agm)
 
-    async def test_remove_404_is_treated_as_already_removed(self, mock_guild, agm_utils, agm_sync):
+    async def test_remove_404_is_treated_as_already_removed(self, mock_guild, agm_utils):
         channel = _mock_channel()
         mixin = _base_mixin(
             mock_guild,
@@ -406,7 +397,7 @@ class TestAgmRemoveCommand:
 
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
-        assert agm_sync.await_args.kwargs["agm_franchise"] is None
+        mixin.sync_member.assert_awaited_once_with(mock_guild, agm)
         embed = _sent_embed(interaction)
         assert embed.title == "AGM Removed"
         assert ("API Records Removed", "0") in [(f.name, f.value) for f in embed.fields]
@@ -428,7 +419,7 @@ class TestAgmRemoveCommand:
         channel.set_permissions.assert_not_awaited()
         assert _sent_embed(interaction).title == "API Error"
 
-    async def test_lookup_failure_aborts_before_role_changes(self, mock_guild, agm_utils, agm_sync):
+    async def test_lookup_failure_aborts_before_role_changes(self, mock_guild, agm_utils):
         channel = _mock_channel()
         mixin = _base_mixin(
             mock_guild,
@@ -441,8 +432,28 @@ class TestAgmRemoveCommand:
         await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
 
         mixin.remove_agm.assert_not_awaited()
-        agm_sync.assert_not_awaited()
+        mixin.sync_member.assert_not_awaited()
         assert _sent_embed(interaction).title == "API Error"
+
+    async def test_a_failed_sync_still_removes_the_agm_role_and_channel_access(self, mock_guild, agm_utils):
+        channel = _mock_channel()
+        mixin = _base_mixin(
+            mock_guild,
+            channel,
+            franchises_agm_of=AsyncMock(return_value=[_franchise()]),
+            sync_member=AsyncMock(side_effect=api_error(500, "Error")),
+        )
+        interaction = _mock_interaction(mock_guild)
+        agm = _mock_agm()
+        agm.roles = [await agm_module.utils.get_agm_role(mock_guild)]
+
+        await CMD_REMOVE(mixin, interaction, FRANCHISE, agm)
+
+        agm.remove_roles.assert_awaited_once()
+        channel.set_permissions.assert_awaited_once()
+        embed = _sent_embed(interaction)
+        assert embed.title == "AGM Removed"
+        assert "Discord Sync" in [f.name for f in embed.fields]
 
 
 NOT_ROSTERED = [
