@@ -54,11 +54,14 @@ Only the bot owner can run these. Without them, nothing league-related works in 
 | API URL, e.g. `https://www.rscna.com/api/v1` | `api_url` | `/rsc url` |
 | API key | `api_key` | `/rsc key` |
 | Both at once, in a form | | `/rsc setup` |
+| Clear the URL and key, so the bot makes no RSC API calls in this server | `api_url`, `api_key` | `/rsc disconnect` |
 | Which RSC league this server is | `league` | `/rsc league` (pick from a list) |
 | Server time zone, used for match days, DM schedules and daily caps | `time_zone` (default `UTC`) | `/rsc timezone` |
 | ModMail bot players are pointed to | `modmail_bot` (default is RSC's ModMail bot) | `/rsc modmailbot` |
 
 Check them with `/rsc settings`. Changing the URL or key rebuilds the API connection immediately; tier, franchise and team caches fill on the next restart.
+
+`/rsc disconnect` is for a server whose league is inactive. It keeps the league, time zone and ModMail bot. Every feature that needs the API then skips the server, a member who leaves is not retired or reported, and `/rsc settings` shows the kept league ID as `<id> (API not configured)`. Run `/rsc setup` to connect it again.
 
 ## 2. Discord roles and channels the bot expects
 

@@ -81,6 +81,8 @@ That guild has no API URL, key or league. Run `/rsc settings` there, then set wh
 
 The guild's API key is wrong, expired or lacks permission for that league. Get a new key from the website admins and set it with `/rsc key`.
 
+If the guild's league is inactive, run `/rsc disconnect` there instead. It clears the URL and key and keeps the league, so the bot makes no API calls in that server and stops logging errors for it. `/rsc setup` connects it again.
+
 ### Startup logs `502` / `504` / timeouts
 
 The RSC API was down or slow while the bot started, so that guild's caches are empty and autocomplete returns nothing. Once the API is back, run `/dev refreshcache` to rebuild them. See [Refreshing the caches](#refreshing-the-caches-with-dev-refreshcache). API calls themselves retry server errors a few times before failing.

@@ -52,7 +52,7 @@ Server admins can change who sees a command under Server Settings > Integrations
 | [/roll](#roll) | Roll a random number | 1 |
 | [/roster](#roster) | Get roster for a team | 1 |
 | [/rps](#rps) | Rock, Paper, Scissors | 1 |
-| [/rsc](#rsc) | RSC API Configuration | 18 |
+| [/rsc](#rsc) | RSC API Configuration | 19 |
 | [/schedule](#schedule) | Display your team or another team's entire schedule | 1 |
 | [/season](#season) | Display current RSC season for league | 1 |
 | [/serverinfo](#serverinfo) | Display information about the discord server | 1 |
@@ -1618,6 +1618,12 @@ Rock, Paper, Scissors
 ## /rsc
 
 RSC API Configuration
+
+### /rsc disconnect
+
+Clear the RSC API key and web address for this server.
+
+**Who can run it:** Bot owner only
 
 ### /rsc events channel
 
