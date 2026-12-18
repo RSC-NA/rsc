@@ -21,7 +21,9 @@ from rsc.admin.retire import (
 from rsc.db import AdminSettings, Store
 from rsc.db.state.llm_usage import GUILD_BUCKET
 from rsc.enums import Status
+from rsc.views import Choice
 
+from .confirm_fakes import Staff
 from .utils import command_callback
 from .memory_store import MemoryStore, api_bot
 
@@ -338,43 +340,38 @@ class TestRetireDepartedCommand:
         embed = interaction.followup.send.await_args.kwargs["embed"]
         assert "Dry run" in embed.footer.text
 
-    async def test_declining_the_confirmation_retires_nobody(self, mixin, guild):
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_retires_nobody(self, mixin, guild, staff: Staff, choice):
+        staff.choice = choice
         mixin.find_departed_players = AsyncMock(return_value=DepartedReport(departed=[100, 101], total_active=50))
         interaction = _interaction(guild)
 
-        view = MagicMock()
-        view.prompt = AsyncMock()
-        view.wait = AsyncMock()
-        view.result = False
-
-        with patch("rsc.admin.retire.ConfirmRetireView", return_value=view):
-            await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
+        await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
 
         mixin.bulk_retire_players.assert_not_awaited()
 
-    async def test_confirming_retires_the_departed_players(self, mixin, guild):
-        mixin.find_departed_players = AsyncMock(return_value=DepartedReport(departed=[100, 101], total_active=50))
+    async def test_confirming_retires_the_departed_players(self, mixin, guild, staff: Staff):
+        report = DepartedReport(departed=[100, 101], total_active=50, lookup_failed=[300], labels={100: "Free Agent"})
+        mixin.find_departed_players = AsyncMock(return_value=report)
         mixin.build_bulk_retire_embed = MagicMock(return_value=discord.Embed())
         interaction = _interaction(guild)
 
-        view = MagicMock()
-        view.prompt = AsyncMock()
-        view.wait = AsyncMock()
-        view.result = True
+        await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
 
-        with patch("rsc.admin.retire.ConfirmRetireView", return_value=view):
-            await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
-
+        # The prompt names who will be retired, and who could not be checked
+        assert "<@100> `100` - Free Agent" in staff.prompt
+        assert "**Could Not Verify**\n`300`" in staff.prompt
+        assert "retire **2** player(s)" in staff.prompt
         mixin.bulk_retire_players.assert_awaited_once()
         assert mixin.bulk_retire_players.await_args.kwargs["discord_ids"] == [100, 101]
         # Durable audit trail of who ran it and what changed.
         mixin._try_post_embeds.assert_awaited_once()
 
-    async def test_an_aborted_audit_never_reaches_the_confirmation(self, mixin, guild):
+    async def test_an_aborted_audit_never_reaches_the_confirmation(self, mixin, guild, staff: Staff):
         mixin.find_departed_players = AsyncMock(return_value=DepartedReport(aborted="cache is cold", departed=[]))
         interaction = _interaction(guild)
 
-        with patch("rsc.admin.retire.ConfirmRetireView", side_effect=AssertionError("must not prompt")):
-            await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
+        await command_callback(AdminRetireMixIn._admin_retire_departed_cmd)(mixin, interaction, apply=True)
 
+        assert staff.prompts == []
         mixin.bulk_retire_players.assert_not_awaited()

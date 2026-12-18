@@ -16,6 +16,7 @@ from rscapi.models.tier import Tier
 
 from rsc import const
 from rsc.enums import Status, SubStatus
+from rsc.views import Choice, ConfirmLayoutView
 
 MEMBER_ID = 138778232802508801
 OCEAN_ROLE = "The Ocean (someone)"
@@ -171,20 +172,64 @@ def sync_channel(guild: MagicMock | None = None) -> MagicMock:
     return channel
 
 
-def sync_interaction(guild: MagicMock, *, user_id: int = STAFF_ID) -> MagicMock:
-    """A slash command interaction from a staff member, in a channel the bot can post in."""
+def _click(cards: list[ui.LayoutView]) -> MagicMock:
+    """A button press on the command's card. Its answer replaces the card."""
+    click = MagicMock(spec=discord.Interaction)
+
+    async def edit_message(*, view: ui.LayoutView, **_kwargs) -> None:
+        cards.append(view)
+
+    click.response.edit_message = AsyncMock(side_effect=edit_message)
+    return click
+
+
+async def press(view: ConfirmLayoutView, choice: Choice | None, cards: list[ui.LayoutView]) -> MagicMock | None:
+    """Press the button for `choice`, or with None let the prompt time out. Returns the click."""
+    if choice is None:
+        view.stop()
+        await view.on_timeout()
+        return None
+    (button,) = [b for b in view.walk_children() if isinstance(b, ui.Button) and getattr(b, "choice", None) is choice]
+    click = _click(cards)
+    await button.callback(click)
+    return click
+
+
+def sync_interaction(guild: MagicMock, *, user_id: int = STAFF_ID, choice: Choice | None = Choice.CONFIRM) -> MagicMock:
+    """A slash command interaction from a staff member, in a channel the bot can post in.
+
+    `interaction.cards` holds every view its message showed, in order. A confirm prompt is
+    answered at once with `choice`, and each click is kept in `interaction.clicks`.
+    """
     interaction = MagicMock(spec=discord.Interaction)
     interaction.guild = guild
     interaction.user = MagicMock(spec=discord.Member)
     interaction.user.id = user_id
     interaction.user.mention = f"<@{user_id}>"
+    interaction.cards = []
+    interaction.clicks = []
+
+    async def show(*, view: ui.LayoutView, **_kwargs) -> None:
+        interaction.cards.append(view)
+        if isinstance(view, ConfirmLayoutView):
+            interaction.clicks.append(await press(view, choice, interaction.cards))
+
     interaction.response.is_done = MagicMock(return_value=True)
     interaction.response.defer = AsyncMock()
-    interaction.response.send_message = AsyncMock()
-    interaction.edit_original_response = AsyncMock()
-    interaction.followup.send = AsyncMock()
+    interaction.response.send_message = AsyncMock(side_effect=show)
+    interaction.edit_original_response = AsyncMock(side_effect=show)
+    interaction.followup.send = AsyncMock(side_effect=show)
     interaction.channel = sync_channel(guild)
     return interaction
+
+
+def prompts(interaction: MagicMock) -> list[ConfirmLayoutView]:
+    return [card for card in interaction.cards if isinstance(card, ConfirmLayoutView)]
+
+
+def last_card(interaction: MagicMock) -> str:
+    """The text of the card the command's message was left showing."""
+    return view_text(interaction.cards[-1])
 
 
 def view_text(view: ui.LayoutView) -> str:

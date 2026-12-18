@@ -535,11 +535,7 @@ class TestStatusSyncCommandsKeepAnAgm:
             agm_franchise_map=AsyncMock(return_value={MEMBER_ID: agm_franchise()}),
         )
         interaction = sync_interaction(member.guild)
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = AsyncMock()
-            confirm.return_value.result = True
-            await command_callback(command)(mixin, interaction, False)
+        await command_callback(command)(mixin, interaction, False)
 
     @pytest.mark.parametrize(
         ("command", "status"),

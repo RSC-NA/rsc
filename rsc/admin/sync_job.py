@@ -37,7 +37,12 @@ TITLES: dict[SyncKind, str] = {
     SyncKind.MEMBER: "Member Sync",
     SyncKind.FREE_AGENT: "Free Agent Sync",
     SyncKind.DRAFT_ELIGIBLE: "Draft Eligible Sync",
+    SyncKind.TRANSACTION_CHANNELS: "Transaction Channel Sync",
+    SyncKind.FRANCHISE_ROLES: "Franchise Role Sync",
+    SyncKind.TIERS: "Tier Sync",
 }
+# The syncs that post a progress message with a Cancel button.
+WITH_PROGRESS = frozenset({SyncKind.PLAYERS, SyncKind.NONPLAYING, SyncKind.FREE_AGENT, SyncKind.DRAFT_ELIGIBLE})
 
 
 @dataclass(frozen=True)
@@ -139,6 +144,10 @@ class SyncJob(Generic[RowT]):
         self.dry_run = dry_run
         self.missing = tuple(missing)
         self.clock = clock
+
+    def dry(self) -> "SyncJob[RowT]":
+        """The same job over the same targets, writing nothing."""
+        return SyncJob(self.kind, self.guild, self.targets, self.sync_member, dry_run=True, missing=self.missing, clock=self.clock)
 
     async def run(self, stats: SyncStats, progress: "SyncProgress | None" = None) -> SyncReport:
         started = self.clock()
@@ -376,7 +385,7 @@ def describe_edit(edit: PlannedEdit) -> str:
 
 
 def already_running_text(holder: SyncHolder) -> str:
-    return (
-        f"A {TITLES[holder.kind].lower()} started by {holder.started_by} {format_dt(holder.started_at, 'R')} is still running. "
-        "Wait for its summary card, or press Cancel on its progress message."
-    )
+    running = f"A {TITLES[holder.kind].lower()} started by {holder.started_by} {format_dt(holder.started_at, 'R')} is still running."
+    if holder.kind in WITH_PROGRESS:
+        return f"{running} Wait for its summary card, or press Cancel on its progress message."
+    return f"{running} Try again when it ends."

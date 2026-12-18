@@ -17,13 +17,13 @@ from rscapi.models.season import Season
 from rsc import const
 from rsc.admin.sync import AdminSyncMixIn
 from rsc.admin.sync_job import SyncHolder, hold_guild
-from rsc.admin.views import ConfirmSyncView
 from rsc.enums import Status
 from rsc.exceptions import DiscordNameTooLong
 from rsc.franchises.franchises import FranchiseMixIn, FranchiseStaff
 from rsc.leagues.leagues import LeagueMixIn
 from rsc.transactions import writer
 from rsc.transactions.writer import SyncKind
+from rsc.views import Choice, ConfirmLayoutView
 
 from .sync_fakes import (
     DESERT_ROLE,
@@ -33,7 +33,9 @@ from .sync_fakes import (
     agm_franchise,
     franchise_list,
     discord_requests,
+    last_card,
     league_player,
+    prompts,
     role_names,
     summary_card,
     sync_guild,
@@ -98,14 +100,9 @@ async def _sync_nonplaying(guild, members, rows=(), *, franchises=None, effectiv
     mixin.franchises = AsyncMock(return_value=[_ocean()] if franchises is None else franchises)
     mixin.paged_members = MagicMock()
     mixin.effective_players = MagicMock(return_value=effective_players or _rows(*rows, _another_playing_member()))
-    interaction = sync_interaction(guild)
-
-    with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-        confirm.return_value.prompt = AsyncMock()
-        confirm.return_value.wait = AsyncMock()
-        confirm.return_value.result = confirmed
-        await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, dryrun)
-    return interaction, mixin, confirm
+    interaction = sync_interaction(guild, choice=Choice.CONFIRM if confirmed else Choice.CANCEL)
+    await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, interaction, dryrun)
+    return interaction, mixin
 
 
 def _member(guild, discord_id, held=(), nick="someone"):
@@ -119,10 +116,10 @@ def _ocean(gm_id=7):
     return franchise_list("The Ocean", "OCE", FranchiseGM(rsc_name="someone", discord_id=gm_id))
 
 
-def _preview(interaction, confirm):
-    if confirm.called:
-        return confirm.return_value.prompt.await_args.kwargs["embed"]
-    return interaction.edit_original_response.await_args.kwargs["embeds"][0]
+def _preview(interaction):
+    """The preview staff confirmed, or with a dry run the "started" card, which shows it too."""
+    shown = prompts(interaction) or interaction.cards[-1:]
+    return view_text(shown[0])
 
 
 class TestNonPlayingCandidates:
@@ -139,7 +136,7 @@ class TestNonPlayingCandidates:
     async def test_a_stale_agm_with_no_member_record_loses_the_agm_role(self, guild):
         stale = _member(guild, 111, held=[const.AGM_ROLE])
 
-        interaction, _, _ = await _sync_nonplaying(guild, [stale])
+        interaction, _ = await _sync_nonplaying(guild, [stale])
 
         assert role_names(stale) == set()
         assert "**Changed** 1" in summary_card(interaction)
@@ -156,10 +153,10 @@ class TestNonPlayingCandidates:
     async def test_a_member_with_no_league_role_and_no_prefix_is_left_alone(self, guild, held):
         plain = _member(guild, 111, held=held)
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [plain])
+        interaction, _ = await _sync_nonplaying(guild, [plain])
 
         assert discord_requests(plain) == 0
-        assert "**0** of 1" in _preview(interaction, confirm).description
+        assert "**0** of 1" in _preview(interaction)
 
     @pytest.mark.parametrize("status", [Status.DROPPED, Status.FORMER, Status.BANNED])
     async def test_a_member_whose_row_says_they_left_is_stripped(self, guild, status):
@@ -180,7 +177,7 @@ class TestNonPlayingCandidates:
     async def test_the_run_reads_no_member_list_from_the_api(self, guild):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE])
 
-        _, mixin, _ = await _sync_nonplaying(guild, [member])
+        _, mixin = await _sync_nonplaying(guild, [member])
 
         mixin.paged_members.assert_not_called()
         assert role_names(member) == set()
@@ -193,34 +190,30 @@ class TestNonPlayingCandidates:
         gm = _member(guild, 7, held=[const.GM_ROLE, OCEAN_ROLE], nick="OCE | someone")
         plain = _member(guild, 5, nick="dave")
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [player, unprefixed, agm, gm, plain], franchises=[agm_franchise()])
+        interaction, _ = await _sync_nonplaying(guild, [player, unprefixed, agm, gm, plain], franchises=[agm_franchise()])
 
-        preview = _preview(interaction, confirm)
-        assert "**4** of 5" in preview.description
-        (field,) = preview.fields
-        assert field.name == "Losing a Prefix (1)"
-        assert field.value == player.mention
+        preview = _preview(interaction)
+        assert "**4** of 5" in preview
+        assert preview.endswith(f"**Losing a Prefix (1)**\n{player.mention}")
 
     async def test_a_long_prefix_list_is_cut_to_fit_the_preview(self, guild):
-        """Discord caps a field value at 1024 characters."""
         members = [_member(guild, i, nick=f"ABC | p{i}") for i in range(101, 126)]
 
-        interaction, _, confirm = await _sync_nonplaying(guild, members, dryrun=True)
+        interaction, _ = await _sync_nonplaying(guild, members)
 
-        (field,) = _preview(interaction, confirm).fields
-        assert field.name == "Losing a Prefix (25)"
-        assert "...and 5 more" in field.value
-        assert len(field.value) <= 1024
+        preview = _preview(interaction)
+        assert "**Losing a Prefix (25)**\n<@101>\n" in preview
+        assert "<@120>\n...and 5 more" in preview
 
     async def test_a_dry_run_counts_and_logs_a_member_with_league_roles_and_no_api_record(self, guild, caplog):
         member = _member(guild, 111, held=[const.LEAGUE_ROLE, DESERT_ROLE], nick="DES | someone")
 
         with caplog.at_level(logging.DEBUG, logger="rsc.admin.sync_job"):
-            interaction, _, confirm = await _sync_nonplaying(guild, [member], dryrun=True)
+            interaction, _ = await _sync_nonplaying(guild, [member], dryrun=True)
 
         assert discord_requests(member) == 0
-        confirm.assert_not_called()
-        assert _preview(interaction, confirm).footer.text == "Dry run. Nothing was changed."
+        assert prompts(interaction) == []
+        assert "**Dry Run Started**\nNobody is changed." in _preview(interaction)
         (card,) = interaction.channel.posted
         assert "**Would change** 1" in view_text(card.views[-1])
         (logged,) = [record.getMessage() for record in caplog.records if "Dry run." in record.getMessage()]
@@ -240,32 +233,29 @@ class TestNonPlayingCandidates:
             raise api_error(500, "Down")
             yield
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [member], effective_players=failing())
+        interaction, _ = await _sync_nonplaying(guild, [member], effective_players=failing())
 
         assert discord_requests(member) == 0
-        confirm.assert_not_called()
-        assert "Down" in interaction.edit_original_response.await_args.kwargs["embed"].description
+        assert prompts(interaction) == []
+        assert last_card(interaction).startswith("## API Error\nDown")
 
     async def test_an_empty_franchise_list_stops_before_anyone_is_changed(self, guild):
         member = _member(guild, 111, held=[const.AGM_ROLE])
 
-        interaction, _, _ = await _sync_nonplaying(guild, [member], franchises=[])
+        interaction, _ = await _sync_nonplaying(guild, [member], franchises=[])
 
         assert discord_requests(member) == 0
-        assert "Refusing to build an AGM map" in interaction.edit_original_response.await_args.kwargs["embed"].description
+        assert "Refusing to build an AGM map" in last_card(interaction)
 
     @pytest.mark.parametrize("rows", [[], [_league_player(222, Status.DROPPED)]], ids=["no rows", "only a row that left"])
     async def test_a_read_with_no_playing_members_stops_before_anyone_is_changed(self, guild, rows):
         member = _member(guild, 111, held=[const.AGM_ROLE])
 
-        interaction, _, confirm = await _sync_nonplaying(guild, [member], effective_players=_rows(*rows))
+        interaction, _ = await _sync_nonplaying(guild, [member], effective_players=_rows(*rows))
 
         assert discord_requests(member) == 0
-        confirm.assert_not_called()
-        embed = interaction.edit_original_response.await_args.kwargs["embed"]
-        assert embed.title == "Error"
-        assert "No league players were read" in embed.description
-        assert "Nobody was changed" in embed.description
+        assert prompts(interaction) == []
+        assert last_card(interaction) == "## Error\nNo league players were read from the API. Nobody was changed."
 
 
 class _SyncOverTheLeague(AdminSyncMixIn, FranchiseMixIn, LeagueMixIn):
@@ -303,11 +293,7 @@ class TestNonPlayingCandidatesAcrossSeasons:
         mixin.player_intents = AsyncMock(return_value=intents)
         mixin.paged_players = MagicMock(side_effect=lambda _guild, season: _rows(*(r for r in rows if r.season == number_of[season])))
 
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = AsyncMock()
-            confirm.return_value.result = True
-            await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, sync_interaction(guild), False)
+        await command_callback(AdminSyncMixIn._sync_nonplaying_cmd)(mixin, sync_interaction(guild), False)
         return pending
 
     async def test_a_member_who_has_not_declared_keeps_their_roles_while_sign_ups_are_open(self):
@@ -336,8 +322,7 @@ class TestNonPlayingSyncGeneralManager:
 
     @staticmethod
     async def _run(guild, members, franchise, rows=(), *, dryrun=False):
-        interaction, mixin, _ = await _sync_nonplaying(guild, members, rows, franchises=[franchise], dryrun=dryrun)
-        return interaction, mixin
+        return await _sync_nonplaying(guild, members, rows, franchises=[franchise], dryrun=dryrun)
 
     @pytest.mark.parametrize(
         "rows",
@@ -381,9 +366,9 @@ class TestNonPlayingSyncGeneralManager:
         interaction, _ = await self._run(guild, [gm], _ocean(gm.id), dryrun=True)
 
         assert discord_requests(gm) == 0
-        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
-        assert preview.footer.text == "Dry run. Nothing was changed."
-        assert "**1** of 1" in preview.description
+        preview = _preview(interaction)
+        assert "**Dry Run Started**" in preview
+        assert "**1** of 1" in preview
 
     async def test_the_preview_does_not_list_a_general_manager_as_losing_a_prefix(self, guild):
         """A non-playing GM is synced as a GM, which sets the franchise prefix."""
@@ -391,8 +376,7 @@ class TestNonPlayingSyncGeneralManager:
 
         interaction, _ = await self._run(guild, [gm], _ocean(gm.id), dryrun=True)
 
-        preview = interaction.edit_original_response.await_args.kwargs["embeds"][0]
-        assert not [f for f in preview.fields if f.name.startswith("Losing a Prefix")]
+        assert "Losing a Prefix" not in _preview(interaction)
 
     async def test_a_general_manager_who_is_playing_is_not_touched(self, guild):
         gm = sync_member(guild, held=[const.LEAGUE_ROLE, const.GM_ROLE, OCEAN_ROLE, "Premier"], nick="OCE | someone")
@@ -424,38 +408,6 @@ class TestNonPlayingSyncGeneralManager:
         _, mixin = await self._run(guild, [gm, other], _ocean(gm.id))
 
         assert mixin.franchises.await_count == 1
-
-
-class TestConfirmSyncViewPrompt:
-    """A command that deferred to build a preview can only edit its original response."""
-
-    @staticmethod
-    def _interaction(*, deferred):
-        interaction = MagicMock(spec=discord.Interaction)
-        interaction.response = MagicMock()
-        interaction.response.is_done = MagicMock(return_value=deferred)
-        interaction.response.send_message = AsyncMock()
-        interaction.edit_original_response = AsyncMock()
-        return interaction
-
-    async def test_deferred_command_gets_the_preview_above_the_prompt(self):
-        interaction = self._interaction(deferred=True)
-        preview = discord.Embed(title="Preview")
-
-        await ConfirmSyncView(interaction).prompt(embed=preview)
-
-        interaction.response.send_message.assert_not_awaited()
-        embeds = interaction.edit_original_response.await_args.kwargs["embeds"]
-        assert [e.title for e in embeds] == ["Preview", "API Sync"]
-
-    async def test_fresh_command_answers_with_the_prompt(self):
-        interaction = self._interaction(deferred=False)
-
-        await ConfirmSyncView(interaction).prompt()
-
-        interaction.edit_original_response.assert_not_awaited()
-        embeds = interaction.response.send_message.await_args.kwargs["embeds"]
-        assert [e.title for e in embeds] == ["API Sync"]
 
 
 class TestPlayerSyncNicknameTooLong:
@@ -501,16 +453,7 @@ class TestPlayerSyncNicknameTooLong:
         return mixin
 
     async def _run(self, mixin, interaction, sync_mock):
-        with (
-            patch("rsc.admin.sync.ConfirmSyncView") as view_cls,
-            patch("rsc.admin.sync.update_league_player_discord", sync_mock),
-        ):
-            view = MagicMock()
-            view.prompt = AsyncMock()
-            view.wait = AsyncMock()
-            view.result = True
-            view_cls.return_value = view
-
+        with patch("rsc.admin.sync.update_league_player_discord", sync_mock):
             await command_callback(AdminSyncMixIn._sync_players_cmd)(mixin, interaction, False)
 
     async def test_reports_the_member_and_finishes_the_run(self, mixin, interaction, members):
@@ -619,11 +562,7 @@ class TestPlayerSyncLeavesRowsThatLeft:
         )
         interaction = sync_interaction(guild)
 
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = AsyncMock()
-            confirm.return_value.result = True
-            await command_callback(AdminSyncMixIn._sync_players_cmd)(mixin, interaction, False)
+        await command_callback(AdminSyncMixIn._sync_players_cmd)(mixin, interaction, False)
 
         assert discord_requests(left) == 0
         assert "Checked 0 of 0 members" in summary_card(interaction)
@@ -771,23 +710,19 @@ class TestSyncSummaryLine:
             paged_players=players_with,
         )
 
-    async def _sync(self, kind, member, mixin=None, *, dryrun=False, staff_wait=None):
+    async def _sync(self, kind, member, mixin=None, *, dryrun=False):
         guild = member.guild
         guild.members = [member]
         guild.get_member = MagicMock(side_effect={member.id: member}.get)
         mixin = mixin or self._mixin(kind, member)
         interaction = sync_interaction(guild)
 
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = staff_wait or AsyncMock()
-            confirm.return_value.result = True
-            if kind == "nightly":
-                await AdminSyncMixIn.sync_discord_roles.coro(mixin)
-            elif kind == "member":
-                await command_callback(AdminSyncMixIn._sync_member_cmd)(mixin, interaction, member)
-            else:
-                await command_callback(self.COMMANDS[kind])(mixin, interaction, dryrun)
+        if kind == "nightly":
+            await AdminSyncMixIn.sync_discord_roles.coro(mixin)
+        elif kind == "member":
+            await command_callback(AdminSyncMixIn._sync_member_cmd)(mixin, interaction, member)
+        else:
+            await command_callback(self.COMMANDS[kind])(mixin, interaction, dryrun)
 
     @staticmethod
     def _summaries(caplog, kind):
@@ -862,11 +797,12 @@ class TestSyncSummaryLine:
         mixin.franchise_staff = takes(0.5, FranchiseStaff(gms={}, agms={}))
         mixin.effective_players = rows
 
+        monkeypatch.setattr(ConfirmLayoutView, "wait", takes(60.0))
         with caplog.at_level("INFO", logger="rsc.transactions.writer"):
-            await self._sync("players", member, mixin, staff_wait=takes(60.0))
+            await self._sync("players", member, mixin)
 
         (line,) = self._summaries(caplog, "players")
-        assert line.endswith("api_s=3.500 discord_s=0.000 elapsed_s=3.500")
+        assert "api_s=3.500 discord_s=0.000 elapsed_s=3.500 " in line
 
     @pytest.mark.parametrize(
         ("command", "options"),
@@ -900,12 +836,7 @@ class TestSyncCommandsRunAsOneJob:
 
     @staticmethod
     async def _freeagent(mixin, interaction):
-        with patch("rsc.admin.sync.ConfirmSyncView") as confirm:
-            confirm.return_value.prompt = AsyncMock()
-            confirm.return_value.wait = AsyncMock()
-            confirm.return_value.result = True
-            await command_callback(AdminSyncMixIn._sync_freeagent_cmd)(mixin, interaction, False)
-        return confirm
+        await command_callback(AdminSyncMixIn._sync_freeagent_cmd)(mixin, interaction, False)
 
     async def test_a_second_run_is_refused_and_names_who_started_the_first(self, member, caplog):
         member.guild.get_member = MagicMock(return_value=member)
@@ -916,12 +847,12 @@ class TestSyncCommandsRunAsOneJob:
             hold_guild(member.guild.id, SyncHolder(SyncKind.PLAYERS, "<@7>")),
             caplog.at_level("INFO", logger="rsc.transactions.writer"),
         ):
-            confirm = await self._freeagent(self._mixin(), interaction)
+            await self._freeagent(self._mixin(), interaction)
 
-        embed = interaction.response.send_message.await_args.kwargs["embed"]
-        assert embed.title == "Sync Already Running"
-        assert "league player sync started by <@7>" in embed.description
-        confirm.assert_not_called()
+        text = view_text(interaction.response.send_message.await_args.kwargs["view"])
+        assert text.startswith("## Sync Already Running\nA league player sync started by <@7>")
+        assert text.endswith("Wait for its summary card, or press Cancel on its progress message.")
+        assert prompts(interaction) == []
         assert discord_requests(member) == 0
         assert not [r for r in caplog.records if "Sync summary." in r.getMessage()]
 

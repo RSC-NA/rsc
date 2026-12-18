@@ -16,7 +16,10 @@ from rsc.admin.views import INTENT_DM_TEMPLATE, IntentDMButton, build_intent_dm_
 from rsc.core import RSC
 from rsc.db import AdminSettings, Store
 from rsc.db.state.dm_runs import DmRunKind
+from rsc.views import Choice
 
+from .confirm_fakes import Staff
+from .sync_fakes import view_text
 from .utils import api_error, command_callback, custom_ids
 
 # Called unbound with a stub `self`; the mixin needs a full cog to instantiate.
@@ -672,46 +675,44 @@ class TestDmRunTracking:
         interaction.guild.id = GUILD_ID
         return interaction
 
-    @pytest.fixture
-    def confirm_view(self, monkeypatch):
-        view = MagicMock()
-        view.result = True
-        view.prompt = AsyncMock()
-        view.wait = AsyncMock()
-        view.factory = MagicMock(return_value=view)
-        monkeypatch.setattr("rsc.admin.intents.DMConfirmView", view.factory)
-        return view
-
     @staticmethod
     async def _claim(store: Store, executor_id: int, at: datetime) -> None:
         await store.dm_runs.claim(GUILD_ID, DmRunKind.INTENT, seen=None, season=SEASON, executor_id=executor_id, now=at)
 
-    async def test_repeat_run_warns_and_records_the_new_run(self, store, confirm_view):
+    async def test_repeat_run_warns_and_records_the_new_run(self, store, staff: Staff):
         await self._claim(store, 999, datetime.fromtimestamp(1700000000, UTC))
         cog = self._cog(store, [MagicMock(spec=discord.Member, mention="<@1>")])
 
         await command_callback(AdminIntentsMixIn._intents_dm_cmd)(cog, self._interaction())
 
-        prompt = confirm_view.factory.call_args.args[1].description
-        assert "Intent DMs were already sent for this season on <t:1700000000:F> by <@999>." in prompt
+        assert "Intent DMs were already sent for this season on <t:1700000000:F> by <@999>." in staff.prompt
         assert cog._dm_helper.enqueue.await_count == 1
         run = await store.dm_runs.last(GUILD_ID, DmRunKind.INTENT)
         assert run is not None and run.executor_id == 555
 
-    async def test_concurrent_confirm_loses_and_queues_nothing(self, store, confirm_view):
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_queues_nothing(self, store, staff: Staff, choice):
+        staff.choice = choice
+        cog = self._cog(store, [MagicMock(spec=discord.Member, mention="<@1>")])
+
+        await command_callback(AdminIntentsMixIn._intents_dm_cmd)(cog, self._interaction())
+
+        cog._dm_helper.enqueue.assert_not_awaited()
+        assert await store.dm_runs.last(GUILD_ID, DmRunKind.INTENT) is None
+
+    async def test_concurrent_confirm_loses_and_queues_nothing(self, store, staff: Staff):
         cog = self._cog(store, [MagicMock(spec=discord.Member, mention="<@1>")])
         interaction = self._interaction()
 
         async def other_admin_confirms():
             await self._claim(store, 777, datetime.now(UTC))
 
-        confirm_view.wait.side_effect = other_admin_confirms
+        staff.while_open = other_admin_confirms
 
         await command_callback(AdminIntentsMixIn._intents_dm_cmd)(cog, interaction)
 
         cog._dm_helper.enqueue.assert_not_awaited()
-        description = _final_embed(interaction).description
-        assert description is not None and description.startswith("<@777> just queued these DMs.")
+        assert "<@777> just queued these DMs." in view_text(interaction.edit_original_response.call_args.kwargs["view"])
 
 
 # /admin intents ping (RSC-DISCORD-BOT-M: a saved message pushed the ping past 2000 characters)

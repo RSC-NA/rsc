@@ -21,6 +21,10 @@ from rsc.core import RSC
 from rsc.db import AdminSettings, Store
 from rsc.db.state.dm_runs import DmRunKind
 
+from rsc.views import Choice
+
+from .confirm_fakes import Staff
+from .sync_fakes import view_text
 from .utils import command_callback
 from .memory_store import MemoryStore
 
@@ -120,17 +124,9 @@ async def admin_store(store: Store) -> Store:
     return store
 
 
-@pytest.fixture
-def confirm_view(monkeypatch):
-    """Patch the confirm gate. `.result` drives accept vs decline."""
-    view = MagicMock()
-    view.result = True
-    view.prompt = AsyncMock()
-    view.wait = AsyncMock()
-    factory = MagicMock(return_value=view)
-    monkeypatch.setattr("rsc.admin.inactivity.DMConfirmView", factory)
-    view.factory = factory
-    return view
+def _final_card(interaction) -> str:
+    """The text of the card the command's message was left showing."""
+    return view_text(interaction.edit_original_response.call_args.kwargs["view"])
 
 
 class TestFetchMissingActivityChecks:
@@ -154,7 +150,7 @@ class TestFetchMissingActivityChecks:
 
         assert [c.discord_id for c in result] == [1, 3]
 
-    async def test_populate_and_dm_agree(self, confirm_view, admin_store):
+    async def test_populate_and_dm_agree(self, staff: Staff, admin_store):
         """The drift guard. Both commands must derive from the same helper."""
         checks = [_mock_check(i) for i in range(1, 6)] + [_mock_check(99, completed=True)]
         guild = _mock_guild(member_ids=range(1, 6))
@@ -171,19 +167,25 @@ class TestFetchMissingActivityChecks:
 class TestConfirmationGate:
     """426 DMs went out from a single command with no preview. Never again."""
 
-    async def test_nothing_queued_before_confirm(self, confirm_view, admin_store):
+    async def test_nothing_queued_before_confirm(self, staff: Staff, admin_store):
         guild = _mock_guild(member_ids=[1, 2, 3])
         cog = _mock_cog([_mock_check(i) for i in (1, 2, 3)], store=admin_store)
 
+        queued_while_prompting = []
+
+        async def count_queued():
+            queued_while_prompting.append(cog._dm_helper.enqueue.await_count)
+
+        staff.while_open = count_queued
+
         await dm_cmd(cog, _mock_interaction(guild))
 
-        # prompt() must have been awaited before the first enqueue.
-        confirm_view.prompt.assert_awaited_once()
-        confirm_view.wait.assert_awaited_once()
+        assert queued_while_prompting == [0]
         assert cog._dm_helper.enqueue.await_count == 3
 
-    async def test_decline_queues_nothing(self, confirm_view, admin_store):
-        confirm_view.result = False
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_queues_nothing(self, staff: Staff, admin_store, choice):
+        staff.choice = choice
         guild = _mock_guild(member_ids=[1, 2, 3])
         cog = _mock_cog([_mock_check(i) for i in (1, 2, 3)], store=admin_store)
 
@@ -192,7 +194,7 @@ class TestConfirmationGate:
         cog._dm_helper.enqueue.assert_not_awaited()
         assert await admin_store.dm_runs.last(GUILD_ID, DmRunKind.ACTIVITY_CHECK) is None
 
-    async def test_quoted_count_matches_dms_sent(self, confirm_view, admin_store):
+    async def test_quoted_count_matches_dms_sent(self, staff: Staff, admin_store):
         """No gap between what the admin is shown and what actually goes out."""
         # 5 resolvable, 2 who left the guild.
         checks = [_mock_check(i) for i in range(1, 8)]
@@ -201,11 +203,10 @@ class TestConfirmationGate:
 
         await dm_cmd(cog, _mock_interaction(guild))
 
-        prompt_embed = confirm_view.factory.call_args.args[1]
-        assert "**5** player(s)" in prompt_embed.description
+        assert "**5** player(s)" in staff.prompt
         assert cog._dm_helper.enqueue.await_count == 5
 
-    async def test_duplicate_run_warning(self, confirm_view, admin_store):
+    async def test_duplicate_run_warning(self, staff: Staff, admin_store):
         await admin_store.dm_runs.claim(
             GUILD_ID,
             DmRunKind.ACTIVITY_CHECK,
@@ -219,12 +220,11 @@ class TestConfirmationGate:
 
         await dm_cmd(cog, _mock_interaction(guild))
 
-        prompt_embed = confirm_view.factory.call_args.args[1]
-        assert "already sent" in prompt_embed.description
-        assert "<t:1700000000:F>" in prompt_embed.description
-        assert "by <@999>" in prompt_embed.description
+        assert "already sent" in staff.prompt
+        assert "<t:1700000000:F>" in staff.prompt
+        assert "by <@999>" in staff.prompt
 
-    async def test_no_warning_for_a_previous_season(self, confirm_view, admin_store):
+    async def test_no_warning_for_a_previous_season(self, staff: Staff, admin_store):
         await admin_store.dm_runs.claim(
             GUILD_ID,
             DmRunKind.ACTIVITY_CHECK,
@@ -238,10 +238,10 @@ class TestConfirmationGate:
 
         await dm_cmd(cog, _mock_interaction(guild))
 
-        assert "already sent" not in confirm_view.factory.call_args.args[1].description
+        assert "already sent" not in staff.prompt
         assert cog._dm_helper.enqueue.await_count == 1
 
-    async def test_run_claimed_before_queueing(self, confirm_view, admin_store):
+    async def test_run_claimed_before_queueing(self, staff: Staff, admin_store):
         guild = _mock_guild(member_ids=[1])
         cog = _mock_cog([_mock_check(1)], store=admin_store)
         claimed_at_first_dm = []
@@ -258,7 +258,7 @@ class TestConfirmationGate:
         assert run.season == SEASON_NUMBER
         assert run.executor_id == 555
 
-    async def test_concurrent_confirm_loses_and_queues_nothing(self, confirm_view, admin_store):
+    async def test_concurrent_confirm_loses_and_queues_nothing(self, staff: Staff, admin_store):
         """Two admins confirm at once. The second sees who queued them instead of DMing everyone again."""
         guild = _mock_guild(member_ids=[1, 2])
         cog = _mock_cog([_mock_check(1), _mock_check(2)], store=admin_store)
@@ -274,14 +274,14 @@ class TestConfirmationGate:
                 now=datetime.now(UTC),
             )
 
-        confirm_view.wait.side_effect = other_admin_confirms
+        staff.while_open = other_admin_confirms
 
         await dm_cmd(cog, interaction)
 
         cog._dm_helper.enqueue.assert_not_awaited()
-        final = interaction.edit_original_response.call_args.kwargs
-        assert final["view"] is None
-        assert final["embed"].description.startswith("<@777> just queued these DMs.")
+        assert "<@777> just queued these DMs." in _final_card(interaction)
+        # A mention in a Components V2 card pings unless the edit says not to
+        assert interaction.edit_original_response.call_args.kwargs["allowed_mentions"].users is False
         run = await admin_store.dm_runs.last(GUILD_ID, DmRunKind.ACTIVITY_CHECK)
         assert run is not None and run.executor_id == 777
 
@@ -289,7 +289,7 @@ class TestConfirmationGate:
 class TestUnreachableReporting:
     """A cold cache must not silently under-DM."""
 
-    async def test_left_guild_reported_and_skipped(self, confirm_view, admin_store):
+    async def test_left_guild_reported_and_skipped(self, staff: Staff, admin_store):
         checks = [_mock_check(i) for i in range(1, 6)]
         guild = _mock_guild(member_ids=[1, 2, 3])
         cog = _mock_cog(checks, store=admin_store)
@@ -298,28 +298,28 @@ class TestUnreachableReporting:
         await dm_cmd(cog, interaction)
 
         assert cog._dm_helper.enqueue.await_count == 3
-        final = interaction.edit_original_response.call_args.kwargs["embed"]
-        assert "**3** DMs queued" in final.description
-        assert "Skipped **2** player(s) who left the server." in final.description
+        final = _final_card(interaction)
+        assert "**3** DMs queued" in final
+        assert "Skipped **2** player(s) who left the server." in final
 
-    async def test_all_unreachable_short_circuits(self, confirm_view):
+    async def test_all_unreachable_short_circuits(self, staff: Staff):
         cog = _mock_cog([_mock_check(1), _mock_check(2)])
         interaction = _mock_interaction(_mock_guild(member_ids=[]))
 
         await dm_cmd(cog, interaction)
 
         cog._dm_helper.enqueue.assert_not_awaited()
-        confirm_view.prompt.assert_not_awaited()
+        assert staff.prompts == []
         assert interaction.followup.send.call_args.kwargs["embed"].title == "Nobody To DM"
 
-    async def test_nobody_missing_short_circuits(self, confirm_view):
+    async def test_nobody_missing_short_circuits(self, staff: Staff):
         cog = _mock_cog([])
         interaction = _mock_interaction(_mock_guild())
 
         await dm_cmd(cog, interaction)
 
         cog._dm_helper.enqueue.assert_not_awaited()
-        confirm_view.prompt.assert_not_awaited()
+        assert staff.prompts == []
         assert "All players have completed" in interaction.followup.send.call_args.kwargs["embed"].description
 
 
@@ -379,7 +379,7 @@ class TestDMEmbedCopy:
 class TestPrecheck:
     """A batch drains for minutes. Players who respond mid-drain get skipped."""
 
-    async def test_precheck_passed_to_enqueue(self, confirm_view, admin_store):
+    async def test_precheck_passed_to_enqueue(self, staff: Staff, admin_store):
         guild = _mock_guild(member_ids=[1])
         cog = _mock_cog([_mock_check(1)], store=admin_store)
 

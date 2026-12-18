@@ -12,13 +12,10 @@ import pytest
 from tests.memory_store import api_bot
 from rsc.bot import RSCBot
 
-from rsc.admin.views import ConfirmSyncView, CreateFranchiseView, DeleteFranchiseView
 from rsc.ballchasing.modals import ReportMatchModal
 from rsc.core import RSC
-from rsc.enums import BulkRoleAction
 from rsc.freeagents.views import CheckInView, CheckOutView
 from rsc.members.views.player_info import PLAYER_INFO_TEMPLATE, PlayerCard, PlayerInfoButton, PlayerInfoKind
-from rsc.utils.views.bulk_role import BulkRoleConfirmView
 
 
 GUILD_ID = 395806681994493964
@@ -167,18 +164,6 @@ def _check_out(interaction):
     return CheckOutView(interaction, tier="Elite")
 
 
-def _delete_franchise(interaction):
-    return DeleteFranchiseView(interaction, name="Hex Systems")
-
-
-def _create_franchise(interaction):
-    return CreateFranchiseView(interaction, name="Hex Systems", gm=MagicMock(spec=discord.Member))
-
-
-def _bulk_role(interaction):
-    return BulkRoleConfirmView(interaction, BulkRoleAction.ADD, MagicMock(spec=discord.Role), count=3)
-
-
 class TestClicksAreAcknowledged:
     """Every button press must get an interaction response within 3 seconds.
 
@@ -186,17 +171,10 @@ class TestClicksAreAcknowledged:
     interaction, which does not answer the click.
     """
 
-    @pytest.mark.parametrize("factory", [_check_in, _check_out, _delete_franchise, _create_franchise])
+    @pytest.mark.parametrize("factory", [_check_in, _check_out])
     @pytest.mark.parametrize("handler", ["confirm", "decline"])
     async def test_confirm_and_decline(self, factory, handler):
         view = factory(_interaction())
         click = _interaction()
         await getattr(view, handler)(click)
-        click.response.defer.assert_awaited_once()
-
-    @pytest.mark.parametrize("factory", [ConfirmSyncView, _bulk_role])
-    async def test_decline(self, factory):
-        view = factory(_interaction())
-        click = _interaction()
-        await view.decline(click)
         click.response.defer.assert_awaited_once()
