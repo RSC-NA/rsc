@@ -62,7 +62,7 @@ Each command also sets the same permission as its `default_permissions`, so memb
 | `/accolades addstar <player>` | Manage Server | Adds an MVP/All-Star star. |
 | `/accolades adddevleague <player>` | Manage Server | Adds a Dev League championship trophy. |
 | `/accolades addcombinecup <player>` | Manage Server | Adds a combine cup. |
-| `/accolades masstrophy <trophy>` | Manage Server | Pick Championship, Star, Dev League or Combine Cup; a form opens for Discord IDs, one per line. Applies to each, with progress every 10 members and a list of failures at the end. |
+| `/accolades masstrophy <trophy>` | Manage Server | Pick Championship, Star, Dev League or Combine Cup; a form opens for Discord IDs, one per line. Applies once to each member, even one listed twice, with progress every 10 members and a list of failures and repeated IDs at the end. |
 
 Manage Server is the group's `default_permissions`.
 
@@ -96,7 +96,7 @@ Roles looked up by name include `Admin` (the ceiling for role commands), `League
 - [filters.py](../../rsc/utils/filters.py) and [pagify.py](../../rsc/utils/pagify.py): text sanitising and paging.
 - [images.py](../../rsc/utils/images.py): Pillow drawing for the progress bar and the sign-up banner, using the Apotek fonts in `rsc/resources/fonts/`.
 - [champions_banner.py](../../rsc/utils/champions_banner.py): the champions banner, a 1200×600 animated WebP of 40 frames: spotlights on the winner's logo, then the season, tier, CHAMPIONS, the winner and the score, with confetti falling at three depths. It reuses the sign-up banner's helpers from `images.py`. Each confetti layer is drawn whole, but its blur, upscale and 2× downscale run only on crops around each piece, which gives the same pixels for a third of the time. The WebP encode (libwebp, one core) is most of the remaining cost. A logo keeps its proportions; a missing or unreadable one falls back to `rsc/resources/rsc_logo.png`. The confetti is seeded by season, tier and winner, so a re-render is identical.
-- [views/bulk_role.py](../../rsc/utils/views/bulk_role.py): `BulkRoleConfirmView`. [views/mass_trophy.py](../../rsc/utils/views/mass_trophy.py): `MassTrophyModal`, which resolves IDs from the cache first and then the API, collecting bad lines rather than failing the batch.
+- [views/bulk_role.py](../../rsc/utils/views/bulk_role.py): `BulkRoleConfirmView`. [views/mass_trophy.py](../../rsc/utils/views/mass_trophy.py): `MassTrophyModal`, which resolves IDs from the cache first and then the API, collecting bad lines rather than failing the batch. A repeated ID is kept once and reported.
 
 Nothing in this package calls the RSC API except `/getreactlist` with `by_tier`, which fetches the league's tier list (`TiersApi.tiers_list` via `self.tiers`).
 

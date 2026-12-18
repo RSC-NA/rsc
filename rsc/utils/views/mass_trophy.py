@@ -62,6 +62,8 @@ class MassTrophyModal(discord.ui.Modal, title="Mass Accolade Assignment"):
 
         members: list[discord.Member] = []
         errors: list[str] = []
+        seen: set[int] = set()
+        repeated: set[int] = set()
 
         for line in self.member_input.value.splitlines():
             discord_id = line.strip()
@@ -72,7 +74,14 @@ class MassTrophyModal(discord.ui.Modal, title="Mass Accolade Assignment"):
                 errors.append(f"Not a valid Discord ID: `{discord_id}`")
                 continue
 
-            member = guild.get_member(int(discord_id))
+            member_id = int(discord_id)
+            # Each line adds one accolade, so a repeat would add a second.
+            if member_id in seen:
+                repeated.add(member_id)
+                continue
+            seen.add(member_id)
+
+            member = guild.get_member(member_id)
             if member:
                 members.append(member)
                 continue
@@ -80,7 +89,7 @@ class MassTrophyModal(discord.ui.Modal, title="Mass Accolade Assignment"):
             # `get_member()` only reads the cache. Fall back to the API so an
             # uncached member isn't mistaken for one who isn't in the guild.
             try:
-                member = await guild.fetch_member(int(discord_id))
+                member = await guild.fetch_member(member_id)
             except discord.NotFound:
                 errors.append(f"Member not found in guild: `{discord_id}`")
                 continue
@@ -90,6 +99,8 @@ class MassTrophyModal(discord.ui.Modal, title="Mass Accolade Assignment"):
                 continue
 
             members.append(member)
+
+        errors.extend(f"<@{member_id}>: Listed more than once. Counted once." for member_id in sorted(repeated))
 
         if not members and not errors:
             raise ValueError("No Discord IDs were submitted.")
