@@ -27,6 +27,7 @@ from rsc.seasons.seasons import SeasonsMixIn
 from rscapi import Configuration
 
 from .postgres import database_url, migrated_template, migrated_url, postgres_server, second_store, store  # noqa: F401
+from .confirm_fakes import staff  # noqa: F401
 from .memory_store import MemoryStore, api_bot
 from .update_repos import checkout  # noqa: F401
 from .utils import NO_SIGNUP_SEASON_BODY, random_string, generate_discord_id, raw_api_exception

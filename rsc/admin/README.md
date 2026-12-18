@@ -27,9 +27,9 @@ This module is designed for RSC admins to perform day to day league management.
 
 ### Sync Group
 
-- `/admin sync transactionchannels` - Create and sort franchise transaction channels. Stale ones are marked invalid
-- `/admin sync franchiseroles` - Create any missing franchise roles
-- `/admin sync tiers` - Create tier roles and associated channels
+- `/admin sync transactionchannels` - Create and sort franchise transaction channels. Stale ones are marked invalid. Previews the plan before Confirm
+- `/admin sync franchiseroles` - Create missing franchise roles and rename out-of-date ones. Previews before Confirm
+- `/admin sync tiers` - Create tier roles and associated channels, writing only what differs. Previews before Confirm
 - `/admin sync requiredroles` - Create generic required roles for RSC
 
 ### Franchise Group

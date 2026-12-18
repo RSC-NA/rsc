@@ -7,7 +7,7 @@ from rscapi.models.season import Season
 
 from rsc.admin import AdminGroup, AdminMixIn
 from rsc.admin.modals import IntentMissingModal
-from rsc.admin.views import DMConfirmView, build_intent_dm_view
+from rsc.admin.views import build_intent_dm_view
 from rsc.const import INTENT_MISSING_MSG_MAX_LENGTH, MESSAGE_CONTENT_MAX_LENGTH, MODAL_TIMEOUT
 from rsc.db import AdminSettings
 from rsc.db.state.dm_runs import DmRunKind, Superseded
@@ -22,6 +22,7 @@ from rsc.embeds import (
 )
 from rsc.exceptions import ConflictError, LeagueNotConfigured, RscException, SignupsClosedError
 from rsc.logs import GuildLogAdapter
+from rsc.views import ConfirmLayoutView, ResultView
 
 logger = logging.getLogger("rsc.admin.intents")
 log = GuildLogAdapter(logger)
@@ -529,15 +530,16 @@ class AdminIntentsMixIn(AdminMixIn):
             when = discord.utils.format_dt(last.run_at, "F")
             desc += f"\n\n\N{WARNING SIGN} Intent DMs were already sent for this season on {when}{by}."
 
-        confirm_embed = BlueEmbed(title="Confirm Intent DMs", description=desc)
-        # Show who, not just how many. Truncates to the embed field limit.
-        confirm_embed.add_field(
-            name="Recipients",
-            value=self._format_truncated_list([m.mention for m in to_dm]),
-            inline=False,
-        )
+        # Show who, not just how many.
+        desc += f"\n\n**Recipients**\n{self._format_truncated_list([m.mention for m in to_dm])}"
 
-        confirm_view = DMConfirmView(interaction, confirm_embed, loading_title="Queueing Intent DMs")
+        confirm_view = ConfirmLayoutView(
+            interaction,
+            title="Confirm Intent DMs",
+            description=desc,
+            working_title="Queueing Intent DMs",
+            cancelled_description="No DMs were sent.",
+        )
         await confirm_view.prompt()
         await confirm_view.wait()
 
@@ -556,12 +558,14 @@ class AdminIntentsMixIn(AdminMixIn):
         )
         if isinstance(claim, Superseded):
             return await interaction.edit_original_response(
-                embed=ErrorEmbed(
+                view=ResultView(
+                    title="Error",
                     description=(
                         f"<@{claim.current.executor_id}> just queued these DMs. Run the command again to see the warning and resend."
-                    )
+                    ),
+                    colour=discord.Colour.red(),
                 ),
-                view=None,
+                allowed_mentions=discord.AllowedMentions.none(),
             )
         log.info(f"{interaction.user} queued intent DMs for {len(to_dm)} player(s) in S{season.number}", guild=guild)
 
@@ -586,8 +590,7 @@ class AdminIntentsMixIn(AdminMixIn):
             result += f"\nSkipped **{len(lookup_failed)}** player(s) that could not be looked up."
 
         await interaction.edit_original_response(
-            embed=GreenEmbed(title="Intent DMs Queued", description=result),
-            view=None,
+            view=ResultView(title="Intent DMs Queued", description=result, colour=discord.Colour.green())
         )
 
     @_intents.command(name="ping", description="Send a ping to all players with missing intents")

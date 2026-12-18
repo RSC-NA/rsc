@@ -9,11 +9,14 @@ from rscapi.models.team_rebrand import TeamRebrand
 from rsc import const
 from rsc.admin.admin import GM_CHANNEL_OVERWRITE
 from rsc.admin.franchise import AdminFranchiseMixIn, rebrand_length_errors
-from rsc.admin.modals import GmTransferMessageModal
+from rsc.admin.modals import FranchiseRebrandModal, GmTransferMessageModal
 from rsc.db import AdminSettings
 from rsc.exceptions import RscException
+from rsc.views import Choice
 
+from .confirm_fakes import Staff
 from .memory_store import MemoryStore
+from .sync_fakes import view_text
 from .utils import command_callback, subcommands
 
 
@@ -169,6 +172,8 @@ CMD_TRANSFER_MESSAGE = command_callback(AdminFranchiseMixIn._franchise_transfer_
 def _transfer_interaction(guild):
     interaction = MagicMock(spec=discord.Interaction)
     interaction.guild = guild
+    interaction.response.is_done = MagicMock(return_value=False)
+    interaction.response.send_message = AsyncMock()
     interaction.edit_original_response = AsyncMock()
     interaction.followup = MagicMock()
     interaction.followup.send = AsyncMock()
@@ -204,16 +209,9 @@ def _transfer_mixin(guild, channel, settings):
 
 
 @pytest.fixture
-def transfer_discord():
+def transfer_discord(staff: Staff):
     """Confirm the transfer prompt and stub the role lookups, so the tests are about the channel post."""
-    with (
-        patch("rsc.admin.franchise.TransferFranchiseView") as view_cls,
-        patch("rsc.admin.franchise.utils") as utils,
-    ):
-        view = view_cls.return_value
-        view.prompt = AsyncMock()
-        view.wait = AsyncMock()
-        view.result = True
+    with patch("rsc.admin.franchise.utils") as utils:
         franchise_role = MagicMock(spec=discord.Role)
         franchise_role.edit = AsyncMock()
         utils.franchise_role_from_name = AsyncMock(return_value=franchise_role)
@@ -224,12 +222,9 @@ def transfer_discord():
         yield
 
 
-def _final_embed(interaction):
-    return interaction.edit_original_response.await_args.kwargs["embed"]
-
-
-def _field(embed, name):
-    return next(f.value for f in embed.fields if f.name == name)
+def _final_card(interaction) -> str:
+    """The text of the card the command's message was left showing."""
+    return view_text(interaction.edit_original_response.await_args.kwargs["view"])
 
 
 @pytest.mark.usefixtures("transfer_discord")
@@ -249,7 +244,33 @@ class TestTransferWelcomeMessage:
         assert sent["content"] == f"{gm.mention}\n\nYour old AGMs were removed."
         # Mentions only ping from message content with user mentions allowed
         assert sent["allowed_mentions"].users is True
-        assert _field(_final_embed(interaction), "Welcome Message") == "Posted in <#555>"
+        assert "**Welcome Message**\nPosted in <#555>" in _final_card(interaction)
+
+    async def test_confirm_transfers_once_from_a_prompt_that_pings_nobody(self, mock_guild, staff: Staff):
+        mixin = _transfer_mixin(mock_guild, _transaction_channel(), AdminSettings())
+        interaction = _transfer_interaction(mock_guild)
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, interaction, FRANCHISE, gm)
+
+        assert f"**Franchise**: {FRANCHISE}\n**New GM**: {gm.mention}" in staff.prompt
+        # A mention in a Components V2 card pings unless the message says not to
+        assert interaction.response.send_message.await_args.kwargs["allowed_mentions"].users is False
+        mixin.transfer_franchise.assert_awaited_once()
+        assert "## Franchise Transferred" in _final_card(interaction)
+
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_transfers_nothing(self, mock_guild, staff: Staff, choice):
+        staff.choice = choice
+        channel = _transaction_channel()
+        mixin = _transfer_mixin(mock_guild, channel, AdminSettings(gm_transfer_message="Welcome"))
+        gm = _new_gm()
+
+        await CMD_TRANSFER(mixin, _transfer_interaction(mock_guild), FRANCHISE, gm)
+
+        mixin.transfer_franchise.assert_not_awaited()
+        gm.add_roles.assert_not_awaited()
+        channel.send.assert_not_awaited()
 
     async def test_gm_can_see_the_channel_before_the_post(self, mock_guild):
         channel = _transaction_channel()
@@ -272,9 +293,9 @@ class TestTransferWelcomeMessage:
         await CMD_TRANSFER(mixin, interaction, FRANCHISE, _new_gm())
 
         channel.send.assert_not_awaited()
-        embed = _final_embed(interaction)
-        assert "has been transferred" in (embed.description or "")
-        assert "/admin franchise transfermessage" in _field(embed, "Welcome Message")
+        card = _final_card(interaction)
+        assert "has been transferred" in card
+        assert "/admin franchise transfermessage" in card
 
     async def test_failed_post_is_reported_without_failing_the_transfer(self, mock_guild):
         channel = _transaction_channel()
@@ -285,9 +306,9 @@ class TestTransferWelcomeMessage:
 
         await CMD_TRANSFER(mixin, interaction, FRANCHISE, _new_gm())
 
-        embed = _final_embed(interaction)
-        assert "has been transferred" in (embed.description or "")
-        assert _field(embed, "Welcome Message") == "Could not post in <#555>: Missing Permissions"
+        card = _final_card(interaction)
+        assert "has been transferred" in card
+        assert "**Welcome Message**\nCould not post in <#555>: Missing Permissions" in card
 
 
 class TestTransferMessageCommand:
@@ -326,6 +347,59 @@ class TestTransferMessageCommand:
         """Editing one line should not mean retyping the whole message."""
         assert GmTransferMessageModal("Old").gm_msg.default == "Old"
         assert GmTransferMessageModal(None).gm_msg.default is None
+
+
+class TestFranchiseRebrand:
+    def _run(self, guild, monkeypatch):
+        tier = MagicMock(id=1)
+        tier.name = "Premier"
+        fdata = MagicMock(id=7, tiers=[tier], prefix=None)
+        fdata.name = "Old Name"
+        fdata.gm.rsc_name = "OldGM"
+        frole = MagicMock(spec=discord.Role, members=[])
+        frole.edit = AsyncMock()
+        monkeypatch.setattr("rsc.admin.franchise.utils.franchise_role_from_name", AsyncMock(return_value=frole))
+
+        modal = MagicMock(spec=FranchiseRebrandModal)
+        modal.wait = AsyncMock(return_value=False)
+        modal.name, modal.prefix, modal.teams = "New Name", "NN", ["New Team"]
+        modal.interaction = MagicMock(spec=discord.Interaction)
+        modal.interaction.response.is_done = MagicMock(return_value=False)
+        modal.interaction.response.send_message = AsyncMock()
+        modal.interaction.edit_original_response = AsyncMock()
+        monkeypatch.setattr("rsc.admin.franchise.FranchiseRebrandModal", MagicMock(return_value=modal))
+
+        mixin = _create_mixin(
+            franchises=AsyncMock(return_value=[fdata]),
+            tiers=AsyncMock(return_value=[MagicMock(id=1, position=1)]),
+            rebrand_franchise=AsyncMock(return_value=MagicMock(prefix="NN")),
+            teams=AsyncMock(),
+            get_franchise_transaction_channel=AsyncMock(return_value=None),
+            _franchise_cache={guild.id: ["Old Name"]},
+        )
+        interaction = MagicMock(spec=discord.Interaction)
+        interaction.guild = guild
+        interaction.response.send_modal = AsyncMock()
+        interaction.followup.send = AsyncMock()
+        return mixin, modal.interaction, command_callback(AdminFranchiseMixIn._franchise_rebrand)(mixin, interaction, "Old Name")
+
+    async def test_confirm_rebrands_once(self, mock_guild, monkeypatch, staff: Staff):
+        mixin, modal_interaction, run = self._run(mock_guild, monkeypatch)
+
+        await run
+
+        assert "**Name**: New Name\n**Prefix**: NN\n\n**Teams**\n- Premier: New Team" in staff.prompt
+        mixin.rebrand_franchise.assert_awaited_once()
+        assert "## Franchise Rebranded" in _final_card(modal_interaction)
+
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_rebrands_nothing(self, mock_guild, monkeypatch, staff: Staff, choice):
+        staff.choice = choice
+        mixin, _, run = self._run(mock_guild, monkeypatch)
+
+        await run
+
+        mixin.rebrand_franchise.assert_not_awaited()
 
 
 class TestRebrandLengthErrors:
@@ -531,23 +605,19 @@ class TestFranchiseCreate:
         channel.send = AsyncMock(side_effect=lambda content, **_kwargs: events.append(("send", content)))
         return channel
 
-    @staticmethod
-    def _transaction_field(interaction):
-        embed = interaction.edit_original_response.await_args.kwargs["embed"]
-        return next(f.value for f in embed.fields if f.name == "Transaction Channel")
-
     def _interaction(self, guild):
         interaction = MagicMock(spec=discord.Interaction)
         interaction.guild = guild
+        interaction.response.is_done = MagicMock(return_value=False)
+        interaction.response.send_message = AsyncMock()
         interaction.edit_original_response = AsyncMock()
         return interaction
 
+    @pytest.fixture(autouse=True)
+    def _staff(self, staff: Staff):
+        return staff
+
     async def run(self, guild, gm, monkeypatch, *, existing_channel=None):
-        view = MagicMock()
-        view.prompt = AsyncMock()
-        view.wait = AsyncMock()
-        view.result = True
-        monkeypatch.setattr("rsc.admin.franchise.CreateFranchiseView", MagicMock(return_value=view))
         monkeypatch.setattr("rsc.admin.franchise.utils.remove_prefix", AsyncMock(return_value="Nick"))
         franchise = MagicMock()
         franchise.gm.rsc_name = "Nick"
@@ -572,8 +642,18 @@ class TestFranchiseCreate:
 
         guild.create_role.assert_not_awaited()
         gm.add_roles.assert_awaited_once_with(frole, gm_role)
-        assert interaction.edit_original_response.await_args is not None
-        assert interaction.edit_original_response.await_args.kwargs["embed"].description == "Franchise has been created."
+        assert "## Franchise Created" in _final_card(interaction)
+
+    @pytest.mark.parametrize("choice", [Choice.CANCEL, None], ids=["cancel", "timeout"])
+    async def test_cancel_or_timeout_creates_nothing(self, gm, gm_role, monkeypatch, staff: Staff, choice):
+        staff.choice = choice
+        guild = self._guild(gm_role)
+
+        await self.run(guild, gm, monkeypatch)
+
+        guild.create_role.assert_not_awaited()
+        guild.create_text_channel.assert_not_awaited()
+        gm.add_roles.assert_not_awaited()
 
     async def test_creates_the_franchise_role_when_missing(self, gm, gm_role, monkeypatch):
         guild = self._guild(gm_role)
@@ -604,7 +684,7 @@ class TestFranchiseCreate:
         assert create["category"] is transactions
         assert create["overwrites"][guild.default_role].view_channel is False
         assert guild.events == [("grant", gm, GM_CHANNEL_OVERWRITE), ("send", f"{gm.mention}\n\nWelcome aboard.")]
-        assert self._transaction_field(interaction) == "#hex-systems-transactions\nPosted in #hex-systems-transactions"
+        assert "**Transaction Channel**\n#hex-systems-transactions\nPosted in #hex-systems-transactions" in _final_card(interaction)
 
     async def test_an_existing_transaction_channel_is_reused_and_opened_to_the_gm(self, gm, gm_role, monkeypatch):
         guild = self._guild(gm_role)
@@ -622,5 +702,6 @@ class TestFranchiseCreate:
 
         guild.create_text_channel.assert_not_awaited()
         assert guild.events == []
-        assert interaction.edit_original_response.await_args.kwargs["embed"].description == "Franchise has been created."
-        assert "/admin sync transactionchannels" in self._transaction_field(interaction)
+        card = _final_card(interaction)
+        assert "## Franchise Created" in card
+        assert "/admin sync transactionchannels" in card
