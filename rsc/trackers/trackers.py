@@ -348,6 +348,7 @@ class TrackerMixIn(RSCMixIn):
             f"**Player:** {player}\n"
             f"**Discord ID:** {discord_id or 'N/A'}\n\n"
             f"- **Platform:** {tracker.platform.value if tracker.platform else 'N/A'}\n"
+            f"- **Platform Name:** {discord.utils.escape_markdown(tracker.name) if tracker.name else 'N/A'}\n"
             f"- **Platform ID:** {tracker.platform_id}\n"
             f"- **Link:** [Tracker Link]({tracker.link})\n"
             f"- **Status:** {TrackerLinksStatus(tracker.status).full_name}\n"
