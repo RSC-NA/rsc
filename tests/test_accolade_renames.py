@@ -50,3 +50,13 @@ async def test_an_agm_named_from_their_nickname_keeps_one_trophy():
         seen = await sync_twice(nick, league_player=None, agm_franchise=franchise)
 
         assert [name.count(TROPHY) for name in seen] == [1, 1], seen
+
+
+async def test_an_agm_whose_nickname_is_only_a_prefix_and_accolades_gets_one_prefix():
+    gm = FranchiseGM(rsc_name="someone", discord_id=7)
+    franchise = franchise_list("The Ocean", "OCE", gm, [FranchiseGM(rsc_name="", discord_id=MEMBER_ID)])
+
+    for nick in (f"OCE | {TROPHY}", f"DES | {TROPHY}"):
+        seen = await sync_twice(nick, league_player=None, agm_franchise=franchise)
+
+        assert seen == [f"OCE | {TROPHY}"] * 2
