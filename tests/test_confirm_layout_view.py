@@ -11,6 +11,7 @@ from sqlalchemy.engine import URL
 
 from rsc.bot import RSCBot
 from rsc.config import BotSettings
+from rsc.members.views.intent import IntentToPlayView
 from rsc.views import Choice, ConfirmLayoutView, ResultView
 
 from .discord_wire import APPLICATION_ID, CHANNEL_ID, MESSAGE, connect_wire, slash_command
@@ -233,3 +234,32 @@ async def test_the_command_edits_the_prompt_only_after_the_click_is_answered(bot
 
     edits = [request.card.title for request in wire.sent if "click-token-1" in request.url or "@original" in request.url]
     assert edits == ["Queueing", "Queued"]
+
+
+async def test_the_intent_command_replies_only_after_the_confirm_click_is_answered(bot, monkeypatch):
+    """The player's /intent reply must reach Discord after the locked prompt, or the prompt covers it."""
+    wire = connect_wire(bot, monkeypatch)
+    send = AsyncWebhookAdapter.request
+
+    async def slow_confirm_answer(adapter: AsyncWebhookAdapter, route: Any, **kwargs: Any) -> Any:
+        if "click-token-2" in route.url:
+            await asyncio.sleep(0.05)
+        return await send(adapter, route, **kwargs)
+
+    monkeypatch.setattr(AsyncWebhookAdapter, "request", slow_confirm_answer)
+    command = discord.Interaction(data=slash_command("intent", user_id=STAFF_ID), state=bot._connection)
+    view = IntentToPlayView(command)
+    await view.prompt()
+
+    bot._connection.parse_interaction_create(
+        {**_click(None, 1), "data": {"custom_id": view._select.custom_id, "component_type": 3, "values": ["yes"]}}
+    )
+    await wire.wait_for("click-token-1")
+    bot._connection.parse_interaction_create(_click(view._confirm_btn.custom_id, 2))
+    async with asyncio.timeout(5):
+        await view.wait()
+    reply = ResultView(title="Intent Declared", description="See you next season.", colour=discord.Colour.green())
+    await command.edit_original_response(view=reply)
+
+    order = ["confirm" if "click-token-2" in r.url else "reply" for r in wire.sent if "click-token-2" in r.url or "@original" in r.url]
+    assert order == ["confirm", "reply"]
