@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Sequence
 from enum import Enum
@@ -185,6 +186,7 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
     ):
         super().__init__(interaction=interaction, timeout=timeout)
         self.choice: Choice | None = None
+        self._answered = asyncio.Event()
         self.outcomes = {
             Choice.CONFIRM: (working_title, working_description, discord.Colour.yellow()),
             Choice.DRY_RUN: ("Dry Run", "Nothing will be changed. Please wait...", discord.Colour.yellow()),
@@ -222,7 +224,21 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
         self.choice = choice
         self.stop()
         title, description, colour = self.outcomes[choice]
-        await interaction.response.edit_message(view=ResultView(title=title, description=description, colour=colour))
+        try:
+            await interaction.response.edit_message(view=ResultView(title=title, description=description, colour=colour))
+        finally:
+            self._answered.set()
+
+    async def wait(self) -> bool:
+        """Wait for a choice or a timeout, and after a choice, until its click is answered.
+
+        The caller edits the prompt next, and Discord applies edits in arrival order.
+        An outcome sent before the click's answer would be covered by the working card.
+        """
+        timed_out = await super().wait()
+        if self.choice is not None:
+            await self._answered.wait()
+        return timed_out
 
     async def on_timeout(self):
         if self.interaction:
