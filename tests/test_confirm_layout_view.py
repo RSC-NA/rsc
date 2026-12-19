@@ -208,3 +208,28 @@ async def test_a_double_click_on_confirm_is_answered_once_through_discord_py(bot
     assert "click-token-1" in answer.url
     assert answer.card.title == "Deleting"
     assert answer.card.colour == discord.Colour.yellow()
+
+
+async def test_the_command_edits_the_prompt_only_after_the_click_is_answered(bot, monkeypatch):
+    """Discord applies edits to the prompt in arrival order, so the outcome must go out after the working card."""
+    wire = connect_wire(bot, monkeypatch)
+    send = AsyncWebhookAdapter.request
+
+    async def slow_click_answer(adapter: AsyncWebhookAdapter, route: Any, **kwargs: Any) -> Any:
+        if "click-token-1" in route.url:
+            await asyncio.sleep(0.05)
+        return await send(adapter, route, **kwargs)
+
+    monkeypatch.setattr(AsyncWebhookAdapter, "request", slow_click_answer)
+    command = discord.Interaction(data=slash_command("admin", user_id=STAFF_ID), state=bot._connection)
+    view = ConfirmLayoutView(command, title="Queue DMs", description="DM **59** players?", working_title="Queueing")
+    await view.prompt()
+    confirm, _ = (b.custom_id for b in _buttons(view))
+
+    bot._connection.parse_interaction_create(_click(confirm, 1))
+    async with asyncio.timeout(5):
+        await view.wait()
+    await command.edit_original_response(view=ResultView(title="Queued", description="**59** DMs queued.", colour=discord.Colour.green()))
+
+    edits = [request.card.title for request in wire.sent if "click-token-1" in request.url or "@original" in request.url]
+    assert edits == ["Queueing", "Queued"]
