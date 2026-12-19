@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from enum import Enum
 from typing import Any
 
@@ -88,6 +88,30 @@ class AuthorOnlyLayoutView(discord.ui.LayoutView):
         super().__init__(timeout=timeout)
         self.interaction = interaction
         self.author = interaction.user
+        self._answer_sent = asyncio.Event()
+        self._answer_sent.set()
+
+    async def stop_and_answer(self, answer: Awaitable[object]) -> None:
+        """Stop the view, then send the answer to the click that stopped it.
+
+        `stop()` runs before any await, so no later click is dispatched while the answer is on its way.
+        """
+        self._answer_sent.clear()
+        self.stop()
+        try:
+            await answer
+        finally:
+            self._answer_sent.set()
+
+    async def wait(self) -> bool:
+        """Wait until the view stops, and until the answer from `stop_and_answer` is sent.
+
+        The caller edits the same message next, and Discord applies edits in arrival order.
+        An edit sent before the click's answer would be covered by it.
+        """
+        timed_out = await super().wait()
+        await self._answer_sent.wait()
+        return timed_out
 
     async def on_timeout(self):
         """Display time out message if we have reference to original"""
@@ -186,7 +210,6 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
     ):
         super().__init__(interaction=interaction, timeout=timeout)
         self.choice: Choice | None = None
-        self._answered = asyncio.Event()
         self.outcomes = {
             Choice.CONFIRM: (working_title, working_description, discord.Colour.yellow()),
             Choice.DRY_RUN: ("Dry Run", "Nothing will be changed. Please wait...", discord.Colour.yellow()),
@@ -214,31 +237,14 @@ class ConfirmLayoutView(AuthorOnlyLayoutView):
     async def finish(self, interaction: discord.Interaction, choice: Choice):
         """Record the first choice and answer its click by replacing the prompt with the outcome.
 
-        `stop()` runs before any await. discord.py dispatches clicks until the view
-        stops, so a click that lands while the answer is on its way is never
-        dispatched. A click dispatched in the same instant finds the choice made and
+        A click dispatched in the same instant as the first finds the choice made and
         is left alone, so the prompt is answered once.
         """
         if self.choice is not None:
             return
         self.choice = choice
-        self.stop()
         title, description, colour = self.outcomes[choice]
-        try:
-            await interaction.response.edit_message(view=ResultView(title=title, description=description, colour=colour))
-        finally:
-            self._answered.set()
-
-    async def wait(self) -> bool:
-        """Wait for a choice or a timeout, and after a choice, until its click is answered.
-
-        The caller edits the prompt next, and Discord applies edits in arrival order.
-        An outcome sent before the click's answer would be covered by the working card.
-        """
-        timed_out = await super().wait()
-        if self.choice is not None:
-            await self._answered.wait()
-        return timed_out
+        await self.stop_and_answer(interaction.response.edit_message(view=ResultView(title=title, description=description, colour=colour)))
 
     async def on_timeout(self):
         if self.interaction:

@@ -101,5 +101,4 @@ class IntentToPlayView(AuthorOnlyLayoutView):
         self._cancel_btn.disabled = True
         self._container.accent_colour = discord.Colour.green()
         self.state = IntentState.FINISHED
-        self.stop()
-        await interaction.response.edit_message(view=self)
+        await self.stop_and_answer(interaction.response.edit_message(view=self))
